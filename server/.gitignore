@@ -1,0 +1,9 @@
+# PocketBase runtime state and binaries are never committed.
+pb_data/
+pocketbase
+pocketbase.exe
+*.db
+*.db-shm
+*.db-wal
+.env
+Caddyfile

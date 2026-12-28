@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-Android-12 backup rules (android:fullBackupContent).
+  The secure-store SharedPreferences hold Keystore-encrypted sync
+  credentials/tokens. The Keystore key never leaves the device, so
+  backed-up ciphertext is undecryptable elsewhere — exclude it rather
+  than ship useless secret-shaped data to a backup. Everything else
+  keeps the app's existing backup behavior.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="versopad-secure-store.xml" />
+</full-backup-content>

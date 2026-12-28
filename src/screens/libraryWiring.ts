@@ -25,6 +25,12 @@ import {
 import type { JournalEntry, PrivatePlaintext } from "../journal";
 import { parseFountain, toVersoPadDocument } from "../screenplay";
 import type { PaletteCommand } from "../components/CommandPalette";
+import type {
+  BundleDocument,
+  ImportPlan,
+  ImportPlanEntry,
+} from "../sync/bundle";
+import type { SyncState } from "../sync/webdav";
 
 /** Metadata as stored: contract fields plus bounded extension keys. */
 export type WiringMetadata = DocumentMetadata & Record<string, unknown>;
@@ -426,7 +432,7 @@ export function journalEntriesFromDocuments(
 /* Command palette                                                     */
 /* ------------------------------------------------------------------ */
 
-export type LibraryView = "library" | "journal" | "inbox";
+export type LibraryView = "library" | "journal" | "inbox" | "sync";
 
 export interface LibraryCommandContext {
   documents: readonly LibraryDocumentSummary[];
@@ -463,6 +469,11 @@ export function buildLibraryCommands(
     { view: "library", title: "Go to library", keywords: ["documents", "binder", "folders"] },
     { view: "journal", title: "Go to journal", keywords: ["entries", "streak", "prompt"] },
     { view: "inbox", title: "Go to idea inbox", keywords: ["capture", "ideas"] },
+    {
+      view: "sync",
+      title: "Go to backup & sync",
+      keywords: ["backup", "sync", "webdav", "cloud", "export", "encrypted"],
+    },
   ];
   for (const entry of views) {
     if (entry.view === context.view) continue;
@@ -657,4 +668,673 @@ export function parseJsonBackupImport(text: string): BackupImportEntry[] {
       isPrivate,
     };
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Cloud sync UI logic (lane C1) — pure decisions behind SyncPanel.    */
+/* Effects (bridge, crypto, network, localStorage) live in the panel;  */
+/* everything here is deterministic and unit-tested.                   */
+/* ------------------------------------------------------------------ */
+
+/** Backup passphrase form validation (export + WebDAV upload). */
+export function validateBackupPassphrase(
+  passphrase: string,
+  confirm?: string,
+): string | null {
+  if (passphrase.length === 0) {
+    return "Enter a backup passphrase. It encrypts the whole backup — without it the backup can't be opened, and there is no recovery.";
+  }
+  if (confirm !== undefined && passphrase !== confirm) {
+    return "The passphrases do not match. Nothing was exported.";
+  }
+  return null;
+}
+
+export type ConflictChoice = "keep-local" | "use-incoming";
+export type OverrideChoice = "keep-local" | "use-incoming";
+
+/** Safe defaults: every conflict keeps the local copy until chosen. */
+export function defaultConflictChoices(
+  plan: ImportPlan,
+): Record<string, ConflictChoice> {
+  const choices: Record<string, ConflictChoice> = {};
+  for (const entry of plan.entries) {
+    if (entry.classification === "conflict") choices[entry.id] = "keep-local";
+  }
+  return choices;
+}
+
+export function defaultOverrideChoices(
+  plan: ImportPlan,
+): Record<string, OverrideChoice> {
+  const choices: Record<string, OverrideChoice> = {};
+  for (const conflict of plan.overrideConflicts) {
+    choices[conflict.word] = "keep-local";
+  }
+  return choices;
+}
+
+/** Ids the user may uncheck (new + changed); default all selected. */
+export function defaultSelectedIds(plan: ImportPlan): Record<string, boolean> {
+  const selected: Record<string, boolean> = {};
+  for (const entry of plan.entries) {
+    if (entry.classification === "new" || entry.classification === "changed") {
+      selected[entry.id] = true;
+    }
+  }
+  return selected;
+}
+
+export interface ApplyDecision {
+  /** New plain documents to create (new bridge id, fields preserved). */
+  create: BundleDocument[];
+  /**
+   * New private documents. Their ciphertext is AAD-bound to the
+   * bundle id and the bridge cannot create a document with a chosen
+   * id, so these need their own entry passphrase and the S5
+   * importPrivate re-encryption path — never a raw ciphertext copy
+   * under a new id (that would be unopenable).
+   */
+  createPrivate: BundleDocument[];
+  /** Existing documents to replace as-stored under the same id. */
+  replace: BundleDocument[];
+  /** Conflicts/unchanged/deselected the apply must not touch. */
+  keepLocalIds: string[];
+  /** Local-only ids: reported, never auto-deleted. */
+  localOnlyIds: string[];
+  addSavedWords: string[];
+  /** Overrides to write (new ones + conflicts chosen use-incoming). */
+  applyOverrides: Record<string, string>;
+  counts: {
+    create: number;
+    createPrivate: number;
+    replace: number;
+    keepLocal: number;
+    unchanged: number;
+    localOnly: number;
+  };
+}
+
+function isPrivateBundleDocument(doc: BundleDocument): boolean {
+  return doc.metadata?.private === true;
+}
+
+/**
+ * Turn an ImportPlan + the user's choices into the exact apply set.
+ * Rules: unchanged never writes; new/changed write only when
+ * selected; conflicts write only on explicit use-incoming; unknown
+ * or missing choices fall back to keep-local (never guess); local-
+ * only documents are never deleted.
+ */
+export function decideApplyPlan(
+  plan: ImportPlan,
+  choices: {
+    conflictChoices?: Record<string, ConflictChoice>;
+    overrideChoices?: Record<string, OverrideChoice>;
+    selectedIds?: Record<string, boolean>;
+  } = {},
+): ApplyDecision {
+  const create: BundleDocument[] = [];
+  const createPrivate: BundleDocument[] = [];
+  const replace: BundleDocument[] = [];
+  const keepLocalIds: string[] = [];
+  let unchanged = 0;
+  const selected = (entry: ImportPlanEntry): boolean =>
+    choices.selectedIds?.[entry.id] !== false;
+  for (const entry of plan.entries) {
+    switch (entry.classification) {
+      case "unchanged":
+        unchanged += 1;
+        keepLocalIds.push(entry.id);
+        break;
+      case "new":
+        if (!selected(entry)) keepLocalIds.push(entry.id);
+        else if (isPrivateBundleDocument(entry.incoming)) {
+          createPrivate.push(entry.incoming);
+        } else create.push(entry.incoming);
+        break;
+      case "changed":
+        if (selected(entry)) replace.push(entry.incoming);
+        else keepLocalIds.push(entry.id);
+        break;
+      case "conflict":
+        if (choices.conflictChoices?.[entry.id] === "use-incoming") {
+          replace.push(entry.incoming);
+        } else keepLocalIds.push(entry.id);
+        break;
+    }
+  }
+  const applyOverrides: Record<string, string> = { ...plan.newOverrides };
+  for (const conflict of plan.overrideConflicts) {
+    if (choices.overrideChoices?.[conflict.word] === "use-incoming") {
+      applyOverrides[conflict.word] = conflict.incoming;
+    }
+  }
+  return {
+    create,
+    createPrivate,
+    replace,
+    keepLocalIds,
+    localOnlyIds: [...plan.localOnlyIds],
+    addSavedWords: [...plan.newSavedWords],
+    applyOverrides,
+    counts: {
+      create: create.length,
+      createPrivate: createPrivate.length,
+      replace: replace.length,
+      keepLocal: keepLocalIds.length,
+      unchanged,
+      localOnly: plan.localOnlyIds.length,
+    },
+  };
+}
+
+/** One-line plan summary for the import review header. */
+export function summarizeImportPlan(plan: ImportPlan): string {
+  const parts: string[] = [];
+  const add = (count: number, label: string) => {
+    if (count > 0) parts.push(`${count} ${label}`);
+  };
+  add(plan.counts.new, "new");
+  add(plan.counts.changed, "changed (backup newer)");
+  add(plan.counts.conflict, "conflict");
+  add(plan.counts.unchanged, "unchanged");
+  add(plan.localOnlyIds.length, "only on this device (kept)");
+  add(plan.newSavedWords.length, "new saved words");
+  add(
+    Object.keys(plan.newOverrides).length + plan.overrideConflicts.length,
+    "pronunciation overrides",
+  );
+  return parts.length > 0 ? parts.join(" · ") : "Nothing to import.";
+}
+
+/* ---------------- Persisted sync settings (no secrets) ------------- */
+
+export const SYNC_SETTINGS_STORAGE_KEY = "versopad.sync.webdav.v1";
+export const PROVIDER_CONFIG_STORAGE_KEY = "versopad.sync.providers.v1";
+
+export interface SyncSettings {
+  version: 1;
+  deviceId: string;
+  webdav: {
+    baseUrl: string;
+    username: string;
+    remotePath: string;
+  };
+  /** S9 sync bookkeeping (etag/last-sync), or null before first sync. */
+  state: SyncState | null;
+}
+
+function cleanString(value: unknown, maxLength: number): string {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
+
+function parseStoredSyncState(value: unknown): SyncState | null {
+  if (!isRecord(value)) return null;
+  if (
+    value.version !== 1 ||
+    typeof value.deviceId !== "string" ||
+    value.deviceId.length === 0 ||
+    value.deviceId.length > 128 ||
+    !(value.lastSyncAt === null ||
+      (typeof value.lastSyncAt === "number" && Number.isFinite(value.lastSyncAt))) ||
+    !(value.remoteEtag === null || typeof value.remoteEtag === "string") ||
+    !(value.remoteLastModified === null ||
+      typeof value.remoteLastModified === "string")
+  ) {
+    return null;
+  }
+  return {
+    version: 1,
+    deviceId: value.deviceId,
+    lastSyncAt: value.lastSyncAt as number | null,
+    remoteEtag: value.remoteEtag as string | null,
+    remoteLastModified: value.remoteLastModified as string | null,
+  };
+}
+
+/**
+ * Parse persisted sync settings defensively. Anything malformed
+ * falls back to empty settings (the panel then asks again) rather
+ * than throwing. A `password` field, if some other build ever wrote
+ * one, is deliberately dropped — passwords are session-only until
+ * the Keystore lane lands and must never round-trip through storage.
+ */
+export function parseSyncSettings(
+  raw: string | null,
+  fallbackDeviceId: string,
+): SyncSettings {
+  const empty: SyncSettings = {
+    version: 1,
+    deviceId: fallbackDeviceId,
+    webdav: { baseUrl: "", username: "", remotePath: "" },
+    state: null,
+  };
+  if (!raw) return empty;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return empty;
+  }
+  if (!isRecord(parsed) || parsed.version !== 1) return empty;
+  const webdav = isRecord(parsed.webdav) ? parsed.webdav : {};
+  const deviceId = cleanString(parsed.deviceId, 128) || fallbackDeviceId;
+  const state = parseStoredSyncState(parsed.state);
+  return {
+    version: 1,
+    deviceId,
+    webdav: {
+      baseUrl: cleanString(webdav.baseUrl, 2048),
+      username: cleanString(webdav.username, 512),
+      remotePath: cleanString(webdav.remotePath, 1024),
+    },
+    // State bound to another device id is stale bookkeeping; drop it.
+    state: state && state.deviceId === deviceId ? state : null,
+  };
+}
+
+/** Serialize settings for localStorage. Contains no password, ever. */
+export function serializeSyncSettings(settings: SyncSettings): string {
+  return JSON.stringify({
+    version: 1,
+    deviceId: settings.deviceId,
+    webdav: {
+      baseUrl: settings.webdav.baseUrl,
+      username: settings.webdav.username,
+      remotePath: settings.webdav.remotePath,
+    },
+    state: settings.state,
+  });
+}
+
+/* ---------------- Provider config (Drive/Dropbox/Firebase) --------- */
+
+/**
+ * Local provider config shape (docs/REGISTRATION-CLOUD.md): values
+ * Jane registers himself, stored on-device only, never in source or
+ * git. Client secrets / API keys are intentionally not part of the
+ * persisted shape — a secret in localStorage would not be secret.
+ */
+export interface ProviderLocalConfig {
+  googleDrive: { clientId: string; redirectUri: string };
+  dropbox: { clientId: string; redirectUri: string };
+  firebase: { storageBucket: string };
+}
+
+export const EMPTY_PROVIDER_CONFIG: ProviderLocalConfig = {
+  googleDrive: { clientId: "", redirectUri: "" },
+  dropbox: { clientId: "", redirectUri: "" },
+  firebase: { storageBucket: "" },
+};
+
+export function parseProviderConfig(raw: string | null): ProviderLocalConfig {
+  if (!raw) return structuredCloneSafe(EMPTY_PROVIDER_CONFIG);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return structuredCloneSafe(EMPTY_PROVIDER_CONFIG);
+  }
+  if (!isRecord(parsed)) return structuredCloneSafe(EMPTY_PROVIDER_CONFIG);
+  const drive = isRecord(parsed.googleDrive) ? parsed.googleDrive : {};
+  const dropbox = isRecord(parsed.dropbox) ? parsed.dropbox : {};
+  const firebase = isRecord(parsed.firebase) ? parsed.firebase : {};
+  return {
+    googleDrive: {
+      clientId: cleanString(drive.clientId, 512),
+      redirectUri: cleanString(drive.redirectUri, 2048),
+    },
+    dropbox: {
+      clientId: cleanString(dropbox.clientId, 512),
+      redirectUri: cleanString(dropbox.redirectUri, 2048),
+    },
+    firebase: { storageBucket: cleanString(firebase.storageBucket, 512) },
+  };
+}
+
+function structuredCloneSafe(config: ProviderLocalConfig): ProviderLocalConfig {
+  return {
+    googleDrive: { ...config.googleDrive },
+    dropbox: { ...config.dropbox },
+    firebase: { ...config.firebase },
+  };
+}
+
+export function serializeProviderConfig(config: ProviderLocalConfig): string {
+  return JSON.stringify(parseProviderConfig(JSON.stringify(config)));
+}
+
+export type ProviderId = "google-drive" | "dropbox" | "firebase" | "pocketbase";
+
+export interface ProviderConfigStatus {
+  id: ProviderId;
+  displayName: string;
+  /** True when every config field the adapter needs is present. */
+  configured: boolean;
+  missing: string[];
+}
+
+/** Which providers have complete local config (adapter status is the
+ *  authority when the providers module loads; this is the fallback). */
+export function providerConfigStatuses(
+  config: ProviderLocalConfig,
+): ProviderConfigStatus[] {
+  const oauth = (
+    id: ProviderId,
+    displayName: string,
+    value: { clientId: string; redirectUri: string },
+    clientLabel: string,
+  ): ProviderConfigStatus => {
+    const missing: string[] = [];
+    if (!value.clientId) missing.push(clientLabel);
+    if (!value.redirectUri) missing.push("redirect URI");
+    return { id, displayName, configured: missing.length === 0, missing };
+  };
+  return [
+    oauth("google-drive", "Google Drive", config.googleDrive, "OAuth client ID"),
+    oauth("dropbox", "Dropbox", config.dropbox, "app key"),
+    {
+      id: "firebase",
+      displayName: "Firebase",
+      configured: config.firebase.storageBucket.length > 0,
+      missing: config.firebase.storageBucket ? [] : ["storage bucket"],
+    },
+  ];
+}
+
+/* ---------------- Provider sync state + Firebase auth (D1) --------- */
+
+/**
+ * Default redirect URIs (docs/REGISTRATION-CLOUD.md) — prefilled in
+ * the config form so Jane only pastes his client ID / app key. The
+ * saved config must still match the provider console exactly.
+ */
+export const DEFAULT_PROVIDER_REDIRECT_URIS = {
+  googleDrive: "com.coldakoda.versopad://oauth/google",
+  dropbox: "com.coldakoda.versopad://oauth/dropbox",
+} as const;
+
+export const PROVIDER_STATE_STORAGE_KEY = "versopad.sync.provider-state.v1";
+
+/**
+ * Per-provider sync bookkeeping (structural twin of the adapters'
+ * ProviderSyncState; type-only shape here so this module never pulls
+ * the code-split providers chunk into the main bundle). Persisted in
+ * localStorage: version tokens/file ids only, never tokens/secrets.
+ */
+export interface ProviderSyncStateRecord {
+  version: 1;
+  providerId: ProviderId;
+  deviceId: string;
+  lastSyncAt: number | null;
+  remoteVersionToken: string | null;
+  remoteFileId: string | null;
+}
+
+export type ProviderSyncStates = Partial<
+  Record<ProviderId, ProviderSyncStateRecord>
+>;
+
+function parseProviderSyncStateRecord(
+  providerId: ProviderId,
+  value: unknown,
+): ProviderSyncStateRecord | null {
+  if (!isRecord(value)) return null;
+  if (
+    value.version !== 1 ||
+    value.providerId !== providerId ||
+    typeof value.deviceId !== "string" ||
+    value.deviceId.length === 0 ||
+    value.deviceId.length > 128 ||
+    !(
+      value.lastSyncAt === null ||
+      (typeof value.lastSyncAt === "number" &&
+        Number.isFinite(value.lastSyncAt))
+    ) ||
+    !(
+      value.remoteVersionToken === null ||
+      (typeof value.remoteVersionToken === "string" &&
+        value.remoteVersionToken.length <= 1024)
+    ) ||
+    !(
+      value.remoteFileId === null ||
+      (typeof value.remoteFileId === "string" &&
+        value.remoteFileId.length <= 1024)
+    )
+  ) {
+    return null;
+  }
+  return {
+    version: 1,
+    providerId,
+    deviceId: value.deviceId,
+    lastSyncAt: value.lastSyncAt as number | null,
+    remoteVersionToken: value.remoteVersionToken as string | null,
+    remoteFileId: value.remoteFileId as string | null,
+  };
+}
+
+/** Defensive parse: damaged entries drop, never throw into the panel. */
+export function parseProviderSyncStates(
+  raw: string | null,
+): ProviderSyncStates {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!isRecord(parsed)) return {};
+  const states: ProviderSyncStates = {};
+  for (const id of ["google-drive", "dropbox", "firebase"] as ProviderId[]) {
+    const record = parseProviderSyncStateRecord(id, parsed[id]);
+    if (record) states[id] = record;
+  }
+  return states;
+}
+
+export function serializeProviderSyncStates(
+  states: ProviderSyncStates,
+): string {
+  return JSON.stringify(parseProviderSyncStates(JSON.stringify(states)));
+}
+
+/** Fresh state for a provider that has never synced from this device. */
+export function newProviderSyncState(
+  providerId: ProviderId,
+  deviceId: string,
+): ProviderSyncStateRecord {
+  return {
+    version: 1,
+    providerId,
+    deviceId,
+    lastSyncAt: null,
+    remoteVersionToken: null,
+    remoteFileId: null,
+  };
+}
+
+/* Firebase email/password auth (Identity Toolkit REST, no SDK). The
+ * session (ID token + refresh token + uid) lives in the Keystore
+ * secure store via the bridge; these helpers only validate shapes and
+ * build the per-user object path the Storage rules must match. */
+
+export interface FirebaseSession {
+  uid: string;
+  email: string | null;
+  idToken: string;
+  refreshToken: string;
+  /** Epoch ms when the ID token expires. */
+  expiresAt: number;
+}
+
+export const FIREBASE_SESSION_SECURE_KEY = "firebase.session";
+
+const FIREBASE_UID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Per-user Storage object path; null for a malformed uid. */
+export function firebaseObjectPath(uid: string): string | null {
+  if (typeof uid !== "string" || !FIREBASE_UID_PATTERN.test(uid)) return null;
+  return `users/${uid}/versopad-library.versopad-backup`;
+}
+
+function boundedString(value: unknown, maxLength: number): string | null {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength
+    ? value
+    : null;
+}
+
+/**
+ * Parse an Identity Toolkit signInWithPassword/signUp response body.
+ * Returns null on any malformed shape (caller shows a generic error;
+ * provider error bodies are never echoed with credentials attached).
+ */
+export function parseFirebaseAuthResponse(
+  bodyText: string,
+  now: number = Date.now(),
+): FirebaseSession | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const uid = boundedString(parsed.localId, 128);
+  const idToken = boundedString(parsed.idToken, 8192);
+  const refreshToken = boundedString(parsed.refreshToken, 8192);
+  const expiresIn =
+    typeof parsed.expiresIn === "string" && /^\d+$/.test(parsed.expiresIn)
+      ? Number(parsed.expiresIn)
+      : typeof parsed.expiresIn === "number" &&
+          Number.isFinite(parsed.expiresIn)
+        ? parsed.expiresIn
+        : null;
+  if (!uid || !FIREBASE_UID_PATTERN.test(uid) || !idToken || !refreshToken) {
+    return null;
+  }
+  return {
+    uid,
+    email: boundedString(parsed.email, 512),
+    idToken,
+    refreshToken,
+    expiresAt: now + (expiresIn !== null && expiresIn > 0 ? expiresIn : 3600) * 1000,
+  };
+}
+
+/** Parse a securetoken refresh response, keeping uid/email/refresh. */
+export function parseFirebaseRefreshResponse(
+  bodyText: string,
+  previous: FirebaseSession,
+  now: number = Date.now(),
+): FirebaseSession | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const idToken = boundedString(parsed.id_token, 8192);
+  if (!idToken) return null;
+  const expiresIn =
+    typeof parsed.expires_in === "string" && /^\d+$/.test(parsed.expires_in)
+      ? Number(parsed.expires_in)
+      : null;
+  return {
+    uid: previous.uid,
+    email: previous.email,
+    idToken,
+    refreshToken:
+      boundedString(parsed.refresh_token, 8192) ?? previous.refreshToken,
+    expiresAt: now + (expiresIn !== null && expiresIn > 0 ? expiresIn : 3600) * 1000,
+  };
+}
+
+/** Validate a stored Firebase session; damage reads as signed out. */
+export function parseStoredFirebaseSession(
+  raw: string | null,
+): FirebaseSession | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const uid = boundedString(parsed.uid, 128);
+  const idToken = boundedString(parsed.idToken, 8192);
+  const refreshToken = boundedString(parsed.refreshToken, 8192);
+  if (
+    !uid ||
+    !FIREBASE_UID_PATTERN.test(uid) ||
+    !idToken ||
+    !refreshToken ||
+    typeof parsed.expiresAt !== "number" ||
+    !Number.isFinite(parsed.expiresAt)
+  ) {
+    return null;
+  }
+  return {
+    uid,
+    email: boundedString(parsed.email, 512),
+    idToken,
+    refreshToken,
+    expiresAt: parsed.expiresAt,
+  };
+}
+
+/* ---------------- Base64 for shareFile ----------------------------- */
+
+const BASE64_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** UTF-8 text → canonical padded base64 (shareFile input shape). */
+export function textToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += BASE64_ALPHABET[a >> 2];
+    out += BASE64_ALPHABET[((a & 3) << 4) | (b >> 4)];
+    out += i + 1 < bytes.length ? BASE64_ALPHABET[((b & 15) << 2) | (c >> 6)] : "=";
+    out += i + 2 < bytes.length ? BASE64_ALPHABET[c & 63] : "=";
+  }
+  return out;
+}
+
+/** Base64 → UTF-8 text; throws on malformed input. */
+export function base64ToText(base64: string): string {
+  const clean = base64.replace(/\s+/g, "");
+  if (clean.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(clean)) {
+    throw new Error("Malformed base64 data.");
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const values = [0, 1, 2, 3].map((offset) => {
+      const ch = clean[i + offset];
+      return ch === "=" ? 0 : BASE64_ALPHABET.indexOf(ch);
+    });
+    bytes.push((values[0] << 2) | (values[1] >> 4));
+    if (clean[i + 2] !== "=") bytes.push(((values[1] & 15) << 4) | (values[2] >> 2));
+    if (clean[i + 3] !== "=") bytes.push(((values[2] & 3) << 6) | values[3]);
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** Human size for bundle/probe lines. */
+export function formatByteSize(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
+    return "unknown size";
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

@@ -533,6 +533,12 @@ export function buildCanvasCommands(
   }
   if (isPrivate) {
     commands.push({
+      id: "change-passphrase",
+      title: "Change this entry's passphrase",
+      category: "Private",
+      keywords: ["password encrypt rekey"],
+    });
+    commands.push({
       id: "lock-now",
       title: "Lock this private entry",
       category: "Private",
@@ -547,6 +553,20 @@ export function buildCanvasCommands(
       });
     }
   }
+  if (!isPrivate) {
+    commands.push({
+      id: "make-private",
+      title: "Make this document private (encrypt it)",
+      category: "Private",
+      keywords: ["lock passphrase encrypt journal"],
+    });
+  }
+  commands.push({
+    id: "cleanup-plaintext",
+    title: "Delete this document's snapshots, clips and people/places",
+    category: "Private",
+    keywords: ["cleanup plaintext snapshots clips entities pre-privatization"],
+  });
   for (const kind of SECTION_KINDS_BY_DOC_TYPE[docType]) {
     commands.push({
       id: `add-section:${kind}`,
@@ -574,4 +594,291 @@ export function buildCanvasCommands(
   }
   commands.push({ id: "back", title: "Back to library", category: "Navigate" });
   return commands;
+}
+
+/* ------------------------------------------------------------------ */
+/* Privacy completion (C3: make-private / change / cleanup planning)  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Validate a new-passphrase + confirmation pair before any crypto.
+ * Returns a user-readable error, or null when the pair may proceed.
+ * Strength itself is advisory (assessPassphrase warns, never blocks —
+ * Jane's document, Jane's call); empty and mismatched are hard stops
+ * because both are almost certainly typos with no recovery.
+ */
+export function validatePassphrasePair(
+  passphrase: string,
+  confirmation: string,
+): string | null {
+  if (!passphrase) return "Enter a passphrase.";
+  if (!confirmation) return "Enter the passphrase again to confirm it.";
+  if (passphrase !== confirmation) {
+    return "The passphrases do not match. Nothing was changed.";
+  }
+  return null;
+}
+
+export interface PlaintextCleanupPlan {
+  /** Snapshot ids belonging to this document only. */
+  snapshotIds: string[];
+  /** Clip ids whose sourceDocumentId is this document only. */
+  clipIds: string[];
+  /** Entity ids belonging to this document only. */
+  entityIds: string[];
+  total: number;
+}
+
+/**
+ * Plan the explicit "delete pre-privatization plaintext" action:
+ * exactly this document's snapshots, clips captured from it, and
+ * people/places. Items from other documents — and clips with no
+ * recorded source — are never included; deleting another document's
+ * history because this one went private would be data loss, and a
+ * sourceless clip cannot be proven to belong to this document.
+ * Pure: the screen executes the plan against the stores and reports
+ * what actually deleted.
+ */
+export function planPlaintextCleanup(
+  documentId: string,
+  snapshots: readonly { id: string; documentId: string }[],
+  clips: readonly { id: string; sourceDocumentId?: string }[],
+  entities: readonly { id: string; docId: string }[],
+): PlaintextCleanupPlan {
+  const snapshotIds = snapshots
+    .filter((snapshot) => snapshot.documentId === documentId)
+    .map((snapshot) => snapshot.id);
+  const clipIds = clips
+    .filter((clip) => clip.sourceDocumentId === documentId)
+    .map((clip) => clip.id);
+  const entityIds = entities
+    .filter((entity) => entity.docId === documentId)
+    .map((entity) => entity.id);
+  return {
+    snapshotIds,
+    clipIds,
+    entityIds,
+    total: snapshotIds.length + clipIds.length + entityIds.length,
+  };
+}
+
+/** One-line honest summary of a cleanup plan/result for confirm + toast. */
+export function describeCleanupCounts(counts: {
+  snapshots: number;
+  clips: number;
+  entities: number;
+}): string {
+  const parts: string[] = [];
+  if (counts.snapshots > 0) {
+    parts.push(
+      `${counts.snapshots} snapshot${counts.snapshots === 1 ? "" : "s"}`,
+    );
+  }
+  if (counts.clips > 0) {
+    parts.push(`${counts.clips} clip${counts.clips === 1 ? "" : "s"}`);
+  }
+  if (counts.entities > 0) {
+    parts.push(
+      `${counts.entities} ${counts.entities === 1 ? "person/place" : "people/places"}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(", ") : "nothing";
+}
+
+/* ------------------------------------------------------------------ */
+/* Remove privacy (E2: pure planning, explicit-action only)           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Current on-screen plaintext fields of a private document (the shape
+ * CanvasScreen's currentFields() returns while unlocked: real title /
+ * body, inner metadata, `private: true`, and NO crypto envelope).
+ * Stored ciphertext fields must never be passed here — see the
+ * stored-fields refusal in planRemovePrivacy.
+ */
+export interface RemovePrivacyDocument {
+  id: string;
+  title: string;
+  bodyJson: string;
+  bodyText: string;
+  docType?: DocumentType;
+  metadata?: DocumentMetadataV3 | DocumentMetadata;
+}
+
+/** Session facts the planner needs; read from PrivateDocumentSession. */
+export interface RemovePrivacySessionState {
+  isPrivate: boolean;
+  isUnlocked: boolean;
+}
+
+export interface RemovePrivacyConfirm {
+  heading: string;
+  body: string;
+  warnings: string[];
+  confirmLabel: string;
+  cancelLabel: string;
+  /** The confirm control must be a deliberate tap, never a default. */
+  requiresExplicitUserAction: true;
+}
+
+export interface RemovePrivacyPayload {
+  id: string;
+  title: string;
+  bodyJson: string;
+  bodyText: string;
+  docType?: DocumentType;
+  /** Full inner metadata with private/crypto stripped. */
+  metadata: DocumentMetadataV3;
+}
+
+export type RemovePrivacyPlan =
+  | {
+      status: "refused";
+      reason:
+        | "not-private"
+        | "locked"
+        | "stored-ciphertext-fields"
+        | "empty-body";
+      message: string;
+      confirm: null;
+      payload: null;
+    }
+  | {
+      status: "needs-confirmation";
+      reason: "explicit-confirmation-required";
+      message: string;
+      confirm: RemovePrivacyConfirm;
+      payload: null;
+    }
+  | {
+      status: "ready";
+      confirm: RemovePrivacyConfirm;
+      payload: RemovePrivacyPayload;
+    };
+
+/**
+ * The exact warnings shown before privacy is removed. Removing
+ * privacy is the one deliberate decrypt-to-disk path, so the copy
+ * names every consequence: plaintext at rest, library/search
+ * visibility, and the plaintext stores (snapshots/clips/entities/
+ * analysis) becoming possible again.
+ */
+export function removePrivacyConfirmData(
+  title: string,
+): RemovePrivacyConfirm {
+  const name = title.trim() ? `“${title.trim()}”` : "this entry";
+  const warnings = [
+    `${name} will be stored as readable plain text on this device. Anyone who can open the app, a device backup, or an exported file can read it — no passphrase will be asked.`,
+    "Its real title and text will show in the library and in search, instead of “Private entry”.",
+    "Snapshots, clips, people/places, and text analysis become possible for this document again, and anything captured that way is stored as plain text outside the document.",
+    "Old encrypted backups still need the old passphrase; removing privacy here does not decrypt them.",
+    "You can make it private again later, but plain-text copies made in the meantime (snapshots, clips, exports, backups) stay readable until you delete them.",
+  ];
+  return {
+    heading: "Remove privacy?",
+    body: warnings.join("\n\n"),
+    warnings,
+    confirmLabel: "Remove privacy — store as plain text",
+    cancelLabel: "Keep it private",
+    requiresExplicitUserAction: true,
+  };
+}
+
+/**
+ * Plan removing privacy. Pure: no storage, no session mutation, no
+ * locking. A payload is produced ONLY when all of these hold:
+ *   1. the document is private,
+ *   2. it is unlocked in the session (plaintext legitimately on
+ *      screen — a locked entry can never be decrypted to disk), and
+ *   3. `explicitUserAction` is exactly true (the user tapped the
+ *      confirm control carrying removePrivacyConfirmData's warnings).
+ * Without (3) the plan is needs-confirmation with payload null, so
+ * there is no silent or accidental decrypt-to-disk path: callers
+ * cannot obtain a plaintext payload by omission.
+ *
+ * Why not session.prepareRemovePrivacy()? It exists, but it locks
+ * the session entry as a side effect of preparing, before the caller
+ * has saved. If that save then fails, the stored entry is still
+ * private while the session is locked — and the canvas lock listener
+ * clears the on-screen plaintext. This planner instead returns the
+ * equivalent payload (inner metadata via cleanMetadata, which strips
+ * private/crypto) and leaves ordering to the caller: save first
+ * while still private + unlocked; only after the save succeeds flip
+ * the screen to non-private and lock the session entry (the lock
+ * listener then ignores it, exactly like make-private's rollback).
+ * On save failure nothing has changed and the user can retry.
+ * Exact Canvas wiring: docs/lanes/E2-hardening.md.
+ */
+export function planRemovePrivacy(
+  doc: RemovePrivacyDocument,
+  sessionState: RemovePrivacySessionState,
+  options: { explicitUserAction?: boolean } = {},
+): RemovePrivacyPlan {
+  if (!sessionState.isPrivate) {
+    return {
+      status: "refused",
+      reason: "not-private",
+      message: "This document is not private, so there is no privacy to remove.",
+      confirm: null,
+      payload: null,
+    };
+  }
+  if (!sessionState.isUnlocked) {
+    return {
+      status: "refused",
+      reason: "locked",
+      message:
+        "Unlock this private entry before removing its privacy. Nothing was changed.",
+      confirm: null,
+      payload: null,
+    };
+  }
+  const metadata = (doc.metadata ?? {}) as Record<string, unknown>;
+  if (metadata.crypto !== undefined) {
+    // Stored envelope fields: bodyJson is ciphertext and the title is
+    // "Private entry". Persisting those as a plain document would
+    // destroy the entry. The caller must pass the unlocked on-screen
+    // plaintext fields instead.
+    return {
+      status: "refused",
+      reason: "stored-ciphertext-fields",
+      message:
+        "These are the stored encrypted fields, not the unlocked text. Reopen the entry and try again — nothing was changed.",
+      confirm: null,
+      payload: null,
+    };
+  }
+  if (!doc.bodyJson) {
+    return {
+      status: "refused",
+      reason: "empty-body",
+      message:
+        "The unlocked text is unavailable, so privacy was not removed. Reopen the entry and try again.",
+      confirm: null,
+      payload: null,
+    };
+  }
+  const confirm = removePrivacyConfirmData(doc.title);
+  if (options.explicitUserAction !== true) {
+    return {
+      status: "needs-confirmation",
+      reason: "explicit-confirmation-required",
+      message:
+        "Removing privacy stores this entry as readable plain text. Confirm explicitly to continue.",
+      confirm,
+      payload: null,
+    };
+  }
+  return {
+    status: "ready",
+    confirm,
+    payload: {
+      id: doc.id,
+      title: doc.title,
+      bodyJson: doc.bodyJson,
+      bodyText: doc.bodyText,
+      ...(doc.docType ? { docType: doc.docType } : {}),
+      metadata: cleanMetadata(doc.metadata),
+    },
+  };
 }

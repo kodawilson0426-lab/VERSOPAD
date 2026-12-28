@@ -3,8 +3,9 @@
 //
 // M1 contract (docs/CONTRACT.md addendum): VersoEditor with props
 // {initialBodyJson, onChange(bodyJson, bodyText, sections), rhymeGroups?,
-// focusMode?} and a VersoEditorHandle ref {addSection, moveSection,
-// setSectionKind, scrollToSection, undo, redo, findReplace}; plus
+// focusMode?, onCursorSectionChange?} and a VersoEditorHandle ref
+// {addSection, moveSection, setSectionKind, scrollToSection, undo, redo,
+// findReplace, insertTextAtCursor, getCursorSectionId}; plus
 // getSections(bodyJson). The remaining exports are the pre-existing M0
 // surface (schema/text helpers other lanes already consume).
 
@@ -25,3 +26,4 @@ export {
   isSectionKind,
 } from "./sections";
 export type { SectionInfo, SectionKind } from "./sections";
+export { cursorSectionId, insertTextTransaction } from "./operations";

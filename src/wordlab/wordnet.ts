@@ -18,6 +18,7 @@ import {
   lexiconPos,
   lookupRelation,
   parseLexiconTsv,
+  type LexiconEntry,
   type LexiconIndex,
   type LexiconLookupOptions,
   type LexiconRelation,
@@ -49,6 +50,71 @@ const EMPTY_RESULT: WordNetLoadResult = {
 
 let cached: Promise<WordNetLoadResult> | null = null;
 
+// ---------------------------------------------------------------------------
+// Chunked parse+index (D2 performance)
+//
+// Measured 2026-12-28 on the build VM (1.5 shared CPU) against the real
+// 10,569,032-byte asset: parseLexiconTsv ~0.9–1.05 s + buildLexiconIndex
+// ~0.58–0.91 s, i.e. ~1.5–1.9 s of uninterrupted main-thread work on
+// first thesaurus open (152,921 entries, 145,108 words). A Note10+
+// WebView single thread is not faster than that. So the load path
+// parses and indexes in slices bounded by a time budget, yielding to
+// the event loop between slices: the sheet stays responsive (spinner
+// animates, taps land) while the index builds. Total work is the same;
+// only the blocking is removed. Result is identical to
+// buildLexiconIndex(parseLexiconTsv(text)) — same entries, same order
+// within each word bucket (chunks merge in file order).
+// ---------------------------------------------------------------------------
+
+export interface ChunkedParseOptions {
+  /** Max main-thread milliseconds per slice before yielding. */
+  budgetMs?: number;
+  /** Lines parsed per inner step (budget is checked between steps). */
+  linesPerStep?: number;
+  /** Injectable for tests; defaults to scheduler.yield / setTimeout(0). */
+  yieldFn?: () => Promise<void>;
+}
+
+function defaultYield(): Promise<void> {
+  const scheduler = (
+    globalThis as { scheduler?: { yield?: () => Promise<void> } }
+  ).scheduler;
+  if (typeof scheduler?.yield === "function") return scheduler.yield();
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Parse + index lexicon TSV without blocking the UI thread for the
+ * whole asset. Yields between time-budgeted slices; never yields
+ * before the first slice, so small inputs resolve in one slice.
+ */
+export async function parseWordNetTsvChunked(
+  text: string,
+  options: ChunkedParseOptions = {},
+): Promise<LexiconIndex> {
+  const budgetMs = options.budgetMs ?? 8; // half a 60fps frame
+  const linesPerStep = Math.max(1, options.linesPerStep ?? 1000);
+  const yieldFn = options.yieldFn ?? defaultYield;
+  const lines = text.split(/\r?\n/);
+  const byWord = new Map<string, LexiconEntry[]>();
+  let sliceStart = performance.now();
+  for (let i = 0; i < lines.length; i += linesPerStep) {
+    const chunk = lines.slice(i, i + linesPerStep).join("\n");
+    const partial = buildLexiconIndex(parseLexiconTsv(chunk));
+    for (const [word, bucket] of partial.byWord) {
+      const existing = byWord.get(word);
+      if (existing) existing.push(...bucket);
+      else byWord.set(word, bucket);
+    }
+    const isLast = i + linesPerStep >= lines.length;
+    if (!isLast && performance.now() - sliceStart >= budgetMs) {
+      await yieldFn();
+      sliceStart = performance.now();
+    }
+  }
+  return { byWord, size: byWord.size };
+}
+
 /**
  * Load (once) and index the bundled WordNet thesaurus. Concurrent and
  * repeat callers share the same promise. Failure resolves to
@@ -65,7 +131,7 @@ export function loadWordNetLexicon(
       const response = await fetchFn(url);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = await response.text();
-      const index = buildLexiconIndex(parseLexiconTsv(text));
+      const index = await parseWordNetTsvChunked(text);
       if (index.size === 0) throw new Error("empty lexicon asset");
       return { index, loaded: true, entryCount: index.size };
     } catch {

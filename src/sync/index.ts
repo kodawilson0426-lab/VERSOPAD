@@ -8,3 +8,4 @@
  */
 export * from "./bundle";
 export * from "./webdav";
+export * from "./providers";

@@ -27,6 +27,16 @@
 // Documents stored before v3 (no docType/metadata) read back as
 // song/{} in list/load/save results.
 //
+// Phase-2 C2 adds the secure store (Android Keystore AES-GCM secrets:
+// WebDAV credentials, OAuth tokens; web fallback is in-memory only and
+// says so via persistent:false) and the native HTTP transport for
+// user-configured sync (HTTPS only except localhost, manual redirects
+// with auth stripped cross-host; web fallback is fetch with the same
+// validation/redirect rules). See docs/lanes/C2-native-sync.md.
+// Phase-3 D1 adds OAuth redirect capture + external-browser open +
+// Keystore OAuth token/pending-attempt/secret stores for the cloud
+// provider connect flow. See docs/lanes/D1-oauth.md.
+//
 // Keep validation rules/limits in sync with VersoPadNativePlugin.kt.
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -99,6 +109,11 @@ interface VersoPadNativePluginV3
     VersoPadNativePlugin,
     'listDocuments' | 'createDocument' | 'loadDocument' | 'saveDocument'
   > {
+  /** Capacitor listener registration (oauthRedirect events, D1). */
+  addListener(
+    eventName: string,
+    listenerFunc: (event: { url?: unknown }) => void,
+  ): Promise<{ remove(): Promise<void> }>;
   listDocuments(): Promise<{ documents: DocumentSummaryV3[] }>;
   createDocument(options: {
     title: string;
@@ -142,6 +157,33 @@ export const MAX_SHARE_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_SHARE_FILE_BASE64_LENGTH =
   Math.ceil(MAX_SHARE_FILE_BYTES / 3) * 4;
 export const MAX_PICK_BYTES = 10 * 1024 * 1024;
+
+// Secure store caps (C2; mirrored in the Kotlin plugin). Keys are
+// namespaced identifiers like "webdav.credentials" or
+// "oauth.google-drive.tokens"; values are secrets (passwords, tokens,
+// small JSON), never documents.
+export const MAX_SECURE_STORE_KEY_LENGTH = 128;
+export const MAX_SECURE_STORE_VALUE_LENGTH = 65_536;
+export const SECURE_STORE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+// HTTP transport caps (C2; mirrored in the Kotlin plugin).
+export const MAX_HTTP_URL_LENGTH = 8192;
+export const MAX_HTTP_HEADERS = 64;
+export const MAX_HTTP_HEADER_NAME_LENGTH = 128;
+export const MAX_HTTP_HEADER_VALUE_LENGTH = 8192;
+/** Request body ceiling (decoded bytes), matching shareFile. */
+export const MAX_HTTP_REQUEST_BYTES = 64 * 1024 * 1024;
+/** Response body ceiling; larger responses reject RESPONSE_TOO_LARGE. */
+export const MAX_HTTP_RESPONSE_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+export const MIN_HTTP_TIMEOUT_MS = 100;
+export const MAX_HTTP_TIMEOUT_MS = 300_000;
+export const MAX_HTTP_REDIRECTS = 5;
+/** Methods the transport will send (WebDAV needs PROPFIND/MKCOL). */
+export const HTTP_METHODS: readonly string[] = [
+  'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS',
+  'PROPFIND', 'MKCOL',
+];
 
 // Contract v3 document type/metadata caps (mirrored in the Kotlin plugin).
 export const DOCUMENT_TYPES: readonly DocumentType[] = [
@@ -252,6 +294,46 @@ export interface ShareFileOptions {
 export type PickTextFileResult =
   | { cancelled: true }
   | { cancelled: false; name: string; text: string };
+
+export interface SecureStoreSetResult { persistent: boolean }
+export interface SecureStoreGetResult { value: string | null; persistent: boolean }
+export interface SecureStoreDeleteResult { deleted: boolean; persistent: boolean }
+
+export interface HttpRequestOptions {
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  /** UTF-8 text body. Mutually exclusive with bodyBase64. */
+  bodyText?: string;
+  /** Canonical padded base64 binary body. Mutually exclusive with bodyText. */
+  bodyBase64?: string;
+  /** Whole-request timeout (connect + redirects + body). Default 30s. */
+  timeoutMs?: number;
+}
+
+export interface HttpResponseResult {
+  status: number;
+  /** Lowercase header names; repeated headers joined with ", ". */
+  headers: Record<string, string>;
+  bodyText: string;
+  /** Present only when the body is not valid UTF-8 (bodyText lossy). */
+  bodyBase64?: string;
+}
+
+/**
+ * Structural twin of src/sync/webdav.ts FetchLike, defined here so the
+ * bridge stays dependency-free (sync modules must not be imported by
+ * the native layer). nativeFetch satisfies FetchLike exactly.
+ */
+export type NativeFetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+) => Promise<{
+  status: number;
+  ok: boolean;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}>;
 
 // ---------------------------------------------------------------------------
 // Public API (envelopes unwrapped)
@@ -624,6 +706,660 @@ export async function pickTextFile(): Promise<PickTextFileResult> {
   } finally {
     pickInProgress = false;
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Secure store (C2): Keystore-backed secrets for sync credentials/tokens
+// ---------------------------------------------------------------------------
+
+/**
+ * Store a secret (WebDAV password JSON, OAuth tokens, ...). Native:
+ * AES-256-GCM under an Android Keystore key that never leaves the
+ * Keystore; ciphertext+IV in app-private SharedPreferences (excluded
+ * from backup). Browser fallback: in-memory only — never localStorage —
+ * and the result honestly reports persistent:false, so the UI can say
+ * "you will re-enter this next session" instead of pretending.
+ */
+export async function secureStoreSet(options: {
+  key: string;
+  value: string;
+}): Promise<SecureStoreSetResult> {
+  assertOptionsObject(options, 'secureStoreSet');
+  const valid = {
+    key: validateSecureStoreKey(options.key),
+    value: validateSecureStoreValue(options.value),
+  };
+  if (isNative()) {
+    const result = await NativePlugin.secureStoreSet(valid);
+    return { persistent: assertPersistentFlag(result, 'secureStoreSet') };
+  }
+  secureStoreMemory.set(valid.key, valid.value);
+  return { persistent: false };
+}
+
+/** Read a secret; value is null when no entry exists for the key. */
+export async function secureStoreGet(options: {
+  key: string;
+}): Promise<SecureStoreGetResult> {
+  assertOptionsObject(options, 'secureStoreGet');
+  const key = validateSecureStoreKey(options.key);
+  if (isNative()) {
+    const result = await NativePlugin.secureStoreGet({ key });
+    const persistent = assertPersistentFlag(result, 'secureStoreGet');
+    const value = (result as { value?: unknown }).value;
+    if (value !== null && (typeof value !== 'string' || value.length > MAX_SECURE_STORE_VALUE_LENGTH)) {
+      throw malformed('secureStoreGet result');
+    }
+    return { value: value as string | null, persistent };
+  }
+  return { value: secureStoreMemory.get(key) ?? null, persistent: false };
+}
+
+/** Delete a secret; deleted:false when there was nothing to delete. */
+export async function secureStoreDelete(options: {
+  key: string;
+}): Promise<SecureStoreDeleteResult> {
+  assertOptionsObject(options, 'secureStoreDelete');
+  const key = validateSecureStoreKey(options.key);
+  if (isNative()) {
+    const result = await NativePlugin.secureStoreDelete({ key });
+    const persistent = assertPersistentFlag(result, 'secureStoreDelete');
+    const deleted = (result as { deleted?: unknown }).deleted;
+    if (typeof deleted !== 'boolean') throw malformed('secureStoreDelete result');
+    return { deleted, persistent };
+  }
+  return { deleted: secureStoreMemory.delete(key), persistent: false };
+}
+
+/** Browser-dev secure store: process memory only, by design. */
+const secureStoreMemory = new Map<string, string>();
+
+function assertPersistentFlag(result: unknown, what: string): boolean {
+  const persistent = (result as { persistent?: unknown } | null)?.persistent;
+  if (typeof persistent !== 'boolean') throw malformed(`${what} result`);
+  return persistent;
+}
+
+/** Default secure-store key for the WebDAV credentials entry. */
+export const WEBDAV_CREDENTIALS_SECURE_KEY = 'webdav.credentials';
+
+export interface SecureWebDavCredentials {
+  username: string;
+  password: string;
+}
+
+/**
+ * CredentialStore-shaped adapter (src/sync/webdav.ts) over the secure
+ * store, so the coordinator can wire WebDAV without touching sync
+ * modules: `new WebDavSyncClient({ config, credentialStore:
+ * createSecureWebDavCredentialStore(), fetch: nativeFetch })`.
+ * A stored value that no longer parses reads back as null (re-enter
+ * credentials) rather than throwing into the sync path. toJSON is
+ * redacted, mirroring InMemoryCredentialStore.
+ */
+export function createSecureWebDavCredentialStore(
+  key: string = WEBDAV_CREDENTIALS_SECURE_KEY,
+): {
+  get(): Promise<SecureWebDavCredentials | null>;
+  set(credentials: SecureWebDavCredentials): Promise<void>;
+  clear(): Promise<void>;
+  toJSON(): { hasCredentials: boolean };
+} {
+  const validKey = validateSecureStoreKey(key);
+  let knownPresent = false;
+  return {
+    async get(): Promise<SecureWebDavCredentials | null> {
+      const { value } = await secureStoreGet({ key: validKey });
+      if (value === null) {
+        knownPresent = false;
+        return null;
+      }
+      try {
+        const parsed = JSON.parse(value) as Partial<SecureWebDavCredentials>;
+        if (
+          typeof parsed.username === 'string' && parsed.username.length > 0 &&
+          typeof parsed.password === 'string' && parsed.password.length > 0
+        ) {
+          knownPresent = true;
+          return { username: parsed.username, password: parsed.password };
+        }
+      } catch {
+        // fall through: unparseable stored value = no credentials
+      }
+      knownPresent = false;
+      return null;
+    },
+    async set(credentials: SecureWebDavCredentials): Promise<void> {
+      if (
+        typeof credentials?.username !== 'string' || credentials.username.length === 0 ||
+        credentials.username.length > 1024 ||
+        typeof credentials?.password !== 'string' || credentials.password.length === 0 ||
+        credentials.password.length > 4096
+      ) {
+        throw invalid('Enter a WebDAV username and password.');
+      }
+      await secureStoreSet({
+        key: validKey,
+        value: JSON.stringify({
+          username: credentials.username,
+          password: credentials.password,
+        }),
+      });
+      knownPresent = true;
+    },
+    async clear(): Promise<void> {
+      await secureStoreDelete({ key: validKey });
+      knownPresent = false;
+    },
+    toJSON(): { hasCredentials: boolean } {
+      return { hasCredentials: knownPresent };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// HTTP transport (C2): native requests for user-configured sync
+// ---------------------------------------------------------------------------
+
+/**
+ * One HTTP request through the native transport (Kotlin socket/TLS
+ * client, no WebView CORS) or, in the browser, fetch with identical
+ * validation and redirect rules. HTTPS only — plain HTTP rejects
+ * INSECURE_URL except localhost/127.0.0.1/[::1] (local dev servers).
+ * Redirects (301/302/303/307/308 with Location, max MAX_HTTP_REDIRECTS)
+ * are followed manually: Authorization and Cookie are stripped when
+ * the host changes, an https->http downgrade is refused, and
+ * 301/302/303 rewrite non-GET/HEAD to GET without a body. A 3xx
+ * without Location (e.g. Drive's 308 resume signal) is returned as-is.
+ * Response bodies over MAX_HTTP_RESPONSE_BYTES reject
+ * RESPONSE_TOO_LARGE; transport failures reject NETWORK_ERROR with a
+ * generic message that never embeds the URL or headers.
+ */
+export async function httpRequest(
+  options: HttpRequestOptions,
+): Promise<HttpResponseResult> {
+  assertOptionsObject(options, 'httpRequest');
+  const valid = validateHttpRequestOptions(options);
+  if (isNative()) {
+    const result = await NativePlugin.httpRequest({
+      url: valid.url,
+      method: valid.method,
+      headers: valid.headers,
+      ...(valid.bodyText !== undefined ? { bodyText: valid.bodyText } : {}),
+      ...(valid.bodyBase64 !== undefined ? { bodyBase64: valid.bodyBase64 } : {}),
+      timeoutMs: valid.timeoutMs,
+    });
+    return assertHttpResponse(result);
+  }
+  return httpRequestLocal(valid);
+}
+
+/**
+ * FetchLike adapter for the sync modules (WebDAV + providers): pass as
+ * `fetch: nativeFetch`. Text bodies only, matching FetchLike; binary
+ * provider uploads use httpRequest bodyBase64 directly.
+ */
+export const nativeFetch: NativeFetchLike = async (url, init) => {
+  const result = await httpRequest({
+    url,
+    method: init.method,
+    headers: init.headers,
+    ...(init.body !== undefined ? { bodyText: init.body } : {}),
+  });
+  const headers = result.headers;
+  return {
+    status: result.status,
+    ok: result.status >= 200 && result.status < 300,
+    headers: {
+      get(name: string): string | null {
+        return headers[name.toLowerCase()] ?? null;
+      },
+    },
+    text: async () => result.bodyText,
+  };
+};
+
+
+// ---------------------------------------------------------------------------
+// OAuth connect wiring (D1): redirect capture, external browser, token store
+// ---------------------------------------------------------------------------
+//
+// Redirect URIs registered in the provider consoles
+// (docs/REGISTRATION-CLOUD.md):
+//   Google Drive: com.coldakoda.versopad://oauth/google
+//   Dropbox:      com.coldakoda.versopad://oauth/dropbox
+// Android captures them via an intent-filter on MainActivity; the
+// native plugin validates scheme/host/path strictly, then either
+// notifies JS listeners ("oauthRedirect", warm start) or holds the URL
+// for getLaunchOAuthUrl() (cold start). The bridge re-validates and
+// parses here — a URL that is not exactly one of the two redirects is
+// dropped silently. Authorization codes, verifiers, and tokens are
+// never logged and never appear in error messages.
+
+export const OAUTH_REDIRECT_SCHEME = 'com.coldakoda.versopad';
+export const OAUTH_REDIRECT_HOST = 'oauth';
+export const OAUTH_REDIRECT_PATHS = {
+  'google-drive': '/google',
+  dropbox: '/dropbox',
+} as const;
+export type OAuthProviderId = keyof typeof OAUTH_REDIRECT_PATHS;
+
+/** The exact redirect URI to register for a provider. */
+export function oauthRedirectUri(providerId: OAuthProviderId): string {
+  return `${OAUTH_REDIRECT_SCHEME}://${OAUTH_REDIRECT_HOST}${OAUTH_REDIRECT_PATHS[providerId]}`;
+}
+
+export interface OAuthRedirect {
+  providerId: OAuthProviderId;
+  /** Authorization code; present on success. Never log this. */
+  code: string | null;
+  /** CSRF state echoed by the provider; checked by completeConnect. */
+  state: string | null;
+  /** Provider error code (e.g. "access_denied"), or null. */
+  error: string | null;
+  errorDescription: string | null;
+}
+
+const MAX_OAUTH_REDIRECT_URL_LENGTH = 8192;
+const MAX_OAUTH_CODE_LENGTH = 4096;
+const MAX_OAUTH_STATE_LENGTH = 512;
+
+/**
+ * Strictly parse an OAuth redirect URL. Returns null for anything that
+ * is not exactly com.coldakoda.versopad://oauth/google|dropbox with
+ * single-valued, bounded query params and no credentials/port/fragment.
+ */
+export function parseOAuthRedirectUrl(raw: unknown): OAuthRedirect | null {
+  if (
+    typeof raw !== 'string' ||
+    raw.length === 0 ||
+    raw.length > MAX_OAUTH_REDIRECT_URL_LENGTH ||
+    /[\u0000-\u0020\u007f]/.test(raw)
+  ) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== `${OAUTH_REDIRECT_SCHEME}:` ||
+    url.hostname !== OAUTH_REDIRECT_HOST ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.port !== '' ||
+    url.hash !== ''
+  ) {
+    return null;
+  }
+  const providerId = (Object.keys(OAUTH_REDIRECT_PATHS) as OAuthProviderId[]).find(
+    (id) => OAUTH_REDIRECT_PATHS[id] === url.pathname,
+  );
+  if (!providerId) return null;
+  const param = (name: string, maxLength: number): string | null | undefined => {
+    const values = url.searchParams.getAll(name);
+    if (values.length === 0) return null;
+    if (values.length > 1) return undefined; // duplicate = malformed
+    const value = values[0];
+    if (value.length === 0 || value.length > maxLength) return undefined;
+    return value;
+  };
+  const code = param('code', MAX_OAUTH_CODE_LENGTH);
+  const state = param('state', MAX_OAUTH_STATE_LENGTH);
+  const error = param('error', 128);
+  const errorDescription = param('error_description', 512);
+  if (
+    code === undefined ||
+    state === undefined ||
+    error === undefined ||
+    errorDescription === undefined
+  ) {
+    return null;
+  }
+  // A usable redirect carries exactly one outcome: code or error.
+  if ((code === null) === (error === null)) return null;
+  return { providerId, code, state, error, errorDescription };
+}
+
+/** Validate an external-browser URL: https only, no credentials. */
+export function validateExternalUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_HTTP_URL_LENGTH) {
+    throw invalid('External URL must be a non-empty https URL.');
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw invalid('External URL must be a valid https URL.');
+  }
+  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') {
+    throw invalid(
+      'External URL must be https without embedded credentials. Sign-in pages are never opened over plain http.',
+    );
+  }
+  return raw;
+}
+
+/**
+ * Open a URL in the system browser (OAuth authorization pages).
+ * Native: ACTION_VIEW intent (the user's browser / Custom Tab host —
+ * never an embedded WebView credential prompt). Browser dev fallback:
+ * window.open with noopener; opened:false if the popup was blocked.
+ */
+export async function openExternalUrl(options: {
+  url: string;
+}): Promise<{ opened: boolean }> {
+  assertOptionsObject(options, 'openExternalUrl');
+  const url = validateExternalUrl(options.url);
+  if (isNative()) {
+    const result = await NativePlugin.openExternalUrl({ url });
+    const opened = (result as { opened?: unknown } | null)?.opened;
+    if (typeof opened !== 'boolean') throw malformed('openExternalUrl result');
+    return { opened };
+  }
+  const win = globalThis.open?.(url, '_blank', 'noopener,noreferrer');
+  return { opened: win !== null && win !== undefined };
+}
+
+type OAuthRedirectCallback = (redirect: OAuthRedirect) => void;
+const oauthRedirectCallbacks = new Set<OAuthRedirectCallback>();
+let oauthListenerRegistered = false;
+
+/**
+ * Subscribe to warm-start OAuth redirects. The callback receives the
+ * parsed, validated redirect only. Returns an unsubscribe function.
+ * In browser dev there is no deep link, so this never fires (the
+ * connect flow reports that honestly instead of faking a return).
+ */
+export function onOAuthRedirect(callback: OAuthRedirectCallback): () => void {
+  oauthRedirectCallbacks.add(callback);
+  if (isNative() && !oauthListenerRegistered) {
+    oauthListenerRegistered = true;
+    void NativePlugin.addListener('oauthRedirect', (event) => {
+      const redirect = parseOAuthRedirectUrl(event?.url);
+      if (!redirect) return; // invalid/foreign deep link: drop, never log
+      for (const cb of [...oauthRedirectCallbacks]) {
+        try {
+          cb(redirect);
+        } catch {
+          // A listener failure must not break redirect delivery.
+        }
+      }
+    }).catch(() => {
+      oauthListenerRegistered = false;
+    });
+  }
+  return () => {
+    oauthRedirectCallbacks.delete(callback);
+  };
+}
+
+/**
+ * Cold-start redirect: the URL the app was launched with, parsed and
+ * validated, consumed natively on read so it is never replayed.
+ * Null when the app was not launched from an OAuth redirect.
+ */
+export async function getLaunchOAuthUrl(): Promise<OAuthRedirect | null> {
+  if (!isNative()) return null;
+  const result = await NativePlugin.getLaunchOAuthUrl();
+  const url = (result as { url?: unknown } | null)?.url;
+  if (url === null || url === undefined) return null;
+  return parseOAuthRedirectUrl(url);
+}
+
+// -- Keystore OAuth token store ---------------------------------------------
+//
+// Structural twin of src/sync/providers/oauth.ts OAuthTokenStore /
+// OAuthTokens, defined here so the bridge stays dependency-free (same
+// pattern as NativeFetchLike). Tokens persist only in the Keystore
+// secure store under oauth.google-drive / oauth.dropbox — never in
+// localStorage. A damaged/unparseable entry reads as null (signed
+// out; reconnect) rather than throwing into status().
+
+export interface SecureOAuthTokens {
+  accessToken: string;
+  refreshToken?: string;
+  /** Epoch ms when the access token expires; null if unknown. */
+  expiresAt: number | null;
+  scope?: string;
+  tokenType?: string;
+}
+
+export interface SecureOAuthTokenStore {
+  get(): Promise<SecureOAuthTokens | null>;
+  set(tokens: SecureOAuthTokens): Promise<void>;
+  clear(): Promise<void>;
+  toJSON(): { providerId: OAuthProviderId; hasTokens: boolean };
+}
+
+/** Secure-store key for a provider's OAuth tokens. */
+export function oauthTokenSecureKey(providerId: OAuthProviderId): string {
+  return `oauth.${providerId}`;
+}
+
+const MAX_OAUTH_TOKEN_LENGTH = 8192;
+
+function parseStoredOAuthTokens(value: string): SecureOAuthTokens | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const t = parsed as Record<string, unknown>;
+  if (
+    typeof t.accessToken !== 'string' ||
+    t.accessToken.length === 0 ||
+    t.accessToken.length > MAX_OAUTH_TOKEN_LENGTH ||
+    !(
+      t.refreshToken === undefined ||
+      (typeof t.refreshToken === 'string' &&
+        t.refreshToken.length > 0 &&
+        t.refreshToken.length <= MAX_OAUTH_TOKEN_LENGTH)
+    ) ||
+    !(
+      t.expiresAt === null ||
+      t.expiresAt === undefined ||
+      (typeof t.expiresAt === 'number' && Number.isFinite(t.expiresAt))
+    ) ||
+    !(
+      t.scope === undefined ||
+      (typeof t.scope === 'string' && t.scope.length <= 512)
+    ) ||
+    !(
+      t.tokenType === undefined ||
+      (typeof t.tokenType === 'string' && t.tokenType.length <= 64)
+    )
+  ) {
+    return null;
+  }
+  return {
+    accessToken: t.accessToken,
+    ...(typeof t.refreshToken === 'string'
+      ? { refreshToken: t.refreshToken }
+      : {}),
+    expiresAt: typeof t.expiresAt === 'number' ? t.expiresAt : null,
+    ...(typeof t.scope === 'string' ? { scope: t.scope } : {}),
+    ...(typeof t.tokenType === 'string' ? { tokenType: t.tokenType } : {}),
+  };
+}
+
+export function createSecureOAuthTokenStore(
+  providerId: OAuthProviderId,
+): SecureOAuthTokenStore {
+  const key = oauthTokenSecureKey(providerId);
+  let knownPresent = false;
+  return {
+    async get(): Promise<SecureOAuthTokens | null> {
+      let value: string | null;
+      try {
+        ({ value } = await secureStoreGet({ key }));
+      } catch {
+        // Keystore entry unreadable (damage/invalidated key): report
+        // signed-out so status() is honest and reconnect recovers.
+        knownPresent = false;
+        return null;
+      }
+      const tokens = value === null ? null : parseStoredOAuthTokens(value);
+      knownPresent = tokens !== null;
+      return tokens;
+    },
+    async set(tokens: SecureOAuthTokens): Promise<void> {
+      const valid = parseStoredOAuthTokens(JSON.stringify(tokens ?? null));
+      if (!valid) {
+        throw invalid('OAuth tokens must carry a non-empty access token.');
+      }
+      await secureStoreSet({ key, value: JSON.stringify(valid) });
+      knownPresent = true;
+    },
+    async clear(): Promise<void> {
+      await secureStoreDelete({ key });
+      knownPresent = false;
+    },
+    toJSON(): { providerId: OAuthProviderId; hasTokens: boolean } {
+      return { providerId, hasTokens: knownPresent };
+    },
+  };
+}
+
+// -- Pending OAuth attempt (PKCE verifier/state across process death) -------
+//
+// connect() keeps the verifier/state in memory, but Android may kill
+// the app process while the system browser is in front. The pending
+// attempt therefore also lives in the Keystore secure store (never
+// localStorage, never logged), bound to one provider, with a short
+// TTL, and is cleared on completion, failure, or expiry.
+
+export interface PendingOAuthAttempt {
+  providerId: OAuthProviderId;
+  codeVerifier: string;
+  state: string;
+  /** Epoch ms when connect() started the attempt. */
+  createdAt: number;
+}
+
+export const PENDING_OAUTH_SECURE_KEY = 'oauth.pending';
+export const PENDING_OAUTH_TTL_MS = 10 * 60 * 1000;
+
+export async function savePendingOAuthAttempt(
+  attempt: PendingOAuthAttempt,
+): Promise<void> {
+  if (
+    !attempt ||
+    (attempt.providerId !== 'google-drive' && attempt.providerId !== 'dropbox') ||
+    typeof attempt.codeVerifier !== 'string' ||
+    attempt.codeVerifier.length < 43 ||
+    attempt.codeVerifier.length > 128 ||
+    typeof attempt.state !== 'string' ||
+    attempt.state.length === 0 ||
+    attempt.state.length > MAX_OAUTH_STATE_LENGTH ||
+    typeof attempt.createdAt !== 'number' ||
+    !Number.isFinite(attempt.createdAt)
+  ) {
+    throw invalid('Pending OAuth attempt is malformed.');
+  }
+  await secureStoreSet({
+    key: PENDING_OAUTH_SECURE_KEY,
+    value: JSON.stringify(attempt),
+  });
+}
+
+/** Read + clear the pending attempt; null when absent/damaged/expired. */
+export async function takePendingOAuthAttempt(
+  now: number = Date.now(),
+): Promise<PendingOAuthAttempt | null> {
+  let value: string | null;
+  try {
+    ({ value } = await secureStoreGet({ key: PENDING_OAUTH_SECURE_KEY }));
+  } catch {
+    value = null;
+  }
+  await secureStoreDelete({ key: PENDING_OAUTH_SECURE_KEY }).catch(
+    () => undefined,
+  );
+  if (value === null) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<PendingOAuthAttempt>;
+    if (
+      typeof parsed.providerId !== 'string' ||
+      (parsed.providerId !== 'google-drive' && parsed.providerId !== 'dropbox') ||
+      typeof parsed.codeVerifier !== 'string' ||
+      parsed.codeVerifier.length < 43 ||
+      parsed.codeVerifier.length > 128 ||
+      typeof parsed.state !== 'string' ||
+      parsed.state.length === 0 ||
+      typeof parsed.createdAt !== 'number' ||
+      !Number.isFinite(parsed.createdAt) ||
+      now - parsed.createdAt > PENDING_OAUTH_TTL_MS ||
+      parsed.createdAt > now + 60_000
+    ) {
+      return null;
+    }
+    return parsed as PendingOAuthAttempt;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPendingOAuthAttempt(): Promise<void> {
+  await secureStoreDelete({ key: PENDING_OAUTH_SECURE_KEY });
+}
+
+// -- Provider secrets (client secret / Firebase apiKey) ---------------------
+//
+// Values Jane enters that must never sit in localStorage: an OAuth
+// client secret (only if his registered client type requires one) and
+// the Firebase web apiKey. Both live in the Keystore secure store.
+
+export type ProviderSecretId = OAuthProviderId | 'firebase';
+
+export function providerSecretSecureKey(providerId: ProviderSecretId): string {
+  return providerId === 'firebase'
+    ? 'firebase.api-key'
+    : `oauth.${providerId}.client-secret`;
+}
+
+export async function saveProviderSecret(
+  providerId: ProviderSecretId,
+  secret: string,
+): Promise<void> {
+  if (
+    typeof secret !== 'string' ||
+    secret.trim().length === 0 ||
+    secret.length > 4096
+  ) {
+    throw invalid('Provider secret must be a non-empty string.');
+  }
+  await secureStoreSet({
+    key: providerSecretSecureKey(providerId),
+    value: secret.trim(),
+  });
+}
+
+/** The stored secret, or null. Callers must never log or render it. */
+export async function loadProviderSecret(
+  providerId: ProviderSecretId,
+): Promise<string | null> {
+  try {
+    const { value } = await secureStoreGet({
+      key: providerSecretSecureKey(providerId),
+    });
+    return value && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearProviderSecret(
+  providerId: ProviderSecretId,
+): Promise<void> {
+  await secureStoreDelete({ key: providerSecretSecureKey(providerId) });
 }
 
 // ---------------------------------------------------------------------------
@@ -1183,45 +1919,43 @@ export function validateShareFileOptions(
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+const BASE64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 /**
  * Strict canonical-base64 decode: length a multiple of 4, standard
  * alphabet, padding only as a final "=" or "==", decoded size capped at
- * MAX_SHARE_FILE_BYTES. Empty string decodes to an empty file. Mirrors
- * the Kotlin plugin (java.util.Base64 strict decoder + same cap).
+ * maxBytes (checked before decoding). Empty string decodes to empty.
+ * Mirrors the Kotlin plugin (java.util.Base64 strict decoder + caps).
  */
-export function decodeShareFileBase64(base64: unknown): Uint8Array {
+function decodeCanonicalBase64(
+  base64: unknown,
+  maxBytes: number,
+  field: string,
+): Uint8Array {
   if (typeof base64 !== 'string') {
-    throw invalid('base64 must be a string');
+    throw invalid(`${field} must be a string`);
   }
-  if (base64.length > MAX_SHARE_FILE_BASE64_LENGTH) {
-    throw invalid(
-      `base64 must decode to at most ${MAX_SHARE_FILE_BYTES} bytes`,
-    );
+  if (base64.length > Math.ceil(maxBytes / 3) * 4) {
+    throw invalid(`${field} must decode to at most ${maxBytes} bytes`);
   }
   if (base64.length % 4 !== 0 || !BASE64_PATTERN.test(base64)) {
-    throw invalid('base64 must be canonical padded base64');
+    throw invalid(`${field} must be canonical padded base64`);
   }
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  // A lone "=" group like "AB=C" is already excluded by the pattern; also
-  // reject padding that would imply a negative/oversized payload.
   const decodedLength = (base64.length / 4) * 3 - padding;
-  if (decodedLength < 0 || decodedLength > MAX_SHARE_FILE_BYTES) {
-    throw invalid(
-      `base64 must decode to at most ${MAX_SHARE_FILE_BYTES} bytes`,
-    );
+  if (decodedLength < 0 || decodedLength > maxBytes) {
+    throw invalid(`${field} must decode to at most ${maxBytes} bytes`);
   }
   const bytes = new Uint8Array(decodedLength);
-  const alphabet =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let out = 0;
   for (let i = 0; i < base64.length; i += 4) {
-    const a = alphabet.indexOf(base64[i]);
-    const b = alphabet.indexOf(base64[i + 1]);
-    const c = base64[i + 2] === '=' ? 0 : alphabet.indexOf(base64[i + 2]);
-    const d = base64[i + 3] === '=' ? 0 : alphabet.indexOf(base64[i + 3]);
+    const a = BASE64_ALPHABET.indexOf(base64[i]);
+    const b = BASE64_ALPHABET.indexOf(base64[i + 1]);
+    const c = base64[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(base64[i + 2]);
+    const d = base64[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(base64[i + 3]);
     if (a < 0 || b < 0 || c < 0 || d < 0) {
-      throw invalid('base64 must be canonical padded base64');
+      throw invalid(`${field} must be canonical padded base64`);
     }
     const triple = (a << 18) | (b << 12) | (c << 6) | d;
     if (out < decodedLength) bytes[out++] = (triple >> 16) & 0xff;
@@ -1229,6 +1963,210 @@ export function decodeShareFileBase64(base64: unknown): Uint8Array {
     if (out < decodedLength) bytes[out++] = triple & 0xff;
   }
   return bytes;
+}
+
+/** Canonical padded base64 encode (response bodies, web fallback). */
+function encodeCanonicalBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triple = (a << 16) | (b << 8) | c;
+    out += BASE64_ALPHABET[(triple >> 18) & 0x3f];
+    out += BASE64_ALPHABET[(triple >> 12) & 0x3f];
+    out += i + 1 < bytes.length ? BASE64_ALPHABET[(triple >> 6) & 0x3f] : '=';
+    out += i + 2 < bytes.length ? BASE64_ALPHABET[triple & 0x3f] : '=';
+  }
+  return out;
+}
+
+/**
+ * shareFile payload decode: canonical padded base64 capped at
+ * MAX_SHARE_FILE_BYTES. Empty string decodes to an empty file.
+ */
+export function decodeShareFileBase64(base64: unknown): Uint8Array {
+  return decodeCanonicalBase64(base64, MAX_SHARE_FILE_BYTES, 'base64');
+}
+
+// ---------------------------------------------------------------------------
+// Secure store + HTTP validation (C2; mirrored in the Kotlin plugin)
+// ---------------------------------------------------------------------------
+
+export function validateSecureStoreKey(key: unknown): string {
+  if (typeof key !== 'string' || !SECURE_STORE_KEY_PATTERN.test(key)) {
+    throw invalid(
+      `key must match ${SECURE_STORE_KEY_PATTERN.source} ` +
+        `(at most ${MAX_SECURE_STORE_KEY_LENGTH} characters)`,
+    );
+  }
+  return key;
+}
+
+export function validateSecureStoreValue(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw invalid('value must be a non-empty string');
+  }
+  if (value.length > MAX_SECURE_STORE_VALUE_LENGTH) {
+    throw invalid(
+      `value must be at most ${MAX_SECURE_STORE_VALUE_LENGTH} characters`,
+    );
+  }
+  return value;
+}
+
+function isLocalhostHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}
+
+/**
+ * Validate + normalize an httpRequest URL. HTTPS required; HTTP only
+ * for localhost. Embedded credentials are rejected so secrets can
+ * never leak through a URL into logs or state. The fragment is dropped
+ * (fragments are never sent over HTTP).
+ */
+export function validateHttpUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > MAX_HTTP_URL_LENGTH) {
+    throw invalid(`url must be a string of at most ${MAX_HTTP_URL_LENGTH} characters`);
+  }
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw invalid('url must be a valid absolute URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw invalid('url must use https (http is allowed only for localhost)');
+  }
+  if (url.protocol === 'http:' && !isLocalhostHost(url.hostname)) {
+    throw new VersoPadBridgeError(
+      'Refusing plain HTTP to a non-localhost server; use HTTPS so ' +
+        'credentials and tokens are not readable on the path.',
+      'INSECURE_URL',
+    );
+  }
+  if (url.username !== '' || url.password !== '') {
+    throw invalid('url must not contain embedded credentials');
+  }
+  if (url.hostname === '') throw invalid('url must contain a host');
+  url.hash = '';
+  return url.href;
+}
+
+const HTTP_HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+/** Hop-by-hop / framing headers the transport owns; callers must not set them. */
+const FORBIDDEN_HTTP_HEADERS: ReadonlySet<string> = new Set([
+  'host', 'content-length', 'connection', 'transfer-encoding', 'te',
+  'trailer', 'upgrade', 'proxy-authorization', 'proxy-connection',
+  'keep-alive', 'expect',
+]);
+
+export function validateHttpHeaders(
+  headers: unknown,
+): Record<string, string> {
+  if (headers === undefined) return {};
+  if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) {
+    throw invalid('headers must be an object of string values');
+  }
+  const entries = Object.entries(headers as Record<string, unknown>);
+  if (entries.length > MAX_HTTP_HEADERS) {
+    throw invalid(`at most ${MAX_HTTP_HEADERS} headers can be sent`);
+  }
+  const valid: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    if (
+      name.length === 0 ||
+      name.length > MAX_HTTP_HEADER_NAME_LENGTH ||
+      !HTTP_HEADER_NAME_PATTERN.test(name)
+    ) {
+      throw invalid(`invalid header name: ${JSON.stringify(name.slice(0, 64))}`);
+    }
+    if (FORBIDDEN_HTTP_HEADERS.has(name.toLowerCase())) {
+      throw invalid(`header ${name} is managed by the transport and must not be set`);
+    }
+    if (
+      typeof value !== 'string' ||
+      value.length > MAX_HTTP_HEADER_VALUE_LENGTH ||
+      /[\u0000-\u001F\u007F]/.test(value)
+    ) {
+      throw invalid(
+        `header ${name} must be a string of at most ` +
+          `${MAX_HTTP_HEADER_VALUE_LENGTH} characters without control characters`,
+      );
+    }
+    valid[name] = value;
+  }
+  return valid;
+}
+
+export interface ValidatedHttpRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  bodyText?: string;
+  bodyBase64?: string;
+  /** Decoded body bytes for the web fallback; native re-derives them. */
+  bodyBytes?: Uint8Array;
+  timeoutMs: number;
+}
+
+/** Validates httpRequest input (exported for tests / pre-flight). */
+export function validateHttpRequestOptions(
+  options: HttpRequestOptions,
+): ValidatedHttpRequest {
+  const url = validateHttpUrl(options.url);
+  if (typeof options.method !== 'string') throw invalid('method must be a string');
+  const method = options.method.trim().toUpperCase();
+  if (!HTTP_METHODS.includes(method)) {
+    throw invalid(`method must be one of ${HTTP_METHODS.join(', ')}`);
+  }
+  const headers = validateHttpHeaders(options.headers);
+  const hasText = options.bodyText !== undefined;
+  const hasBase64 = options.bodyBase64 !== undefined;
+  if (hasText && hasBase64) {
+    throw invalid('bodyText and bodyBase64 are mutually exclusive');
+  }
+  if ((method === 'GET' || method === 'HEAD') && (hasText || hasBase64)) {
+    throw invalid(`${method} requests must not carry a body`);
+  }
+  let bodyBytes: Uint8Array | undefined;
+  if (hasText) {
+    if (typeof options.bodyText !== 'string') throw invalid('bodyText must be a string');
+    bodyBytes = new TextEncoder().encode(options.bodyText);
+    if (bodyBytes.length > MAX_HTTP_REQUEST_BYTES) {
+      throw invalid(`bodyText must encode to at most ${MAX_HTTP_REQUEST_BYTES} bytes`);
+    }
+  } else if (hasBase64) {
+    bodyBytes = decodeCanonicalBase64(
+      options.bodyBase64,
+      MAX_HTTP_REQUEST_BYTES,
+      'bodyBase64',
+    );
+  }
+  let timeoutMs = DEFAULT_HTTP_TIMEOUT_MS;
+  if (options.timeoutMs !== undefined) {
+    if (
+      typeof options.timeoutMs !== 'number' ||
+      !Number.isInteger(options.timeoutMs) ||
+      options.timeoutMs < MIN_HTTP_TIMEOUT_MS ||
+      options.timeoutMs > MAX_HTTP_TIMEOUT_MS
+    ) {
+      throw invalid(
+        `timeoutMs must be an integer between ${MIN_HTTP_TIMEOUT_MS} and ${MAX_HTTP_TIMEOUT_MS}`,
+      );
+    }
+    timeoutMs = options.timeoutMs;
+  }
+  return {
+    url,
+    method,
+    headers,
+    ...(hasText ? { bodyText: options.bodyText as string } : {}),
+    ...(hasBase64 ? { bodyBase64: options.bodyBase64 as string } : {}),
+    ...(bodyBytes !== undefined ? { bodyBytes } : {}),
+    timeoutMs,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1413,6 +2351,44 @@ function assertPickResult(value: unknown): PickTextFileResult {
   throw malformed('pickTextFile result');
 }
 
+function assertHttpResponse(value: unknown): HttpResponseResult {
+  const result = value as Partial<HttpResponseResult> | null;
+  if (
+    result === null ||
+    typeof result !== 'object' ||
+    typeof result.status !== 'number' ||
+    !Number.isInteger(result.status) ||
+    result.status < 100 ||
+    result.status > 599 ||
+    typeof result.bodyText !== 'string' ||
+    result.bodyText.length > MAX_HTTP_RESPONSE_BYTES ||
+    result.headers === null ||
+    typeof result.headers !== 'object' ||
+    Array.isArray(result.headers)
+  ) {
+    throw malformed('httpRequest result');
+  }
+  const headers: Record<string, string> = {};
+  for (const [name, headerValue] of Object.entries(result.headers)) {
+    if (typeof headerValue !== 'string') throw malformed('httpRequest result');
+    headers[name.toLowerCase()] = headerValue;
+  }
+  const response: HttpResponseResult = {
+    status: result.status,
+    headers,
+    bodyText: result.bodyText,
+  };
+  if (result.bodyBase64 !== undefined) {
+    try {
+      decodeCanonicalBase64(result.bodyBase64, MAX_HTTP_RESPONSE_BYTES, 'bodyBase64');
+    } catch {
+      throw malformed('httpRequest result');
+    }
+    response.bodyBase64 = result.bodyBase64;
+  }
+  return response;
+}
+
 // ---------------------------------------------------------------------------
 // Word counting + syllable heuristic (contract definitions, exact)
 // ---------------------------------------------------------------------------
@@ -1588,6 +2564,188 @@ export function analyzeTextLocal(
     rhymeGroupCount: 0,
     lines,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Browser HTTP fallback (C2): fetch with native-identical rules
+// ---------------------------------------------------------------------------
+
+interface FetchResponseLike {
+  status: number;
+  type?: string;
+  headers: { forEach(callback: (value: string, name: string) => void): void };
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+type FetchFunctionLike = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: Uint8Array;
+    redirect: 'manual';
+    signal?: AbortSignal;
+  },
+) => Promise<FetchResponseLike>;
+
+function networkError(): VersoPadBridgeError {
+  // Deliberately generic: transport errors must not embed the URL,
+  // host, or headers (credentials travel in Authorization).
+  return new VersoPadBridgeError(
+    'Network request failed. Check the server address and connection.',
+    'NETWORK_ERROR',
+  );
+}
+
+/**
+ * Decode a response body: strict UTF-8 when possible; otherwise a
+ * lossy bodyText plus the exact bytes as bodyBase64.
+ */
+function decodeHttpResponseBody(bytes: Uint8Array): {
+  bodyText: string;
+  bodyBase64?: string;
+} {
+  try {
+    return {
+      bodyText: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+    };
+  } catch {
+    return {
+      bodyText: new TextDecoder('utf-8').decode(bytes),
+      bodyBase64: encodeCanonicalBase64(bytes),
+    };
+  }
+}
+
+/**
+ * Web fallback for httpRequest. Same validation (already done by the
+ * caller), same redirect policy as the Kotlin client: manual follows,
+ * Authorization/Cookie stripped cross-host, https->http refused,
+ * 301/302/303 rewrite to GET without body. Browser CORS still applies
+ * here — that is exactly what the native transport exists to avoid on
+ * device. An opaque redirect (status 0, browser manual mode) cannot
+ * be inspected, so it rejects NETWORK_ERROR rather than guessing.
+ */
+async function httpRequestLocal(
+  request: ValidatedHttpRequest,
+): Promise<HttpResponseResult> {
+  const fetchFn = (globalThis as { fetch?: unknown }).fetch as
+    | FetchFunctionLike
+    | undefined;
+  if (typeof fetchFn !== 'function') throw networkError();
+
+  const deadline = Date.now() + request.timeoutMs;
+  let url = request.url;
+  let method = request.method;
+  let headers = { ...request.headers };
+  let bodyBytes = request.bodyBytes;
+
+  for (let hop = 0; ; hop++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw networkError();
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer =
+      controller !== null && typeof setTimeout === 'function'
+        ? setTimeout(() => controller.abort(), remaining)
+        : null;
+    let response: FetchResponseLike;
+    try {
+      response = await fetchFn(url, {
+        method,
+        headers,
+        ...(bodyBytes !== undefined ? { body: bodyBytes } : {}),
+        redirect: 'manual',
+        ...(controller !== null ? { signal: controller.signal } : {}),
+      });
+    } catch {
+      throw networkError();
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+    if (response.status === 0 || response.type === 'opaqueredirect') {
+      throw networkError();
+    }
+
+    const responseHeaders: Record<string, string> = {};
+    response.headers.forEach((value, name) => {
+      const key = name.toLowerCase();
+      responseHeaders[key] =
+        responseHeaders[key] === undefined
+          ? value
+          : `${responseHeaders[key]}, ${value}`;
+    });
+
+    const location = responseHeaders['location'];
+    const isRedirect =
+      [301, 302, 303, 307, 308].includes(response.status) &&
+      location !== undefined &&
+      location !== '';
+    if (!isRedirect) {
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch {
+        throw networkError();
+      }
+      if (buffer.byteLength > MAX_HTTP_RESPONSE_BYTES) {
+        throw new VersoPadBridgeError(
+          `Response body exceeds ${MAX_HTTP_RESPONSE_BYTES} bytes`,
+          'RESPONSE_TOO_LARGE',
+        );
+      }
+      return {
+        status: response.status,
+        headers: responseHeaders,
+        ...decodeHttpResponseBody(new Uint8Array(buffer)),
+      };
+    }
+
+    if (hop >= MAX_HTTP_REDIRECTS) {
+      throw new VersoPadBridgeError(
+        `Too many redirects (more than ${MAX_HTTP_REDIRECTS})`,
+        'NETWORK_ERROR',
+      );
+    }
+    let next: URL;
+    try {
+      next = new URL(location, url);
+    } catch {
+      throw networkError();
+    }
+    // Re-validate the target with the same rules as a fresh request
+    // (scheme, localhost-only HTTP, no embedded credentials).
+    const nextUrl = validateHttpUrl(next.href);
+    const current = new URL(url);
+    if (current.protocol === 'https:' && next.protocol === 'http:') {
+      throw new VersoPadBridgeError(
+        'Refusing redirect from HTTPS to plain HTTP.',
+        'INSECURE_URL',
+      );
+    }
+    if (next.host !== current.host) {
+      headers = Object.fromEntries(
+        Object.entries(headers).filter(
+          ([name]) => !['authorization', 'cookie'].includes(name.toLowerCase()),
+        ),
+      );
+    }
+    if (
+      [301, 302, 303].includes(response.status) &&
+      method !== 'GET' &&
+      method !== 'HEAD'
+    ) {
+      method = 'GET';
+      bodyBytes = undefined;
+      headers = Object.fromEntries(
+        Object.entries(headers).filter(
+          ([name]) =>
+            !['content-type', 'content-length'].includes(name.toLowerCase()),
+        ),
+      );
+    }
+    url = nextUrl;
+  }
 }
 
 // ---------------------------------------------------------------------------

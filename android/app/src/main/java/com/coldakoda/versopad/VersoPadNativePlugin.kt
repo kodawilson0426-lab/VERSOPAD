@@ -1,6 +1,7 @@
 package com.coldakoda.versopad
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.database.sqlite.SQLiteException
@@ -53,6 +54,15 @@ import org.json.JSONObject
  *                      canonical base64 payload, decoded-size capped)
  *   pickTextFile   -> { cancelled: true }
  *                     | { cancelled: false, name: string, text: string }
+ *   secureStoreSet -> { persistent: true }   (Keystore AES-GCM secret)
+ *   secureStoreGet -> { value: string|null, persistent: true }
+ *   secureStoreDelete -> { deleted: boolean, persistent: true }
+ *   httpRequest    -> { status, headers, bodyText, bodyBase64? }
+ *                     (sync transport; see HttpBridge.kt policy)
+ *   openExternalUrl -> { opened: boolean }  (https, system browser)
+ *   getLaunchOAuthUrl -> { url: string|null } (cold-start redirect,
+ *                     consumed on read; warm redirects notify the
+ *                     "oauthRedirect" listener event with { url })
  *
  * Rejection codes:
  *   "NOT_FOUND"          unknown document id (load/save)
@@ -65,6 +75,11 @@ import org.json.JSONObject
  *   "INVALID_FILE"       picked file is not readable UTF-8 text
  *   "READ_ERROR"         picked file could not be read (I/O, permission)
  *   "PICK_UNAVAILABLE"   no activity / no document picker to launch
+ *   "SECURE_STORE_ERROR" Keystore encrypt/decrypt/persist failure
+ *   "INSECURE_URL"       plain HTTP to non-localhost / https downgrade
+ *   "NETWORK_ERROR"      transport failure (generic; no URL/headers)
+ *   "RESPONSE_TOO_LARGE" response body over the 32 MiB cap
+ *   "EXTERNAL_URL_UNAVAILABLE" no browser/activity for openExternalUrl
  *
  * Overrides semantics for analyzeText/rhymeSearch: when the `overrides`
  * field is omitted, the stored overrides (SQLite) are applied; when it is
@@ -95,6 +110,9 @@ class VersoPadNativePlugin : Plugin() {
 
     private lateinit var store: DocumentStore
 
+    /** Lazily created so document paths never pay Keystore setup. */
+    private val secureStore: SecureStore by lazy { SecureStore(context) }
+
     private val dictionaryLock = Any()
 
     @Volatile
@@ -108,6 +126,7 @@ class VersoPadNativePlugin : Plugin() {
 
     override fun load() {
         store = DocumentStore(context)
+        instance = this
     }
 
     // -- Documents (M0 semantics + v3 docType/metadata) -------------------
@@ -678,6 +697,156 @@ class VersoPadNativePlugin : Plugin() {
         )
     }
 
+    // -- Secure store + HTTP transport (C2, phase-2 sync) ------------------
+    // Secrets (WebDAV credentials, OAuth tokens) live in SecureStore
+    // (Android Keystore AES-GCM); sync traffic goes through HttpBridge
+    // (HTTPS-only, manual redirects, auth stripped cross-host) instead
+    // of the WebView, so provider/WebDAV servers need no CORS headers.
+
+    @PluginMethod
+    fun secureStoreSet(call: PluginCall) = guard(call) {
+        val key = validatedSecureStoreKey(call)
+        val value = validatedSecureStoreValue(call)
+        try {
+            secureStore.set(key, value)
+        } catch (e: SecureStore.SecureStoreException) {
+            call.reject(e.message ?: "Secure store failure", CODE_SECURE_STORE_ERROR)
+            return@guard
+        }
+        call.resolve(JSObject().apply { put("persistent", true) })
+    }
+
+    @PluginMethod
+    fun secureStoreGet(call: PluginCall) = guard(call) {
+        val key = validatedSecureStoreKey(call)
+        val value = try {
+            secureStore.get(key)
+        } catch (e: SecureStore.SecureStoreException) {
+            call.reject(e.message ?: "Secure store failure", CODE_SECURE_STORE_ERROR)
+            return@guard
+        }
+        call.resolve(
+            JSObject().apply {
+                // JSObject.put with a null Any removes the key in
+                // org.json; JSONObject.NULL keeps value:null explicit.
+                put("value", value ?: JSONObject.NULL)
+                put("persistent", true)
+            },
+        )
+    }
+
+    @PluginMethod
+    fun secureStoreDelete(call: PluginCall) = guard(call) {
+        val key = validatedSecureStoreKey(call)
+        val deleted = try {
+            secureStore.delete(key)
+        } catch (e: SecureStore.SecureStoreException) {
+            call.reject(e.message ?: "Secure store failure", CODE_SECURE_STORE_ERROR)
+            return@guard
+        }
+        call.resolve(
+            JSObject().apply {
+                put("deleted", deleted)
+                put("persistent", true)
+            },
+        )
+    }
+
+    /**
+     * One sync HTTP request. Validation runs on the bridge thread;
+     * the network exchange runs on a worker thread so a slow server
+     * never blocks document autosave behind it. Rejection messages
+     * are generic (no URL/host/headers) — see HttpBridge.
+     */
+    @PluginMethod
+    fun httpRequest(call: PluginCall) = guard(call) {
+        val request = validatedHttpRequest(call)
+        Thread({
+            try {
+                val response = HttpBridge.execute(request)
+                val headers = JSObject()
+                for ((name, value) in response.headers) headers.put(name, value)
+                call.resolve(
+                    JSObject().apply {
+                        put("status", response.status)
+                        put("headers", headers)
+                        put("bodyText", response.bodyText)
+                        if (response.bodyBase64 != null) {
+                            put("bodyBase64", response.bodyBase64)
+                        }
+                    },
+                )
+            } catch (e: HttpBridge.HttpBridgeException) {
+                call.reject(e.message ?: "Network request failed", e.code)
+            } catch (e: RuntimeException) {
+                call.reject(
+                    "Network request failed. Check the server address " +
+                        "and connection.",
+                    CODE_NETWORK_ERROR,
+                )
+            }
+        }, "versopad-http").start()
+    }
+
+    // -- OAuth connect (D1): external browser + redirect capture ----------
+    // Sign-in happens in the system browser (never an embedded WebView
+    // credential prompt). The browser returns via the
+    // com.coldakoda.versopad://oauth/<provider> deep link; MainActivity
+    // forwards it to handleOAuthRedirectUrl, which validates
+    // scheme/host/path strictly, then notifies JS listeners (warm
+    // start) or holds the URL for getLaunchOAuthUrl (cold start). The
+    // URL carries the authorization code: it is never logged and never
+    // embedded in an error message.
+
+    @PluginMethod
+    fun openExternalUrl(call: PluginCall) = guard(call) {
+        val raw = requiredString(call, "url")
+        if (raw.isEmpty() || raw.length > MAX_HTTP_URL_LENGTH) {
+            throw InvalidArgument("url must be a non-empty https URL")
+        }
+        val uri = Uri.parse(raw)
+        if (uri.scheme != "https" || uri.host.isNullOrEmpty() ||
+            uri.userInfo != null
+        ) {
+            throw InvalidArgument(
+                "url must be https without embedded credentials",
+            )
+        }
+        val currentActivity = activity
+        if (currentActivity == null) {
+            call.reject(
+                "No browser is available to open sign-in.",
+                CODE_EXTERNAL_URL_UNAVAILABLE,
+            )
+            return@guard
+        }
+        currentActivity.runOnUiThread {
+            try {
+                currentActivity.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri),
+                )
+                call.resolve(JSObject().apply { put("opened", true) })
+            } catch (e: ActivityNotFoundException) {
+                call.reject(
+                    "No browser is available to open sign-in.",
+                    CODE_EXTERNAL_URL_UNAVAILABLE,
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun getLaunchOAuthUrl(call: PluginCall) = guard(call) {
+        val url = synchronized(pendingOAuthLock) {
+            val held = pendingOAuthUrl
+            pendingOAuthUrl = null
+            held
+        }
+        call.resolve(
+            JSObject().apply { put("url", url ?: JSONObject.NULL) },
+        )
+    }
+
     // -- Validation ---------------------------------------------------------
     // Types are checked against the raw JSON payload (call.data) rather
     // than PluginCall getters, so a number/boolean/object/null passed from
@@ -691,6 +860,8 @@ class VersoPadNativePlugin : Plugin() {
     private fun guard(call: PluginCall, block: () -> Unit) {
         try {
             block()
+        } catch (e: RejectWithCode) {
+            call.reject(e.failure.message ?: "Request refused", e.failure.code)
         } catch (e: InvalidArgument) {
             call.reject(e.message ?: "Invalid argument", CODE_INVALID_ARGUMENT)
         } catch (e: SQLiteException) {
@@ -1221,6 +1392,181 @@ class VersoPadNativePlugin : Plugin() {
         return bytes
     }
 
+    // -- Secure store + HTTP validation (mirror bridge.ts) -----------------
+
+    private fun validatedSecureStoreKey(call: PluginCall): String {
+        val key = requiredString(call, "key")
+        if (!SECURE_STORE_KEY_REGEX.matches(key)) {
+            throw InvalidArgument(
+                "key must match ${SECURE_STORE_KEY_REGEX.pattern} " +
+                    "(at most $MAX_SECURE_STORE_KEY_LENGTH characters)",
+            )
+        }
+        return key
+    }
+
+    private fun validatedSecureStoreValue(call: PluginCall): String {
+        val value = requiredString(call, "value")
+        if (value.isEmpty()) {
+            throw InvalidArgument("value must be a non-empty string")
+        }
+        if (value.length > MAX_SECURE_STORE_VALUE_LENGTH) {
+            throw InvalidArgument(
+                "value must be at most $MAX_SECURE_STORE_VALUE_LENGTH characters",
+            )
+        }
+        return value
+    }
+
+    /**
+     * Full httpRequest validation mirroring validateHttpRequestOptions
+     * in bridge.ts. URL scheme/host/credential rules are enforced by
+     * HttpBridge.validateUrl (shared with redirect targets); its
+     * INSECURE_URL code must reach JS unchanged, so it is rethrown as
+     * a rejection here rather than folded into INVALID_ARGUMENT.
+     */
+    private fun validatedHttpRequest(call: PluginCall): HttpBridge.Request {
+        val url = requiredString(call, "url")
+        if (url.isEmpty() || url.length > MAX_HTTP_URL_LENGTH) {
+            throw InvalidArgument(
+                "url must be a string of at most $MAX_HTTP_URL_LENGTH characters",
+            )
+        }
+        try {
+            HttpBridge.validateUrl(url)
+        } catch (e: HttpBridge.HttpBridgeException) {
+            if (e.code == HttpBridge.CODE_INSECURE_URL) throw RejectWithCode(e)
+            throw InvalidArgument(e.message ?: "url is invalid")
+        }
+        val method = requiredString(call, "method").trim().uppercase(Locale.ROOT)
+        if (method !in HTTP_METHODS) {
+            throw InvalidArgument(
+                "method must be one of ${HTTP_METHODS.joinToString(", ")}",
+            )
+        }
+        val headers = validatedHttpHeaders(call)
+        val hasText = fieldPresent(call, "bodyText")
+        val hasBase64 = fieldPresent(call, "bodyBase64")
+        if (hasText && hasBase64) {
+            throw InvalidArgument("bodyText and bodyBase64 are mutually exclusive")
+        }
+        if ((method == "GET" || method == "HEAD") && (hasText || hasBase64)) {
+            throw InvalidArgument("$method requests must not carry a body")
+        }
+        val body: ByteArray? = when {
+            hasText -> {
+                val bytes = requiredString(call, "bodyText")
+                    .toByteArray(Charsets.UTF_8)
+                if (bytes.size > MAX_HTTP_REQUEST_BYTES) {
+                    throw InvalidArgument(
+                        "bodyText must encode to at most " +
+                            "$MAX_HTTP_REQUEST_BYTES bytes",
+                    )
+                }
+                bytes
+            }
+            hasBase64 -> validatedCanonicalBase64(
+                requiredString(call, "bodyBase64"),
+                MAX_HTTP_REQUEST_BYTES,
+                "bodyBase64",
+            )
+            else -> null
+        }
+        var timeoutMs = DEFAULT_HTTP_TIMEOUT_MS
+        if (fieldPresent(call, "timeoutMs")) {
+            val raw = call.data.opt("timeoutMs")
+            val parsed = (raw as? Number)?.toDouble()
+            if (parsed == null || parsed % 1.0 != 0.0 ||
+                parsed < MIN_HTTP_TIMEOUT_MS || parsed > MAX_HTTP_TIMEOUT_MS
+            ) {
+                throw InvalidArgument(
+                    "timeoutMs must be an integer between " +
+                        "$MIN_HTTP_TIMEOUT_MS and $MAX_HTTP_TIMEOUT_MS",
+                )
+            }
+            timeoutMs = parsed.toInt()
+        }
+        return HttpBridge.Request(url, method, headers, body, timeoutMs)
+    }
+
+    private fun validatedHttpHeaders(call: PluginCall): Map<String, String> {
+        if (!fieldPresent(call, "headers")) return emptyMap()
+        val raw = call.data.opt("headers")
+        if (raw !is JSONObject) {
+            throw InvalidArgument("headers must be an object of string values")
+        }
+        if (raw.length() > MAX_HTTP_HEADERS) {
+            throw InvalidArgument("at most $MAX_HTTP_HEADERS headers can be sent")
+        }
+        val headers = LinkedHashMap<String, String>()
+        val names = raw.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (name.isEmpty() ||
+                name.length > MAX_HTTP_HEADER_NAME_LENGTH ||
+                !HTTP_HEADER_NAME_REGEX.matches(name)
+            ) {
+                throw InvalidArgument(
+                    "invalid header name: ${name.take(64)}",
+                )
+            }
+            if (name.lowercase(Locale.ROOT) in FORBIDDEN_HTTP_HEADERS) {
+                throw InvalidArgument(
+                    "header $name is managed by the transport and must not be set",
+                )
+            }
+            val value = raw.opt(name)
+            if (value !is String ||
+                value.length > MAX_HTTP_HEADER_VALUE_LENGTH ||
+                value.any { it.code < 0x20 || it.code == 0x7F }
+            ) {
+                throw InvalidArgument(
+                    "header $name must be a string of at most " +
+                        "$MAX_HTTP_HEADER_VALUE_LENGTH characters without " +
+                        "control characters",
+                )
+            }
+            headers[name] = value
+        }
+        return headers
+    }
+
+    /** Canonical padded base64 decode with a decoded-size cap. */
+    private fun validatedCanonicalBase64(
+        base64: String,
+        maxBytes: Int,
+        field: String,
+    ): ByteArray {
+        if (base64.length > ((maxBytes + 2) / 3) * 4) {
+            throw InvalidArgument("$field must decode to at most $maxBytes bytes")
+        }
+        if (base64.length % 4 != 0 || !BASE64_REGEX.matches(base64)) {
+            throw InvalidArgument("$field must be canonical padded base64")
+        }
+        val padding = when {
+            base64.endsWith("==") -> 2
+            base64.endsWith("=") -> 1
+            else -> 0
+        }
+        val decodedLength = (base64.length / 4) * 3 - padding
+        if (decodedLength < 0 || decodedLength > maxBytes) {
+            throw InvalidArgument("$field must decode to at most $maxBytes bytes")
+        }
+        val bytes = try {
+            Base64.getDecoder().decode(base64)
+        } catch (e: IllegalArgumentException) {
+            throw InvalidArgument("$field must be canonical padded base64")
+        }
+        if (bytes.size != decodedLength) {
+            throw InvalidArgument("$field must be canonical padded base64")
+        }
+        return bytes
+    }
+
+    /** Rejection carrying its own code (INSECURE_URL passthrough). */
+    private class RejectWithCode(val failure: HttpBridge.HttpBridgeException) :
+        Exception(failure.message)
+
     private fun DocumentStore.StoredDocument.toJSObject(): JSObject = JSObject().apply {
         put("schemaVersion", SCHEMA_VERSION)
         put("id", id)
@@ -1308,6 +1654,83 @@ class VersoPadNativePlugin : Plugin() {
         const val CODE_INVALID_FILE = "INVALID_FILE"
         const val CODE_READ_ERROR = "READ_ERROR"
         const val CODE_PICK_UNAVAILABLE = "PICK_UNAVAILABLE"
+        const val CODE_SECURE_STORE_ERROR = "SECURE_STORE_ERROR"
+        const val CODE_NETWORK_ERROR = "NETWORK_ERROR"
+        const val CODE_EXTERNAL_URL_UNAVAILABLE = "EXTERNAL_URL_UNAVAILABLE"
+
+        // OAuth redirect capture (D1; mirror bridge.ts). Exact scheme,
+        // host, and provider paths registered in the provider consoles.
+        const val OAUTH_REDIRECT_SCHEME = "com.coldakoda.versopad"
+        const val OAUTH_REDIRECT_HOST = "oauth"
+        val OAUTH_REDIRECT_PATHS = setOf("/google", "/dropbox")
+        const val OAUTH_REDIRECT_EVENT = "oauthRedirect"
+        const val MAX_OAUTH_REDIRECT_URL_LENGTH = 8192
+
+        @Volatile
+        private var instance: VersoPadNativePlugin? = null
+
+        private val pendingOAuthLock = Any()
+
+        /** Cold-start redirect held for getLaunchOAuthUrl; never logged. */
+        private var pendingOAuthUrl: String? = null
+
+        /**
+         * Entry point for MainActivity deep links. Anything that is not
+         * exactly com.coldakoda.versopad://oauth/google|dropbox (no
+         * credentials, port, or fragment) is dropped silently. Warm
+         * start (JS listener registered): notify the bridge event.
+         * Otherwise hold for getLaunchOAuthUrl (cold start).
+         */
+        @JvmStatic
+        fun handleOAuthRedirectUrl(raw: String?) {
+            if (raw == null || !isValidOAuthRedirectUrl(raw)) return
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners(OAUTH_REDIRECT_EVENT)) {
+                plugin.notifyListeners(
+                    OAUTH_REDIRECT_EVENT,
+                    JSObject().apply { put("url", raw) },
+                )
+                return
+            }
+            synchronized(pendingOAuthLock) { pendingOAuthUrl = raw }
+        }
+
+        private fun isValidOAuthRedirectUrl(raw: String): Boolean {
+            if (raw.isEmpty() ||
+                raw.length > MAX_OAUTH_REDIRECT_URL_LENGTH ||
+                raw.any { it <= ' ' || it == '\u007f' }
+            ) {
+                return false
+            }
+            val uri = Uri.parse(raw)
+            return uri.scheme == OAUTH_REDIRECT_SCHEME &&
+                uri.host == OAUTH_REDIRECT_HOST &&
+                uri.path in OAUTH_REDIRECT_PATHS &&
+                uri.userInfo == null &&
+                uri.port == -1 &&
+                uri.fragment == null
+        }
+
+        // Secure store + HTTP transport caps (C2; mirror bridge.ts).
+        const val MAX_SECURE_STORE_KEY_LENGTH = 128
+        const val MAX_SECURE_STORE_VALUE_LENGTH = 65_536
+        const val MAX_HTTP_URL_LENGTH = 8192
+        const val MAX_HTTP_HEADERS = 64
+        const val MAX_HTTP_HEADER_NAME_LENGTH = 128
+        const val MAX_HTTP_HEADER_VALUE_LENGTH = 8192
+        const val MAX_HTTP_REQUEST_BYTES = 64 * 1024 * 1024
+        const val DEFAULT_HTTP_TIMEOUT_MS = 30_000
+        const val MIN_HTTP_TIMEOUT_MS = 100
+        const val MAX_HTTP_TIMEOUT_MS = 300_000
+        val HTTP_METHODS = listOf(
+            "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS",
+            "PROPFIND", "MKCOL",
+        )
+        val FORBIDDEN_HTTP_HEADERS = setOf(
+            "host", "content-length", "connection", "transfer-encoding",
+            "te", "trailer", "upgrade", "proxy-authorization",
+            "proxy-connection", "keep-alive", "expect",
+        )
 
         private val MUSICAL_KEY_REGEX = Regex(
             "^[A-Ga-g][#b\u266F\u266D]?\\s?(major|minor|maj|min|m|dorian|" +
@@ -1319,6 +1742,10 @@ class VersoPadNativePlugin : Plugin() {
         private val WORD_REGEX = Regex("^[a-z]+('[a-z]+)*$")
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val BASE64_REGEX = Regex("^[A-Za-z0-9+/]*={0,2}$")
+        private val SECURE_STORE_KEY_REGEX =
+            Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+        private val HTTP_HEADER_NAME_REGEX =
+            Regex("^[!#\$%&'*+\\-.^_`|~0-9A-Za-z]+$")
         private val MIME_REGEX = Regex(
             "^[a-z0-9!#$&^_.+\\-]+/[a-z0-9!#$&^_.+\\-]+" +
                 "(\\s*;\\s*[a-z0-9!#$&^_.+\\-]+=[a-z0-9!#$&^_.+\\-]+)*$",

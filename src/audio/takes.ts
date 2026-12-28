@@ -54,15 +54,29 @@ export interface TakeStore {
 
 let idCounter = 0;
 
+/**
+ * Take ids are lexicographically sortable by creation order:
+ * `take-<createdAt base36, zero-padded>-<session counter, zero-padded>-<random>`.
+ *
+ * This is load-bearing for listing order. Takes saved within the same
+ * millisecond share `createdAt`, so `filterTakes` breaks the tie on id —
+ * with a bare random UUID that tiebreak scrambled insertion order and
+ * made "newest first" (and its test) flaky whenever two saves landed in
+ * the same millisecond. The timestamp+counter prefix makes the id
+ * tiebreak mean "saved later", deterministically, in both stores.
+ * The random suffix only guards against id collisions across sessions
+ * that share a timestamp and counter value; it never affects ordering
+ * within a session.
+ */
 export function newTakeId(now = Date.now()): string {
   idCounter += 1;
   const random =
     typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID()
-      : `${now.toString(36)}-${idCounter.toString(36)}-${Math.floor(
-          Math.random() * 0xffffffff,
-        ).toString(36)}`;
-  return `take-${random}`;
+      : Math.floor(Math.random() * 0xffffffff).toString(36);
+  const stamp = Math.max(0, Math.floor(now)).toString(36).padStart(9, "0");
+  const sequence = idCounter.toString(36).padStart(6, "0");
+  return `take-${stamp}-${sequence}-${random}`;
 }
 
 function buildTake(blob: Blob, input: SaveTakeInput, now: number): VoiceTake {
@@ -83,7 +97,14 @@ function buildTake(blob: Blob, input: SaveTakeInput, now: number): VoiceTake {
   return take;
 }
 
-/** Pure filter+sort used by both stores (newest first). */
+/**
+ * Pure filter+sort used by both stores (newest first).
+ * Total order: createdAt descending, then id descending. Ids from
+ * `newTakeId` sort by creation order, so equal-timestamp takes list in
+ * reverse save order; the result never depends on input order or on
+ * sort stability. (Pre-fix ids were bare UUIDs: equal-timestamp legacy
+ * takes order deterministically by id, just not by save order.)
+ */
 export function filterTakes<T extends VoiceTake>(
   takes: readonly T[],
   filter: TakeFilter = {},

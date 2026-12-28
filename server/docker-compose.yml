@@ -1,0 +1,39 @@
+# Optional VersoPad sync server (PocketBase). See README.md.
+# Required: PB_VERSION and PB_SHA256 in the environment (pinned
+# release + official checksum). No secrets live in this file.
+services:
+  pocketbase:
+    build:
+      context: .
+      args:
+        PB_VERSION: "${PB_VERSION:?Set PB_VERSION to the exact PocketBase release you pinned}"
+        PB_SHA256: "${PB_SHA256:?Set PB_SHA256 to the official checksum for that release}"
+    restart: unless-stopped
+    volumes:
+      - pb_data:/pb_data
+    # Localhost only: a TLS reverse proxy (caddy profile below, or
+    # your own) is the public face. Never publish plain HTTP.
+    ports:
+      - "127.0.0.1:8090:8090"
+
+  # Optional TLS termination. Copy Caddyfile.example to Caddyfile,
+  # put your real domain in it, then:
+  #   docker compose --profile tls up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - pocketbase
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pb_data:
+  caddy_data:
+  caddy_config:

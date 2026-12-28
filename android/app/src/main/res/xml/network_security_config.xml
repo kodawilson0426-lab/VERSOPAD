@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VersoPad network security (phase-2 C2): cleartext HTTP is forbidden
+  for platform networking (WebView, HttpURLConnection). Sync traffic
+  goes through the native transport (HttpBridge.kt), which enforces
+  the same rule itself: HTTPS only, plain HTTP refused except
+  localhost. The localhost exception below exists solely so a
+  user-run local WebDAV dev server keeps working in WebView/fetch
+  paths; it cannot reach any other host.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

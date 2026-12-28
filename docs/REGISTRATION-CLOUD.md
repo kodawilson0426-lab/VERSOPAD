@@ -32,8 +32,10 @@ account. Adapters stay optional; encrypted bundles only.
 2. Name: VersoPad (if taken, VersoPad by colda koda).
 3. Permissions: files.content.write, files.content.read,
    files.metadata.read (app folder only).
-4. OAuth redirect URI per adapter implementation (record exact URI
-   here when lane lands it).
+4. OAuth redirect URI (exact, adapter config must match):
+   `com.coldakoda.versopad://oauth/dropbox`
+   (Google, if a web-type client is used instead of Android type:
+   `com.coldakoda.versopad://oauth/google`.)
 5. Development status is fine for Jane's own use; production approval
    only needed beyond 500 linked users.
 

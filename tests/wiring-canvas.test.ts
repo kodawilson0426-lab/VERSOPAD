@@ -17,13 +17,22 @@ import {
   defaultSectionKind,
   exportFormatsFor,
   mergeMetadata,
+  describeCleanupCounts,
   parseTagsInput,
+  planPlaintextCleanup,
+  planRemovePrivacy,
+  removePrivacyConfirmData,
   privateGates,
   reorderBodyJsonSections,
   safeExportFilename,
   sceneReorderSectionIds,
   sectionAtLine,
+  validatePassphrasePair,
 } from "../src/screens/canvasWiring";
+import { EditorState, TextSelection } from "prosemirror-state";
+import { cursorSectionId, insertTextTransaction } from "../src/editor/operations";
+import { docFromJson, versoSchema } from "../src/editor/schema";
+import { docObjectToText } from "../src/editor/text";
 import type { ExportDocumentFields } from "../src/screens/canvasWiring";
 
 const section = (
@@ -326,6 +335,10 @@ describe("canvas commands", () => {
     expect(ids).toContain("snapshot-now");
     expect(ids).toContain("capture-clip");
     expect(ids).not.toContain("lock-now");
+    expect(ids).toContain("make-private");
+    expect(ids).toContain("cleanup-plaintext");
+    expect(ids).not.toContain("change-passphrase");
+    expect(ids).not.toContain("remove-privacy");
   });
 
   it("screenplay commands include screenplay tools + fountain, no perform", () => {
@@ -359,7 +372,273 @@ describe("canvas commands", () => {
     expect(ids).not.toContain("capture-clip");
     expect(ids).toContain("lock-now");
     expect(ids).toContain("analyze-private");
+    expect(ids).toContain("change-passphrase");
+    expect(ids).toContain("cleanup-plaintext");
+    expect(ids).not.toContain("make-private");
+    // Remove-privacy is appended by CanvasScreen only when the entry
+    // is private AND unlocked; this context has no unlocked fact, so
+    // the base set must never offer it (F1).
+    expect(ids).not.toContain("remove-privacy");
     expect(ids).toContain("add-section:notes");
     expect(ids).not.toContain("add-section:verse");
+  });
+});
+
+describe("editor insert-at-cursor + cursor section (C3)", () => {
+  const bodyJson = JSON.stringify({
+    type: "doc",
+    content: [
+      { type: "section", attrs: { id: "a", kind: "verse", label: "Verse 1" },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "hello night" }] }] },
+      { type: "section", attrs: { id: "b", kind: "hook", label: "Hook" },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "stay" }] }] },
+    ],
+  });
+  const stateAt = (pos: number) => {
+    const doc = docFromJson(bodyJson);
+    return EditorState.create({
+      schema: versoSchema,
+      doc,
+      selection: TextSelection.create(doc, pos),
+    });
+  };
+  // Positions: 0 section-a open, 1 paragraph open, 2..12 "hello night",
+  // 13 paragraph close, 14 section-a close, 15 section-b open,
+  // 16 paragraph open, 17..20 "stay".
+  const textOf = (state: EditorState) =>
+    docObjectToText(state.doc.toJSON() as unknown);
+
+  it("cursorSectionId follows the selection anchor", () => {
+    expect(cursorSectionId(stateAt(2))).toBe("a");
+    expect(cursorSectionId(stateAt(12))).toBe("a");
+    expect(cursorSectionId(stateAt(17))).toBe("b");
+    expect(cursorSectionId(stateAt(21))).toBe("b");
+  });
+
+  it("insertTextTransaction inserts at the cursor, cursor lands after", () => {
+    const state = stateAt(7); // after "hello"
+    const tr = insertTextTransaction(state, " brave");
+    expect(tr).not.toBeNull();
+    const next = state.apply(tr as NonNullable<typeof tr>);
+    expect(textOf(next)).toBe("hello brave night\n\nstay");
+    expect(next.selection.from).toBe(13);
+    expect(cursorSectionId(next)).toBe("a");
+  });
+
+  it("insert replaces the selection (sheet insert over selected word)", () => {
+    const doc = docFromJson(bodyJson);
+    const state = EditorState.create({
+      schema: versoSchema,
+      doc,
+      selection: TextSelection.create(doc, 17, 21), // "stay"
+    });
+    const tr = insertTextTransaction(state, "run");
+    const next = state.apply(tr as NonNullable<typeof tr>);
+    expect(textOf(next)).toBe("hello night\n\nrun");
+    expect(next.selection.from).toBe(20);
+  });
+
+  it("newlines become hard breaks; empty text is a refused no-op", () => {
+    const state = stateAt(21);
+    const tr = insertTextTransaction(state, " now\nforever");
+    const next = state.apply(tr as NonNullable<typeof tr>);
+    expect(textOf(next)).toBe("hello night\n\nstay now\nforever");
+    expect(insertTextTransaction(state, "")).toBeNull();
+  });
+
+  it("inserted text inherits marks at the cursor", () => {
+    const boldJson = JSON.stringify({
+      type: "doc",
+      content: [
+        { type: "section", attrs: { id: "a", kind: "verse", label: "Verse 1" },
+          content: [{ type: "paragraph", content: [
+            { type: "text", text: "loud", marks: [{ type: "strong" }] },
+          ] }] },
+      ],
+    });
+    const doc = docFromJson(boldJson);
+    const state = EditorState.create({
+      schema: versoSchema,
+      doc,
+      selection: TextSelection.create(doc, 5), // inside "loud", after "lou"
+    });
+    const tr = insertTextTransaction(state, "er");
+    const next = state.apply(tr as NonNullable<typeof tr>);
+    const json = JSON.stringify(next.doc.toJSON());
+    expect(textOf(next)).toBe("louerd");
+    expect(json).toContain('"strong"');
+    // The inserted run itself carries the mark, not just the old text.
+    const paragraph = (next.doc.toJSON() as {
+      content: { content: { content: { text?: string; marks?: unknown[] }[] }[] }[];
+    }).content[0].content[0];
+    const inserted = paragraph.content.find((n) => n.text?.includes("er"));
+    expect(inserted?.marks).toBeTruthy();
+  });
+});
+
+describe("privacy completion planning (C3)", () => {
+  it("validatePassphrasePair hard-stops empty/mismatch only", () => {
+    expect(validatePassphrasePair("", "")).toMatch(/Enter a passphrase/);
+    expect(validatePassphrasePair("abc", "")).toMatch(/again to confirm/);
+    expect(validatePassphrasePair("abc", "abd")).toMatch(/do not match/);
+    // Weak but matching proceeds (strength warns, never blocks).
+    expect(validatePassphrasePair("abc", "abc")).toBeNull();
+  });
+
+  it("cleanup plan includes only this document's items", () => {
+    const plan = planPlaintextCleanup(
+      "doc-1",
+      [
+        { id: "s1", documentId: "doc-1" },
+        { id: "s2", documentId: "doc-2" },
+        { id: "s3", documentId: "doc-1" },
+      ],
+      [
+        { id: "c1", sourceDocumentId: "doc-1" },
+        { id: "c2", sourceDocumentId: "doc-2" },
+        { id: "c3" }, // sourceless: cannot be proven ours, kept
+      ],
+      [
+        { id: "e1", docId: "doc-1" },
+        { id: "e2", docId: "doc-2" },
+      ],
+    );
+    expect(plan.snapshotIds).toEqual(["s1", "s3"]);
+    expect(plan.clipIds).toEqual(["c1"]);
+    expect(plan.entityIds).toEqual(["e1"]);
+    expect(plan.total).toBe(4);
+    expect(planPlaintextCleanup("doc-9", [], [], []).total).toBe(0);
+  });
+
+  it("describeCleanupCounts is exact and pluralizes", () => {
+    expect(describeCleanupCounts({ snapshots: 0, clips: 0, entities: 0 }))
+      .toBe("nothing");
+    expect(describeCleanupCounts({ snapshots: 1, clips: 2, entities: 1 }))
+      .toBe("1 snapshot, 2 clips, 1 person/place");
+    expect(describeCleanupCounts({ snapshots: 0, clips: 0, entities: 3 }))
+      .toBe("3 people/places");
+  });
+});
+
+describe("remove privacy planning (E2)", () => {
+  const doc = {
+    id: "doc-1",
+    title: "Night entry",
+    bodyJson: JSON.stringify({ type: "doc", content: [] }),
+    bodyText: "dear diary",
+    docType: "journal" as const,
+    metadata: { private: true, tags: ["night"], folder: "Diary" },
+  };
+  const unlocked = { isPrivate: true, isUnlocked: true };
+
+  it("refuses a non-private document", () => {
+    const plan = planRemovePrivacy(
+      doc,
+      { isPrivate: false, isUnlocked: false },
+      { explicitUserAction: true },
+    );
+    expect(plan.status).toBe("refused");
+    expect(plan.payload).toBeNull();
+    if (plan.status === "refused") expect(plan.reason).toBe("not-private");
+  });
+
+  it("refuses while locked, even with explicit action (no decrypt-to-disk)", () => {
+    const plan = planRemovePrivacy(
+      doc,
+      { isPrivate: true, isUnlocked: false },
+      { explicitUserAction: true },
+    );
+    expect(plan.status).toBe("refused");
+    expect(plan.payload).toBeNull();
+    if (plan.status === "refused") expect(plan.reason).toBe("locked");
+  });
+
+  it("without explicit user action: needs-confirmation, payload null", () => {
+    for (const options of [{}, { explicitUserAction: false }]) {
+      const plan = planRemovePrivacy(doc, unlocked, options);
+      expect(plan.status).toBe("needs-confirmation");
+      expect(plan.payload).toBeNull();
+      if (plan.status === "needs-confirmation") {
+        expect(plan.confirm.requiresExplicitUserAction).toBe(true);
+        expect(plan.confirm.confirmLabel).toMatch(/plain text/);
+      }
+    }
+    // Omitted options entirely must also never yield a payload.
+    expect(planRemovePrivacy(doc, unlocked).payload).toBeNull();
+  });
+
+  it("confirm data warns about plaintext, visibility, and plaintext stores", () => {
+    const confirm = removePrivacyConfirmData("Night entry");
+    const text = confirm.warnings.join(" ");
+    expect(text).toMatch(/readable plain text/);
+    expect(text).toMatch(/library and in search/);
+    expect(text).toMatch(/Snapshots, clips, people\/places/);
+    expect(text).toMatch(/analysis become possible/);
+    expect(text).toMatch(/Old encrypted backups still need the old passphrase/);
+    expect(confirm.body).toContain(confirm.warnings[0]);
+    expect(removePrivacyConfirmData("  ").warnings[0]).toMatch(/this entry/);
+  });
+
+  it("unlocked + explicit: ready payload strips private/crypto, keeps inner metadata", () => {
+    const plan = planRemovePrivacy(doc, unlocked, {
+      explicitUserAction: true,
+    });
+    expect(plan.status).toBe("ready");
+    if (plan.status === "ready") {
+      expect(plan.payload).toEqual({
+        id: "doc-1",
+        title: "Night entry",
+        bodyJson: doc.bodyJson,
+        bodyText: "dear diary",
+        docType: "journal",
+        metadata: { tags: ["night"], folder: "Diary" },
+      });
+      expect("private" in plan.payload.metadata).toBe(false);
+      expect("crypto" in plan.payload.metadata).toBe(false);
+    }
+    // Input document is never mutated.
+    expect(doc.metadata.private).toBe(true);
+  });
+
+  it("refuses stored ciphertext fields (crypto envelope present)", () => {
+    const stored = {
+      ...doc,
+      title: "Private entry",
+      bodyJson: "ciphertext-blob",
+      bodyText: "",
+      metadata: {
+        private: true,
+        crypto: { salt: "aaaaaaaa", iv: "bbbbbbbb", iterations: 210000 },
+      },
+    };
+    const plan = planRemovePrivacy(stored, unlocked, {
+      explicitUserAction: true,
+    });
+    expect(plan.status).toBe("refused");
+    expect(plan.payload).toBeNull();
+    if (plan.status === "refused") {
+      expect(plan.reason).toBe("stored-ciphertext-fields");
+    }
+  });
+
+  it("refuses an empty body (locked/redacted fields)", () => {
+    const plan = planRemovePrivacy(
+      { ...doc, bodyJson: "", bodyText: "" },
+      unlocked,
+      { explicitUserAction: true },
+    );
+    expect(plan.status).toBe("refused");
+    expect(plan.payload).toBeNull();
+    if (plan.status === "refused") expect(plan.reason).toBe("empty-body");
+  });
+
+  it("after removal the private gates lift (snapshots/clips/entities possible)", () => {
+    // The warning copy promises this; pin it to the gate logic.
+    expect(privateGates(true, false).canSnapshot).toBe(false);
+    const lifted = privateGates(false, false);
+    expect(lifted.canSnapshot).toBe(true);
+    expect(lifted.canCaptureClip).toBe(true);
+    expect(lifted.canEditEntities).toBe(true);
+    expect(lifted.canAnalyze).toBe(true);
   });
 });

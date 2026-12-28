@@ -1,6 +1,7 @@
 package com.coldakoda.versopad;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -35,6 +36,28 @@ public class MainActivity extends BridgeActivity {
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().setWebChromeClient(new MicWebChromeClient(bridge));
         }
+        // Cold-start OAuth redirect (D1): if the system browser launched
+        // us from com.coldakoda.versopad://oauth/<provider>, hand the
+        // URL to the plugin, which validates it strictly and holds it
+        // for the bridge's getLaunchOAuthUrl(). Never logged: it
+        // carries the authorization code.
+        handleOAuthIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // Warm-start OAuth redirect: plugin validates and forwards to
+        // JS via the "oauthRedirect" Capacitor bridge event.
+        handleOAuthIntent(intent);
+    }
+
+    private void handleOAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) {
+            return;
+        }
+        VersoPadNativePlugin.handleOAuthRedirectUrl(intent.getData().toString());
     }
 
     @Override

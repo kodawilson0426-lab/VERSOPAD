@@ -14,7 +14,12 @@
 //   Both props are live: changing them re-decorates without touching the
 //   document or firing onChange.
 // - Imperative handle via ref: addSection / moveSection / setSectionKind /
-//   scrollToSection / undo / redo / findReplace (see VersoEditorHandle).
+//   scrollToSection / undo / redo / findReplace / insertTextAtCursor /
+//   getCursorSectionId (see VersoEditorHandle).
+// - `onCursorSectionChange(sectionId)` fires on mount and whenever the
+//   section containing the selection anchor changes (typing, tapping,
+//   jumps, undo) — the cursor-tracked active section, replacing any
+//   last-jumped-to pinning in the UI lane.
 // - Empty or invalid `initialBodyJson` starts an empty document; the
 //   editor never crashes on stored data (see docFromJson).
 
@@ -36,7 +41,9 @@ import { decorationPlugin, decorationPluginKey } from "./decorations";
 import type { DecorationConfig } from "./decorations";
 import {
   addSectionTransaction,
+  cursorSectionId,
   findReplaceTransaction,
+  insertTextTransaction,
   findSection,
   moveSectionTransaction,
   repairSectionIdsTransaction,
@@ -57,6 +64,11 @@ export interface VersoEditorProps {
   rhymeGroups?: (number | null)[];
   /** Dim every section except the cursor's. Live-updatable. */
   focusMode?: boolean;
+  /**
+   * Fires on mount and when the cursor's section changes. Live: the
+   * latest closure is used without recreating the EditorView.
+   */
+  onCursorSectionChange?: (sectionId: string | null) => void;
   ariaLabel?: string;
   placeholder?: string;
 }
@@ -80,6 +92,17 @@ export interface VersoEditorHandle {
    * exact semantics (marks, boundaries, newlines).
    */
   findReplace(query: string, replacement: string, all: boolean): number;
+  /**
+   * Replace the current selection with plain text (one undo step;
+   * "\n" becomes a hard break; marks at the cursor are inherited),
+   * focus the editor, and leave the cursor after the inserted text.
+   * Works off ProseMirror state, so the selection survives focus
+   * moving to a sheet/palette. Returns false for empty text or when
+   * the editor is not mounted — callers keep their copy fallback.
+   */
+  insertTextAtCursor(text: string): boolean;
+  /** Section containing the selection anchor right now, or null. */
+  getCursorSectionId(): string | null;
 }
 
 const insertHardBreak: Command = (state, dispatch) => {
@@ -149,6 +172,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       onChange,
       rhymeGroups,
       focusMode = false,
+      onCursorSectionChange,
       ariaLabel,
       placeholder = "Write the first bar…",
     },
@@ -162,6 +186,18 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
     useEffect(() => {
       onChangeRef.current = onChange;
     });
+    const onCursorSectionChangeRef = useRef(onCursorSectionChange);
+    useEffect(() => {
+      onCursorSectionChangeRef.current = onCursorSectionChange;
+    });
+    // Last section id reported, so the callback fires on change only.
+    const reportedSectionRef = useRef<string | null | undefined>(undefined);
+    const reportCursorSection = (state: EditorState) => {
+      const id = cursorSectionId(state);
+      if (id === reportedSectionRef.current) return;
+      reportedSectionRef.current = id;
+      onCursorSectionChangeRef.current?.(id);
+    };
     // Initial decoration config is captured at mount; later prop changes
     // are pushed through plugin meta by the effect below.
     const initialDecorationsRef = useRef<DecorationConfig>({
@@ -194,6 +230,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
         dispatchTransaction(transaction) {
           const nextState = view.state.apply(transaction);
           view.updateState(nextState);
+          reportCursorSection(nextState);
           view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(nextState));
           if (transaction.docChanged) {
             const docJson = nextState.doc.toJSON() as unknown;
@@ -207,6 +244,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       });
       viewRef.current = view;
       view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(view.state));
+      reportCursorSection(view.state);
 
       return () => {
         viewRef.current = null;
@@ -308,6 +346,19 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
           );
           if (transaction) view.dispatch(transaction);
           return count;
+        },
+        insertTextAtCursor(text) {
+          const view = viewRef.current;
+          if (!view) return false;
+          const transaction = insertTextTransaction(view.state, text);
+          if (!transaction) return false;
+          view.dispatch(transaction);
+          view.focus();
+          return true;
+        },
+        getCursorSectionId() {
+          const view = viewRef.current;
+          return view ? cursorSectionId(view.state) : null;
         },
       }),
       [],

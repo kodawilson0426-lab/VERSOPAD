@@ -18,7 +18,15 @@
  * or app background via App) drops every plaintext reference on screen.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   DocumentMetadata,
   DocumentType,
@@ -44,10 +52,6 @@ import { StructureRail } from "../components/StructureRail";
 import { WordLab } from "../components/WordLab";
 import { SearchReplaceBar } from "../components/SearchReplaceBar";
 import { FlowView } from "../components/FlowView";
-import { PerformanceStrip } from "../components/PerformanceStrip";
-import { BoardView, GoalEditor } from "../components/BoardView";
-import { EntityPanel } from "../components/EntityPanel";
-import { HistoryPanel } from "../components/HistoryPanel";
 import { ClipboardPanel } from "../components/ClipboardPanel";
 import { CommandPalette } from "../components/CommandPalette";
 import type { PaletteCommand } from "../components/CommandPalette";
@@ -57,10 +61,13 @@ import { importFromFile } from "../components/importExport";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
 import {
   isPrivateDocument,
+  prepareChangePassphrase,
   prepareExport,
+  prepareMakePrivate,
   prepareOpen,
   prepareSave,
 } from "../journal/session";
+import { assessPassphrase } from "../journal/crypto";
 import type { PrivateDocumentSession } from "../journal/session";
 import {
   createClipboardStore,
@@ -84,7 +91,6 @@ import {
   BeatBoard,
   CharacterList,
   SceneList,
-  ScreenplayView,
   buildBeatCards,
   extractCharacters,
   extractScenes,
@@ -99,16 +105,21 @@ import {
   buildExport,
   bytesToBase64,
   cleanMetadata,
+  describeCleanupCounts,
   editorPlaceholder,
   exportFormatsFor,
   lineUnitLabel,
   mergeMetadata,
   parseTagsInput,
+  planPlaintextCleanup,
+  planRemovePrivacy,
   privateGates,
+  removePrivacyConfirmData,
   reorderBodyJsonSections,
   sceneReorderSectionIds,
   sectionAtLine,
   sectionKindLabel,
+  validatePassphrasePair,
 } from "./canvasWiring";
 import type { CanvasExportFormat } from "./canvasWiring";
 import {
@@ -140,6 +151,57 @@ import {
   UndoIcon,
   WordLabIcon,
 } from "../icons";
+
+/*
+ * Heavy tool panels are code-split (E1): they load on first open of
+ * their tab instead of parsing with the entry chunk at startup.
+ * BoardView/GoalEditor share one chunk. ScreenplayView is lazy too,
+ * but vite.config manualChunks groups all of src/screenplay into
+ * feature-screenplay, which the entry already imports for fountain
+ * helpers — so that one resolves from the loaded chunk until the
+ * grouping changes (coordinator-owned config). SyncPanel is not on
+ * this screen; it is statically imported by LibraryScreen while its
+ * provider adapters are already behind a dynamic import.
+ */
+const PerformanceStrip = lazy(() =>
+  import("../components/PerformanceStrip").then((m) => ({
+    default: m.PerformanceStrip,
+  })),
+);
+const BoardView = lazy(() =>
+  import("../components/BoardView").then((m) => ({ default: m.BoardView })),
+);
+const GoalEditor = lazy(() =>
+  import("../components/BoardView").then((m) => ({
+    default: m.GoalEditor,
+  })),
+);
+const EntityPanel = lazy(() =>
+  import("../components/EntityPanel").then((m) => ({
+    default: m.EntityPanel,
+  })),
+);
+const HistoryPanel = lazy(() =>
+  import("../components/HistoryPanel").then((m) => ({
+    default: m.HistoryPanel,
+  })),
+);
+const ScreenplayView = lazy(() =>
+  import("../screenplay/ScreenplayView").then((m) => ({
+    default: m.ScreenplayView,
+  })),
+);
+
+function PanelLoading({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      style={{ padding: "18px 4px", color: "var(--vp-color-muted, #9ba1b1)" }}
+    >
+      Loading {label}…
+    </div>
+  );
+}
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 const ANALYSIS_DEBOUNCE_MS = 400;
@@ -259,6 +321,20 @@ export function CanvasScreen({
   const [clips, setClips] = useState<Clip[]>([]);
   const [entities, setEntities] = useState<BoardEntity[]>([]);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  /* Privacy completion (C3): make-private / change / cleanup, in Details */
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [newPassphrase, setNewPassphrase] = useState("");
+  const [confirmPassphrase, setConfirmPassphrase] = useState("");
+  const [cleanupConfirm, setCleanupConfirm] = useState(false);
+  /* Remove privacy (F1): armed inline confirm, unlocked private only.
+   * The confirm tap is the only path to a plaintext payload. */
+  const [removePrivacyConfirm, setRemovePrivacyConfirm] = useState(false);
+  const [cleanupCounts, setCleanupCounts] = useState<{
+    snapshots: number;
+    clips: number;
+    entities: number;
+  } | null>(null);
   const [tagsInput, setTagsInput] = useState("");
   const [folderInput, setFolderInput] = useState("");
   const [bpmInput, setBpmInput] = useState("");
@@ -664,6 +740,12 @@ export function CanvasScreen({
       analysisOptedInRef.current = false;
       setAnalysisOptedIn(false);
       setPassphrase("");
+      setNewPassphrase("");
+      setConfirmPassphrase("");
+      setPrivacyError(null);
+      setCleanupConfirm(false);
+      setRemovePrivacyConfirm(false);
+      setCleanupCounts(null);
       setLockNotice(
         hadUnsaved
           ? "Locked. Changes since the last save were not kept — the stored entry is unchanged."
@@ -812,13 +894,11 @@ export function CanvasScreen({
   }, []);
 
   /**
-   * Insert text at the editor cursor. The editor handle has no insert
-   * method (I3 owns the editor), so this focuses the ProseMirror surface
-   * and uses the platform insertText command, which ProseMirror handles
-   * as a normal edit. Returns false when that path is unavailable so
-   * callers can fall back honestly (copy + toast).
+   * Remember the editor selection before a sheet/palette takes focus.
+   * Only clip capture still needs the DOM range (it reads the selected
+   * text); insert-at-cursor goes through the editor handle, whose
+   * ProseMirror-state selection survives focus moving to a sheet.
    */
-  /** Remember the editor selection before a sheet/palette takes focus. */
   const captureEditorSelection = useCallback(() => {
     const selection = window.getSelection();
     if (
@@ -830,23 +910,34 @@ export function CanvasScreen({
     }
   }, []);
 
+  /**
+   * Insert text at the editor cursor via the editor handle (C3;
+   * replaces the execCommand hack). Returns false when the editor is
+   * unmounted or the text is empty, so callers keep the honest copy
+   * fallback. A successful insert fires onChange, so autosave and
+   * analysis follow exactly as for typed text.
+   */
   const insertTextAtCursor = useCallback((text: string): boolean => {
-    const surface =
-      editorWrapRef.current?.querySelector<HTMLElement>(".ProseMirror");
-    if (!surface) return false;
-    surface.focus();
-    const saved = savedRangeRef.current;
-    if (saved && surface.contains(saved.startContainer)) {
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(saved);
-    }
     try {
-      return document.execCommand("insertText", false, text);
+      return editorRef.current?.insertTextAtCursor(text) ?? false;
     } catch {
       return false;
     }
   }, []);
+
+  /**
+   * Cursor-tracked active section (C3): the editor reports the section
+   * containing the selection anchor on mount and on every change, so
+   * the PerformanceStrip take pin follows the cursor instead of the
+   * last jump. A null report (sectionless doc) keeps the old pin.
+   */
+  const handleCursorSectionChange = useCallback(
+    (sectionId: string | null) => {
+      if (!sectionId) return;
+      setActiveSectionId((prev) => (prev === sectionId ? prev : sectionId));
+    },
+    [],
+  );
 
   /* ---------- Tools drawer data ---------- */
 
@@ -870,6 +961,35 @@ export function CanvasScreen({
     );
   }, [documentId]);
 
+  /**
+   * Counts of this document's pre-privatization plaintext (snapshots /
+   * clips captured from it / people & places), read directly from the
+   * stores even for private docs — the gated refreshers above hide
+   * those lists, but the cleanup action must know what exists. Counts
+   * only; no plaintext is rendered from this.
+   */
+  const refreshCleanupCounts = useCallback(() => {
+    let counts = { snapshots: 0, clips: 0, entities: 0 };
+    try {
+      const plan = planPlaintextCleanup(
+        documentId,
+        snapshotStoreRef.current.list(documentId),
+        clipboardStoreRef.current.list(),
+        entityStoreRef.current.loadForDocument(documentId),
+      );
+      counts = {
+        snapshots: plan.snapshotIds.length,
+        clips: plan.clipIds.length,
+        entities: plan.entityIds.length,
+      };
+    } catch {
+      // Store unavailable: counts stay zero and the delete action
+      // re-plans from live lists before touching anything.
+    }
+    setCleanupCounts(counts);
+    return counts;
+  }, [documentId]);
+
   const openTool = useCallback(
     (tab: ToolTab) => {
       captureEditorSelection();
@@ -886,9 +1006,21 @@ export function CanvasScreen({
         setKeyInput(meta.key ?? "");
         setTimeSigInput(meta.timeSignature ?? "");
         setDetailsError(null);
+        setPrivacyError(null);
+        setCleanupConfirm(false);
+        // A stale armed confirm must not survive reopening Details;
+        // the palette handler re-arms after opening, deliberately.
+        setRemovePrivacyConfirm(false);
+        refreshCleanupCounts();
       }
     },
-    [captureEditorSelection, refreshClips, refreshEntities, refreshSnapshots],
+    [
+      captureEditorSelection,
+      refreshCleanupCounts,
+      refreshClips,
+      refreshEntities,
+      refreshSnapshots,
+    ],
   );
 
   const openTools = useCallback(() => {
@@ -1233,17 +1365,45 @@ export function CanvasScreen({
 
   /* ---------- Command palette ---------- */
 
-  const commands = useMemo<PaletteCommand[]>(
-    () =>
-      buildCanvasCommands({
-        docType,
-        isPrivate,
-        gates,
-        focusMode,
-        sections,
-      }),
-    [docType, focusMode, gates, isPrivate, sections],
-  );
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const base = buildCanvasCommands({
+      docType,
+      isPrivate,
+      gates,
+      focusMode,
+      sections,
+    });
+    // Remove privacy is appended here, not in buildCanvasCommands:
+    // that context has no unlocked fact, and this command must only
+    // be offered for a private entry that is currently unlocked.
+    // Running it only opens Details with the confirm armed — the
+    // plaintext save still needs the explicit confirm tap there.
+    if (
+      isPrivate &&
+      !lockedPrivate &&
+      privateSession.isUnlocked(documentId)
+    ) {
+      const command = {
+        id: "remove-privacy",
+        title: "Remove this entry's privacy (store as plain text)",
+        category: "Private",
+        keywords: ["decrypt unencrypt plain text remove privacy"],
+      };
+      const lockIndex = base.findIndex((entry) => entry.id === "lock-now");
+      if (lockIndex >= 0) base.splice(lockIndex + 1, 0, command);
+      else base.push(command);
+    }
+    return base;
+  }, [
+    docType,
+    documentId,
+    focusMode,
+    gates,
+    isPrivate,
+    lockedPrivate,
+    privateSession,
+    sections,
+  ]);
 
   const runCommand = useCallback(
     (command: PaletteCommand) => {
@@ -1273,6 +1433,35 @@ export function CanvasScreen({
         }
       } else if (id === "capture-clip") {
         captureSelectionToClipboard();
+      } else if (
+        id === "make-private" ||
+        id === "change-passphrase" ||
+        id === "cleanup-plaintext" ||
+        id === "remove-privacy"
+      ) {
+        if (
+          id === "remove-privacy" &&
+          !(isPrivateRef.current && privateSession.isUnlocked(documentId))
+        ) {
+          // Stale palette entry (locked since it was built): never
+          // arm the confirm for a locked or non-private entry.
+          showToast(
+            "Unlock this private entry before removing its privacy.",
+          );
+          return;
+        }
+        openTool("details");
+        if (id === "cleanup-plaintext") {
+          const counts = refreshCleanupCounts();
+          if (counts.snapshots + counts.clips + counts.entities > 0) {
+            setCleanupConfirm(true);
+          }
+        }
+        if (id === "remove-privacy") {
+          // Arm the inline confirm; the warnings and the explicit
+          // confirm tap in Details are still required.
+          setRemovePrivacyConfirm(true);
+        }
       } else if (id === "lock-now") {
         void lockNow();
       } else if (id === "analyze-private") {
@@ -1286,11 +1475,14 @@ export function CanvasScreen({
     },
     [
       captureSelectionToClipboard,
+      documentId,
       handleBack,
       jumpToSection,
       lockNow,
       openTool,
       openWordLab,
+      privateSession,
+      refreshCleanupCounts,
       requestExport,
       runAnalysis,
       showToast,
@@ -1355,6 +1547,418 @@ export function CanvasScreen({
     },
     [updateMetadata],
   );
+
+  /* ---------- Privacy completion (C3) ----------
+   * Make-private and change-passphrase go through the session helpers;
+   * the payload they return is ciphertext with stored title
+   * "Private entry" and is saved immediately. Passphrase fields are
+   * cleared after every attempt, like unlock. Weak passphrases warn
+   * (assessPassphrase) but do not block. */
+
+  const makePrivate = useCallback(async () => {
+    if (privacyBusy || isPrivateRef.current) return;
+    const invalid = validatePassphrasePair(newPassphrase, confirmPassphrase);
+    if (invalid) {
+      setPrivacyError(invalid);
+      return;
+    }
+    setPrivacyBusy(true);
+    setPrivacyError(null);
+    try {
+      const flushed = await flushSave();
+      if (!flushed) {
+        throw new Error(
+          "This document couldn't be saved first, so it was not encrypted. Fix the save error and try again.",
+        );
+      }
+      const snapshot = {
+        title: titleRef.current,
+        bodyJson: bodyJsonRef.current,
+        bodyText: bodyTextRef.current,
+        metadataJson: JSON.stringify(metadataRef.current),
+      };
+      const { payload, assessment } = await prepareMakePrivate(
+        { ...currentFields(), metadata: metadataRef.current },
+        newPassphrase,
+        privateSession,
+      );
+      let saved: VersoDocumentV3;
+      try {
+        saved = await saveDocument(payload);
+      } catch (error) {
+        // prepareMakePrivate adopted the plaintext into the session;
+        // drop that adoption so a later autosave cannot silently
+        // encrypt under a passphrase the user thinks failed. The lock
+        // listener ignores this: isPrivateRef is still false, so the
+        // on-screen document is untouched.
+        privateSession.lock(documentId);
+        throw new Error(
+          `Encryption worked but saving failed (${errorMessage(error)}). The document is still stored as plain text — try again.`,
+        );
+      }
+      storedRef.current = saved;
+      isPrivateRef.current = true;
+      setIsPrivate(true);
+      // Analysis plaintext and plaintext-store lists leave the screen;
+      // analysis needs a fresh explicit opt-in now.
+      analysisOptedInRef.current = false;
+      setAnalysisOptedIn(false);
+      setAnalysis(null);
+      setSnapshots([]);
+      setEntities([]);
+      setLastSavedAt(saved.updatedAt);
+      // Edits typed while encrypting/saving are not in the payload;
+      // keep them dirty and let autosave re-encrypt the latest text
+      // instead of marking them saved.
+      const diverged =
+        titleRef.current !== snapshot.title ||
+        bodyJsonRef.current !== snapshot.bodyJson ||
+        bodyTextRef.current !== snapshot.bodyText ||
+        JSON.stringify(metadataRef.current) !== snapshot.metadataJson;
+      if (diverged) {
+        scheduleSave();
+      } else {
+        dirtyRef.current = false;
+        setSaveStateBoth("saved");
+      }
+      refreshCleanupCounts();
+      showToast(
+        assessment.score <= 1
+          ? `Private now — but that passphrase is ${assessment.label.toLowerCase()}. ${assessment.hint} The library shows it as “Private entry”.`
+          : "Private now. The library shows it as “Private entry”; there is no passphrase recovery.",
+      );
+    } catch (error) {
+      setPrivacyError(errorMessage(error));
+    } finally {
+      setNewPassphrase("");
+      setConfirmPassphrase("");
+      setPrivacyBusy(false);
+    }
+  }, [
+    confirmPassphrase,
+    currentFields,
+    documentId,
+    flushSave,
+    newPassphrase,
+    privacyBusy,
+    privateSession,
+    refreshCleanupCounts,
+    scheduleSave,
+    setSaveStateBoth,
+    showToast,
+  ]);
+
+  const changePassphrase = useCallback(async () => {
+    if (privacyBusy || !isPrivateRef.current) return;
+    const invalid = validatePassphrasePair(newPassphrase, confirmPassphrase);
+    if (invalid) {
+      setPrivacyError(invalid);
+      return;
+    }
+    setPrivacyBusy(true);
+    setPrivacyError(null);
+    try {
+      // Flush first so the session plaintext prepareChangePassphrase
+      // re-encrypts includes every on-screen edit.
+      const flushed = await flushSave();
+      if (!flushed) {
+        throw new Error(
+          "This entry couldn't be saved first, so its passphrase was not changed.",
+        );
+      }
+      const stored = storedRef.current;
+      if (!stored || !isPrivateDocument(stored)) {
+        throw new Error("Stored entry unavailable. Reopen the document and try again.");
+      }
+      if (!privateSession.isUnlocked(documentId)) {
+        throw new Error("This entry locked before the change. Unlock it and try again.");
+      }
+      const snapshot = {
+        title: titleRef.current,
+        bodyJson: bodyJsonRef.current,
+        bodyText: bodyTextRef.current,
+        metadataJson: JSON.stringify(metadataRef.current),
+      };
+      const { payload, assessment } = await prepareChangePassphrase({
+        stored,
+        newPassphrase,
+        confirmPassphrase,
+        session: privateSession,
+      });
+      let saved: VersoDocumentV3;
+      try {
+        saved = await saveDocument(payload);
+      } catch (error) {
+        // The session already holds the new passphrase, so the next
+        // successful save finishes the change; until then the stored
+        // entry still opens with the old passphrase. Say exactly that.
+        dirtyRef.current = true;
+        setSaveStateBoth("unsaved");
+        throw new Error(
+          `The new passphrase is set for this session but saving failed (${errorMessage(error)}). Keep the app open and save again to finish — until a save succeeds, the stored entry still opens with the old passphrase.`,
+        );
+      }
+      storedRef.current = saved;
+      setLastSavedAt(saved.updatedAt);
+      // As in makePrivate: edits during the re-encrypt are not in the
+      // payload; autosave them under the new passphrase.
+      const diverged =
+        titleRef.current !== snapshot.title ||
+        bodyJsonRef.current !== snapshot.bodyJson ||
+        bodyTextRef.current !== snapshot.bodyText ||
+        JSON.stringify(metadataRef.current) !== snapshot.metadataJson;
+      if (diverged) {
+        scheduleSave();
+      } else {
+        dirtyRef.current = false;
+        setSaveStateBoth("saved");
+      }
+      showToast(
+        assessment.score <= 1
+          ? `Passphrase changed — but the new one is ${assessment.label.toLowerCase()}. ${assessment.hint} Old backups still need the old passphrase.`
+          : "Passphrase changed. Old backups still need the old passphrase.",
+      );
+    } catch (error) {
+      setPrivacyError(errorMessage(error));
+    } finally {
+      setNewPassphrase("");
+      setConfirmPassphrase("");
+      setPrivacyBusy(false);
+    }
+  }, [
+    confirmPassphrase,
+    documentId,
+    flushSave,
+    newPassphrase,
+    privacyBusy,
+    privateSession,
+    scheduleSave,
+    setSaveStateBoth,
+    showToast,
+  ]);
+
+  /**
+   * Remove privacy (F1, per docs/lanes/E2-hardening.md §2): the one
+   * deliberate decrypt-to-disk path. Reachable only from the armed
+   * inline confirm in Details (unlocked private entries only), and
+   * this confirm tap is the only place explicitUserAction: true may
+   * appear. Ordering is save-first while still private + unlocked:
+   * the planner is pure and the session is untouched until the
+   * plaintext payload is stored, so a save failure changes nothing
+   * and retry is trivial. Only after the save succeeds does the
+   * screen flip to non-private and lock the session entry (the lock
+   * listener ignores that lock: isPrivateRef is already false, the
+   * same pattern as make-private's rollback).
+   */
+  const removePrivacy = useCallback(async () => {
+    if (privacyBusy || !removePrivacyConfirm || !isPrivateRef.current) {
+      return;
+    }
+    setPrivacyBusy(true);
+    setPrivacyError(null);
+    try {
+      // Flush first so the session plaintext and the stored
+      // ciphertext both include every on-screen edit.
+      const flushed = await flushSave();
+      if (!flushed) {
+        throw new Error(
+          "This entry couldn't be saved first, so its privacy was not removed. Fix the save error and try again.",
+        );
+      }
+      if (!isPrivateRef.current || !privateSession.isUnlocked(documentId)) {
+        throw new Error(
+          "This entry locked before privacy could be removed. Unlock it and try again — nothing was changed.",
+        );
+      }
+      const snapshot = {
+        title: titleRef.current,
+        bodyJson: bodyJsonRef.current,
+        bodyText: bodyTextRef.current,
+        metadataJson: JSON.stringify(metadataRef.current),
+      };
+      const plan = planRemovePrivacy(
+        currentFields(),
+        { isPrivate: true, isUnlocked: true },
+        { explicitUserAction: true },
+      );
+      if (plan.status !== "ready") {
+        throw new Error(plan.message);
+      }
+      let saved: VersoDocumentV3;
+      try {
+        saved = await saveDocument(plan.payload);
+      } catch {
+        // Nothing else to roll back: the session is untouched and
+        // the stored entry is still encrypted and unlocked. The
+        // confirm stays armed so retry is one tap.
+        throw new Error(
+          "Privacy was not removed — the entry is still encrypted and unlocked. Try again.",
+        );
+      }
+      // A lock (manual/auto/background) during the save cleared the
+      // on-screen refs via the lock listener, but the stored entry
+      // is plain text now; remember that before our own lock below
+      // makes isUnlocked false either way.
+      const lockedDuringSave = !privateSession.isUnlocked(documentId);
+      storedRef.current = saved;
+      isPrivateRef.current = false;
+      setIsPrivate(false);
+      privateSession.lock(documentId);
+      // An autosave flush that started before the flip may still
+      // land an encrypted write (or refuse as locked). Wait for it
+      // so the checks below see the final stored state; the plain
+      // re-save scheduled there overwrites any encrypted landing.
+      if (inFlightSaveRef.current) {
+        await inFlightSaveRef.current;
+      }
+      setPassphrase("");
+      setNewPassphrase("");
+      setConfirmPassphrase("");
+      setRemovePrivacyConfirm(false);
+      setPrivacyError(null);
+      setLastSavedAt(saved.updatedAt);
+      if (lockedDuringSave) {
+        // Restore the just-saved plain document instead of leaving
+        // an unlock screen for a document that is no longer
+        // private — and never autosave the lock-cleared refs.
+        adoptDocument({
+          title: saved.title,
+          bodyJson: saved.bodyJson,
+          bodyText: saved.bodyText,
+          metadata: saved.metadata,
+        });
+        setLockNotice(null);
+      } else {
+        // Edits typed while saving are not in the payload; keep
+        // them dirty and let plain autosave store them. The same
+        // re-save covers a pre-flip encrypted autosave landing
+        // after the plaintext write.
+        const diverged =
+          titleRef.current !== snapshot.title ||
+          bodyJsonRef.current !== snapshot.bodyJson ||
+          bodyTextRef.current !== snapshot.bodyText ||
+          JSON.stringify(metadataRef.current) !== snapshot.metadataJson;
+        const storedAgainPrivate =
+          storedRef.current !== null &&
+          isPrivateDocument(storedRef.current);
+        if (diverged || storedAgainPrivate) {
+          scheduleSave();
+        } else {
+          dirtyRef.current = false;
+          setSaveError(null);
+          setSaveStateBoth("saved");
+        }
+        // Analysis is allowed again without an opt-in; refresh it
+        // so the stats bar is not empty until the next keystroke.
+        void runAnalysis(bodyTextRef.current);
+      }
+      // The private gates have lifted; refresh what they hid.
+      refreshCleanupCounts();
+      refreshSnapshots();
+      refreshEntities();
+      showToast(
+        "Privacy removed — this entry is now stored as plain text. Old encrypted backups still need the old passphrase.",
+      );
+    } catch (error) {
+      setPrivacyError(errorMessage(error));
+    } finally {
+      setPrivacyBusy(false);
+    }
+  }, [
+    adoptDocument,
+    currentFields,
+    documentId,
+    flushSave,
+    privacyBusy,
+    privateSession,
+    refreshCleanupCounts,
+    refreshEntities,
+    refreshSnapshots,
+    removePrivacyConfirm,
+    runAnalysis,
+    scheduleSave,
+    setSaveStateBoth,
+    showToast,
+  ]);
+
+  /**
+   * Explicit, confirmed deletion of this document's pre-privatization
+   * plaintext: its snapshots, clips captured from it, and its people &
+   * places — planned from live store lists, only this document's
+   * items, executed one by one with an honest result count.
+   */
+  const executeCleanup = useCallback(() => {
+    let plan;
+    try {
+      plan = planPlaintextCleanup(
+        documentId,
+        snapshotStoreRef.current.list(documentId),
+        clipboardStoreRef.current.list(),
+        entityStoreRef.current.loadForDocument(documentId),
+      );
+    } catch (error) {
+      setPrivacyError(`Cleanup couldn't read the stores: ${errorMessage(error)}`);
+      setCleanupConfirm(false);
+      return;
+    }
+    if (plan.total === 0) {
+      setCleanupConfirm(false);
+      refreshCleanupCounts();
+      showToast("Nothing to delete for this document.");
+      return;
+    }
+    let snapshotsDeleted = 0;
+    for (const id of plan.snapshotIds) {
+      try {
+        if (snapshotStoreRef.current.remove(documentId, id)) {
+          snapshotsDeleted += 1;
+        }
+      } catch {
+        // Counted as not deleted below; the toast stays honest.
+      }
+    }
+    let clipsDeleted = 0;
+    for (const id of plan.clipIds) {
+      try {
+        if (clipboardStoreRef.current.remove(id)) clipsDeleted += 1;
+      } catch {
+        // As above.
+      }
+    }
+    let entitiesDeleted = 0;
+    if (plan.entityIds.length > 0) {
+      // removeForDocument deletes exactly this document's entities.
+      if (entityStoreRef.current.removeForDocument(documentId)) {
+        entitiesDeleted = plan.entityIds.length;
+      }
+    }
+    const deleted = snapshotsDeleted + clipsDeleted + entitiesDeleted;
+    setCleanupConfirm(false);
+    refreshSnapshots();
+    refreshClips();
+    refreshEntities();
+    refreshCleanupCounts();
+    if (deleted === plan.total) {
+      showToast(
+        `Deleted ${describeCleanupCounts({
+          snapshots: snapshotsDeleted,
+          clips: clipsDeleted,
+          entities: entitiesDeleted,
+        })} for this document.`,
+      );
+    } else {
+      setPrivacyError(
+        `Deleted ${deleted} of ${plan.total} items; the rest could not be removed (storage unavailable or full). Nothing from other documents was touched.`,
+      );
+    }
+  }, [
+    documentId,
+    refreshCleanupCounts,
+    refreshClips,
+    refreshEntities,
+    refreshSnapshots,
+    showToast,
+  ]);
 
   /* ---------- Render ---------- */
 
@@ -1466,6 +2070,8 @@ export function CanvasScreen({
   }
 
   const chromeClass = chromeHidden ? " vp-chrome--hidden" : "";
+  // Exact warnings for the armed remove-privacy confirm (F1).
+  const removePrivacyData = removePrivacyConfirmData(title);
   const wordCount = analysis?.wordCount ?? countWords(bodyText);
   const lineCount =
     analysis?.lineCount ??
@@ -1897,6 +2503,7 @@ export function CanvasScreen({
           onChange={handleEditorChange}
           rhymeGroups={rhymeGroups}
           focusMode={focusMode}
+          onCursorSectionChange={handleCursorSectionChange}
           ariaLabel="Document body"
           placeholder={editorPlaceholder(docType)}
         />
@@ -2048,6 +2655,7 @@ export function CanvasScreen({
                 ))}
 
               {toolTab === "perform" && (
+                <Suspense fallback={<PanelLoading label="performance tools" />}>
                 <PerformanceStrip
                   metadata={metadata}
                   onMetadataChange={(next) =>
@@ -2069,9 +2677,11 @@ export function CanvasScreen({
                     );
                   }}
                 />
+                </Suspense>
               )}
 
               {toolTab === "board" && (
+                <Suspense fallback={<PanelLoading label="board" />}>
                 <BoardView
                   sections={sections}
                   bodyText={bodyText}
@@ -2086,9 +2696,11 @@ export function CanvasScreen({
                   onGoalChange={handleGoalChange}
                   entityBadges={entityBadges}
                 />
+                </Suspense>
               )}
 
               {toolTab === "entities" && (
+                <Suspense fallback={<PanelLoading label="people & places" />}>
                 <EntityPanel
                   entities={entities}
                   sections={sections}
@@ -2128,9 +2740,11 @@ export function CanvasScreen({
                       }
                     : {})}
                 />
+                </Suspense>
               )}
 
               {toolTab === "history" && (
+                <Suspense fallback={<PanelLoading label="history" />}>
                 <HistoryPanel
                   snapshots={snapshots}
                   branches={snapshotBranches}
@@ -2161,6 +2775,7 @@ export function CanvasScreen({
                       }
                     : {})}
                 />
+                </Suspense>
               )}
 
               {toolTab === "clips" && (
@@ -2263,7 +2878,11 @@ export function CanvasScreen({
                   </section>
                   <section aria-label="Formatted page">
                     <h3 className="vp-wordlab__heading">Formatted page</h3>
-                    <ScreenplayView script={screenplayScript} />
+                    <Suspense
+                      fallback={<PanelLoading label="formatted page" />}
+                    >
+                      <ScreenplayView script={screenplayScript} />
+                    </Suspense>
                   </section>
                   <p>
                     <button
@@ -2290,12 +2909,14 @@ export function CanvasScreen({
                     {" · "}
                     {wordCount.toLocaleString()} {pluralize(wordCount, "word")}
                   </p>
-                  <GoalEditor
-                    currentWords={wordCount}
-                    goalWords={metadata.goalWords ?? null}
-                    docType={docType}
-                    onGoalChange={handleGoalChange}
-                  />
+                  <Suspense fallback={<PanelLoading label="goal" />}>
+                    <GoalEditor
+                      currentWords={wordCount}
+                      goalWords={metadata.goalWords ?? null}
+                      docType={docType}
+                      onGoalChange={handleGoalChange}
+                    />
+                  </Suspense>
                   <label className="vp-field">
                     <span className="vp-field__label">Tags (comma-separated)</span>
                     <input
@@ -2364,32 +2985,229 @@ export function CanvasScreen({
                       Save details
                     </button>
                   </p>
-                  {isPrivate && (
-                    <div
-                      style={{
-                        borderTop: "1px solid var(--vp-color-border, #2b2e38)",
-                        paddingTop: 12,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 8,
-                      }}
-                    >
+                  <div
+                    style={{
+                      borderTop: "1px solid var(--vp-color-border, #2b2e38)",
+                      paddingTop: 12,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    <h3 className="vp-wordlab__heading" style={{ margin: 0 }}>
+                      Privacy
+                    </h3>
+                    {isPrivate ? (
                       <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
-                        Snapshots, clip capture, and people &amp; places are
-                        off for private entries — those stores are plain text
-                        on this device.
+                        This entry is encrypted on this device and shown in
+                        the library as “Private entry”. Snapshots, clip
+                        capture, and people &amp; places are off for private
+                        entries — those stores are plain text on this device.
                       </p>
-                      <p style={{ margin: 0 }}>
+                    ) : (
+                      <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
+                        Make this document private to encrypt it on this
+                        device under a passphrase. The library will show it
+                        as “Private entry”. There is no passphrase recovery —
+                        forget it and the document is gone. Snapshots, clips
+                        and people/places made before privatizing stay plain
+                        text until you delete them below.
+                      </p>
+                    )}
+                    <label className="vp-field">
+                      <span className="vp-field__label">
+                        {isPrivate ? "New passphrase" : "Passphrase"}
+                      </span>
+                      <input
+                        className="vp-input"
+                        type="password"
+                        value={newPassphrase}
+                        onChange={(event) => setNewPassphrase(event.target.value)}
+                        autoComplete="new-password"
+                      />
+                    </label>
+                    <label className="vp-field">
+                      <span className="vp-field__label">Confirm passphrase</span>
+                      <input
+                        className="vp-input"
+                        type="password"
+                        value={confirmPassphrase}
+                        onChange={(event) =>
+                          setConfirmPassphrase(event.target.value)
+                        }
+                        autoComplete="new-password"
+                      />
+                    </label>
+                    {newPassphrase.length > 0 && (
+                      <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
+                        Strength: {assessPassphrase(newPassphrase).label}.{" "}
+                        {assessPassphrase(newPassphrase).hint}
+                      </p>
+                    )}
+                    {privacyError && (
+                      <p role="alert" style={{ color: "var(--vp-color-danger, #f0716b)", margin: 0 }}>
+                        {privacyError}
+                      </p>
+                    )}
+                    <p style={{ margin: 0, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {isPrivate ? (
+                        <>
+                          <button
+                            type="button"
+                            className="vp-btn vp-btn--primary"
+                            disabled={privacyBusy}
+                            onClick={() => void changePassphrase()}
+                          >
+                            <LockIcon size={16} />{" "}
+                            {privacyBusy ? "Changing…" : "Change passphrase"}
+                          </button>
+                          <button
+                            type="button"
+                            className="vp-btn"
+                            onClick={() => void lockNow()}
+                          >
+                            <LockIcon size={16} /> Lock now
+                          </button>
+                          {!lockedPrivate && !removePrivacyConfirm && (
+                            <button
+                              type="button"
+                              className="vp-btn"
+                              disabled={privacyBusy}
+                              onClick={() => {
+                                setPrivacyError(null);
+                                setRemovePrivacyConfirm(true);
+                              }}
+                            >
+                              Remove privacy…
+                            </button>
+                          )}
+                        </>
+                      ) : (
                         <button
                           type="button"
-                          className="vp-btn"
-                          onClick={() => void lockNow()}
+                          className="vp-btn vp-btn--primary"
+                          disabled={privacyBusy}
+                          onClick={() => void makePrivate()}
                         >
-                          <LockIcon size={16} /> Lock now
+                          <LockIcon size={16} />{" "}
+                          {privacyBusy ? "Encrypting…" : "Make private"}
                         </button>
-                      </p>
-                    </div>
-                  )}
+                      )}
+                    </p>
+                    {isPrivate && !lockedPrivate && removePrivacyConfirm && (
+                      <div
+                        role="alert"
+                        style={{
+                          border: "1px solid var(--vp-color-danger, #f0716b)",
+                          borderRadius: 10,
+                          padding: 10,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <p style={{ margin: 0, fontWeight: 700 }}>
+                          {removePrivacyData.heading}
+                        </p>
+                        <ul
+                          style={{
+                            margin: 0,
+                            paddingLeft: 18,
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                          }}
+                        >
+                          {removePrivacyData.warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                        <p
+                          style={{
+                            margin: 0,
+                            display: "flex",
+                            gap: 8,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="vp-btn vp-btn--primary"
+                            disabled={privacyBusy}
+                            onClick={() => void removePrivacy()}
+                          >
+                            {removePrivacyData.confirmLabel}
+                          </button>
+                          <button
+                            type="button"
+                            className="vp-btn"
+                            disabled={privacyBusy}
+                            onClick={() => setRemovePrivacyConfirm(false)}
+                          >
+                            {removePrivacyData.cancelLabel}
+                          </button>
+                        </p>
+                      </div>
+                    )}
+                    {cleanupCounts !== null &&
+                      cleanupCounts.snapshots +
+                        cleanupCounts.clips +
+                        cleanupCounts.entities >
+                        0 &&
+                      (cleanupConfirm ? (
+                        <div
+                          role="alert"
+                          style={{
+                            border: "1px solid var(--vp-color-danger, #f0716b)",
+                            borderRadius: 10,
+                            padding: 10,
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          <p style={{ margin: 0 }}>
+                            Permanently delete{" "}
+                            {describeCleanupCounts(cleanupCounts)} for this
+                            document only? They are plain text on this
+                            device. This cannot be undone, and nothing from
+                            other documents is touched. Clips with no
+                            recorded source document are kept.
+                          </p>
+                          <p style={{ margin: 0, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="vp-btn vp-btn--primary"
+                              onClick={executeCleanup}
+                            >
+                              Delete them permanently
+                            </button>
+                            <button
+                              type="button"
+                              className="vp-btn"
+                              onClick={() => setCleanupConfirm(false)}
+                            >
+                              Keep them
+                            </button>
+                          </p>
+                        </div>
+                      ) : (
+                        <p style={{ margin: 0 }}>
+                          <button
+                            type="button"
+                            className="vp-btn"
+                            onClick={() => {
+                              refreshCleanupCounts();
+                              setCleanupConfirm(true);
+                            }}
+                          >
+                            Delete this document’s plain-text snapshots,
+                            clips &amp; people/places (
+                            {describeCleanupCounts(cleanupCounts)})
+                          </button>
+                        </p>
+                      ))}
+                  </div>
                 </div>
               )}
             </div>

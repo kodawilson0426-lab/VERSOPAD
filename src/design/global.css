@@ -33,9 +33,20 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
+}
+
+/* D2 a11y: native toggles get a real hit area + theme accent. */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--vp-color-accent);
+  flex-shrink: 0;
 }
 
 button {
@@ -51,6 +62,21 @@ button {
   border-radius: var(--vp-radius-sm);
 }
 
+/* D2 a11y: text fields suppress the outline on :focus (border+shadow
+   instead); keyboard focus still gets the full outline. These rules
+   outrank .vp-input:focus / .vp-canvas__title:focus by specificity. */
+.vp-input:focus-visible,
+.vp-canvas__title:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -58,6 +84,8 @@ button {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }
@@ -203,7 +231,7 @@ button {
 }
 
 .vp-banner .vp-btn {
-  min-height: 40px;
+  min-height: var(--vp-touch-target); /* D2: was 40px */
   flex-shrink: 0;
 }
 
@@ -562,7 +590,7 @@ button {
 }
 
 .vp-save-status__retry {
-  min-height: 36px;
+  min-height: var(--vp-touch-target); /* D2: was 36px */
   padding: 0 var(--vp-space-2);
   border-radius: var(--vp-radius-sm);
   border: 1px solid var(--vp-color-danger);
@@ -662,7 +690,7 @@ button {
 }
 
 .vp-stats__retry {
-  min-height: 36px;
+  min-height: var(--vp-touch-target); /* D2: was 36px */
   padding: 0 var(--vp-space-2);
   border-radius: var(--vp-radius-sm);
   border: 1px solid var(--vp-color-danger);

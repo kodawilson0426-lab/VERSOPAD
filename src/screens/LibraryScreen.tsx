@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { DocumentType } from "../contract";
 import {
@@ -13,6 +13,9 @@ import { DocumentCard } from "../components/DocumentCard";
 import { BinderPanel } from "../components/BinderPanel";
 import { JournalHome } from "../components/JournalHome";
 import { InboxPanel } from "../components/InboxPanel";
+const SyncPanel = lazy(() =>
+  import("../components/SyncPanel").then((m) => ({ default: m.SyncPanel })),
+);
 import { CommandPalette, type PaletteCommand } from "../components/CommandPalette";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
 import { pickTextFileM1 } from "../components/m1Bridge";
@@ -702,6 +705,7 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
                   view: "inbox",
                   label: inboxCount > 0 ? `Inbox (${inboxCount})` : "Inbox",
                 },
+                { view: "sync", label: "Backup & Sync" },
               ] as { view: LibraryView; label: string }[]
             ).map((tab) => (
               <button
@@ -899,6 +903,20 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
                 }}
               />
             )
+          )}
+
+          {loadState === "ready" && view === "sync" && (
+            <Suspense fallback={<p>Loading backup &amp; sync…</p>}>
+            <SyncPanel
+              onLibraryChanged={async (replacedIds) => {
+                // A replaced document may have been unlocked in the
+                // session; its held plaintext is now stale — lock it.
+                for (const id of replacedIds ?? []) privateSession.lock(id);
+                setJournalDetails(new Map());
+                await load();
+              }}
+            />
+            </Suspense>
           )}
 
           {loadState === "ready" && view === "library" && (

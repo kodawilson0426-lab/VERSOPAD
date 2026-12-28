@@ -36,6 +36,7 @@ import {
   lineStartSeconds,
   loopWrapTarget,
   normalizeAccentPattern,
+  newTakeId,
   normalizeLoop,
   normalizeSubdivision,
   parseTimeSignature,
@@ -466,6 +467,48 @@ describe("takes store (memory semantics = IndexedDB semantics)", () => {
     ];
     expect(filterTakes(takes, { documentId: "d" }).map((t) => t.id)).toEqual(["2", "1"]);
     expect(takes.map((t) => t.id)).toEqual(["1", "2", "3"]); // input untouched
+  });
+
+  // Regression (D2): two saves in the same millisecond share createdAt.
+  // With bare-UUID ids the id tiebreak scrambled save order, so
+  // "newest first" flaked. Ids now sort by creation order; these tests
+  // pin equal timestamps explicitly — no sleeps, no timing luck.
+  it("newTakeId sorts by creation order at equal timestamps", () => {
+    const now = 1_767_000_000_000;
+    const ids = [newTakeId(now), newTakeId(now), newTakeId(now)];
+    expect([...ids].sort()).toEqual(ids); // later save = larger id
+    expect(newTakeId(now + 1) > ids[2]).toBe(true);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("filterTakes orders equal createdAt by id, regardless of input order", () => {
+    const base: VoiceTake = {
+      id: "take-a", documentId: "d", sectionId: null, name: "t",
+      mimeType: "audio/webm", size: 1, durationMs: 1, createdAt: 100,
+    };
+    const takes = [
+      { ...base, id: "take-b" },
+      { ...base, id: "take-d", createdAt: 200 },
+      { ...base, id: "take-a" },
+      { ...base, id: "take-c" },
+    ];
+    const expected = ["take-d", "take-c", "take-b", "take-a"];
+    expect(filterTakes(takes).map((t) => t.id)).toEqual(expected);
+    expect(filterTakes([...takes].reverse()).map((t) => t.id)).toEqual(expected);
+  });
+
+  it("rapid saves list in exact reverse save order", async () => {
+    const store = new MemoryTakeStore();
+    const saved: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const take = await store.save(new Blob([`t${i}`]), {
+        documentId: "doc-rapid",
+        name: `Take ${i}`,
+      });
+      saved.push(take.id);
+    }
+    const listed = await store.list({ documentId: "doc-rapid" });
+    expect(listed.map((t) => t.id)).toEqual([...saved].reverse());
   });
 });
 

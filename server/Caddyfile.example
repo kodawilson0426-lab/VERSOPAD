@@ -1,0 +1,11 @@
+# Example only — replace with your real domain, rename to Caddyfile.
+# Caddy obtains and renews the TLS certificate automatically.
+sync.example.com {
+	reverse_proxy pocketbase:8090
+	# Auth endpoints are the brute-force surface; keep request bodies
+	# bounded (bundles can be large, logins cannot).
+	@auth path /api/collections/users/auth-with-password
+	request_body @auth {
+		max_size 64KB
+	}
+}

@@ -51,6 +51,32 @@ export function currentSectionIndex(state: EditorState): number {
   return 0;
 }
 
+/**
+ * Id of the section containing the selection anchor, or null for an
+ * empty/sectionless document. Unlike currentSectionIndex (which falls
+ * back to 0 for addSection), this never guesses: a NodeSelection of a
+ * whole section reports that section, a cursor between sections
+ * reports the following section (or the last one at document end).
+ */
+export function cursorSectionId(state: EditorState): string | null {
+  const ranges = sectionRanges(state.doc);
+  if (ranges.length === 0) return null;
+  const { $anchor, anchor } = state.selection;
+  if ($anchor.depth >= 1) {
+    const index = $anchor.index(0);
+    const range = ranges[index];
+    if (range) {
+      const id = range.node.attrs.id;
+      return typeof id === "string" && id.length > 0 ? id : null;
+    }
+  }
+  const containing =
+    ranges.find((r) => anchor >= r.pos && anchor < r.end) ??
+    ranges[ranges.length - 1];
+  const id = containing.node.attrs.id;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
 let fallbackIdCounter = 0;
 
 /** Collision-free section id (uuid where available). */
@@ -321,4 +347,38 @@ export function findReplaceTransaction(
     }
   }
   return { transaction: tr.scrollIntoView(), count: matches.length };
+}
+
+/* ---------- Insert text at cursor ---------- */
+
+/**
+ * Replace the current selection with plain `text` as one transaction
+ * (one undo step). "\n" becomes a hard_break, matching find/replace.
+ * Inserted text inherits the marks at the selection start (stored
+ * marks win, so a pending bold toggle applies). The cursor lands
+ * immediately after the inserted text. Returns null for empty text —
+ * callers must not dispatch a no-op or claim an insert happened.
+ *
+ * This is the proper replacement for the old DOM
+ * execCommand("insertText") path: it works off ProseMirror state, so
+ * the selection survives focus moving to a sheet/palette (the DOM
+ * selection does not), and it is unit-testable headlessly.
+ */
+export function insertTextTransaction(
+  state: EditorState,
+  text: string,
+): Transaction | null {
+  if (!text) return null;
+  const marks = state.storedMarks ?? state.selection.$from.marks();
+  const fragment = replacementFragment(text, marks);
+  if (fragment.size === 0) return null;
+  const { from } = state.selection;
+  const tr = state.tr.replaceSelection(new Slice(fragment, 0, 0));
+  const cursor = Math.min(from + fragment.size, tr.doc.content.size);
+  try {
+    tr.setSelection(TextSelection.create(tr.doc, cursor));
+  } catch {
+    tr.setSelection(Selection.near(tr.doc.resolve(cursor)));
+  }
+  return tr.scrollIntoView();
 }

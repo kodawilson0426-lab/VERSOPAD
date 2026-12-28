@@ -127,6 +127,49 @@ export interface VersoPadNativePlugin {
     | { cancelled: true }
     | { cancelled: false; name: string; text: string }
   >;
+  /**
+   * Keystore-backed secret store (C2, phase-2 sync): WebDAV credentials
+   * and OAuth tokens. Native: AES-256-GCM under an Android Keystore key
+   * that never leaves the Keystore; only ciphertext+IV persist.
+   * `persistent` is true natively, false for the web in-memory fallback.
+   */
+  secureStoreSet(options: { key: string; value: string }): Promise<{ persistent: boolean }>;
+  secureStoreGet(options: { key: string }): Promise<{ value: string | null; persistent: boolean }>;
+  secureStoreDelete(options: { key: string }): Promise<{ deleted: boolean; persistent: boolean }>;
+  /**
+   * Native HTTP transport for user-configured sync (C2): HTTPS only
+   * (plain HTTP refused except localhost), redirects followed manually
+   * with Authorization/Cookie stripped on cross-host hops, response
+   * body capped. `bodyBase64` is present only when the response body
+   * is not valid UTF-8 (bodyText is then a lossy decode).
+   */
+  httpRequest(options: {
+    url: string;
+    method: string;
+    headers: Record<string, string>;
+    bodyText?: string;
+    bodyBase64?: string;
+    timeoutMs?: number;
+  }): Promise<{
+    status: number;
+    headers: Record<string, string>;
+    bodyText: string;
+    bodyBase64?: string;
+  }>;
+  /**
+   * Open an https URL in the system browser (D1 OAuth connect). Never
+   * an embedded WebView credential prompt. https only, no embedded
+   * credentials; rejects INVALID_ARGUMENT otherwise.
+   */
+  openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
+  /**
+   * Cold-start OAuth redirect: the validated
+   * com.coldakoda.versopad://oauth/<provider> URL the app was launched
+   * with, consumed on read (null when none/invalid). Warm redirects
+   * arrive via the plugin's "oauthRedirect" listener event instead.
+   * The URL carries the authorization code — never log it.
+   */
+  getLaunchOAuthUrl(): Promise<{ url: string | null }>;
 }
 
 /** Back-compat alias: SectionKind itself is the v3 (widened) union now. */

@@ -1,0 +1,47 @@
+# VersoPad 0.4.0 — test notes for Jane (Note10+, 2026-12-28 18:00 EST)
+
+APK: `releases/VersoPad-0.4.0-debug.apk` — 12,033,740 bytes, sha256
+`9222a8f9c64f1ad1e8e12ddf0c913f654baf9e6a0308bc027314122cd4c6c35c`,
+versionCode 4, debug-signed. Install over any earlier VersoPad;
+your documents carry over (additive migration).
+
+Permissions now: RECORD_AUDIO (voice takes), INTERNET (only for
+optional encrypted cloud sync you configure; app is local-first,
+no account, no analytics).
+
+## Please test, in order
+1. **Basics**: create a song, type verses, kill the app, reopen —
+   text still there? Keyboard/stats bar feel?
+2. **Sections + rhyme**: add hook/bridge, reorder, rhyme colors on
+   line endings, Word Lab rhymes + synonyms (first thesaurus open
+   loads the dictionary — note any lag).
+3. **Music**: Perform strip — metronome count-in, import a beat,
+   loop, record a take pinned to a section, play it back, export it.
+4. **Other types**: new novel (chapters), poem (stanzas), screenplay
+   (scene view + Fountain export), journal entry.
+5. **Private**: create a private journal entry, lock it, background
+   the app, reopen — passphrase required? Wrong passphrase clean?
+6. **Board/binder**: folders/tags on library, board cards, goal.
+7. **History/clips/inbox**: snapshot, restore, clip a line, capture
+   an idea and convert it.
+8. **Export**: TXT/MD/DOCX/PDF/EPUB share sheet — do files open?
+9. **Backup**: Backup & Sync tab → encrypted backup export with a
+   passphrase, then import it back (review screen, conflicts).
+10. **Cloud cards**: Drive/Dropbox/Firebase show "Setup needed" —
+    that's correct until registration (docs/REGISTRATION-CLOUD.md).
+    WebDAV only if you have a server; password now saves in the
+    device secure store.
+
+## Known limits (honest)
+- Nothing here was device-tested before this build; expect rough
+  edges, especially mic recording, share sheet, thesaurus load time.
+- Cloud providers can't connect until you register them (your
+  accounts); adapters are built + mock-tested, UI says setup needed.
+- Release signing still needs your keystore password via secure
+  entry; this is a debug build.
+- WordNet asset ships in the APK but is excluded from GitHub
+  snapshots (size limit); regenerable via reference/wordnet_compile.py.
+
+GitHub: 0.4.0 is committed locally and QUEUED for your approval
+(checkpoint rule). 0.3.0 was pushed (bf91f88) under the earlier
+auto-approval before the rule change.

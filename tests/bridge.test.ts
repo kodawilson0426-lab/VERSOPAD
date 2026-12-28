@@ -36,6 +36,16 @@ import {
   saveDocument,
   shareFile,
   validateShareFileOptions,
+  createSecureWebDavCredentialStore,
+  httpRequest,
+  MAX_HTTP_RESPONSE_BYTES,
+  nativeFetch,
+  secureStoreDelete,
+  secureStoreGet,
+  secureStoreSet,
+  validateHttpRequestOptions,
+  validateHttpUrl,
+  validateSecureStoreKey,
 } from '../src/native/bridge';
 
 class LocalStorageStub {
@@ -482,3 +492,330 @@ describe('editor section kinds v3 (I3)', () => {
     ).toMatchObject({ kind: 'verse', label: 'Verse 1' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// C2: secure store + HTTP transport (web fallback semantics)
+// ---------------------------------------------------------------------------
+
+describe('secure store web fallback (C2)', () => {
+  it('round-trips in memory and honestly reports persistent:false', async () => {
+    await expect(secureStoreGet({ key: 'webdav.credentials' })).resolves.toEqual({
+      value: null,
+      persistent: false,
+    });
+    await expect(
+      secureStoreSet({ key: 'webdav.credentials', value: '{"u":1}' }),
+    ).resolves.toEqual({ persistent: false });
+    await expect(secureStoreGet({ key: 'webdav.credentials' })).resolves.toEqual({
+      value: '{"u":1}',
+      persistent: false,
+    });
+    // Never localStorage: secrets must not land in web storage.
+    expect(storage.length).toBe(0);
+    await expect(secureStoreDelete({ key: 'webdav.credentials' })).resolves.toEqual({
+      deleted: true,
+      persistent: false,
+    });
+    await expect(secureStoreDelete({ key: 'webdav.credentials' })).resolves.toEqual({
+      deleted: false,
+      persistent: false,
+    });
+    await expect(secureStoreGet({ key: 'webdav.credentials' })).resolves.toEqual({
+      value: null,
+      persistent: false,
+    });
+  });
+
+  it('does not survive a fresh module import (in-memory only)', async () => {
+    await secureStoreSet({ key: 'oauth.test.tokens', value: 'secret' });
+    vi.resetModules();
+    const fresh = await import('../src/native/bridge');
+    await expect(fresh.secureStoreGet({ key: 'oauth.test.tokens' })).resolves.toEqual({
+      value: null,
+      persistent: false,
+    });
+  });
+
+  it('validates key allowlist and value caps', async () => {
+    for (const key of ['', '-bad', '.bad', 'has space', 'a/b', 'a:b', 'x'.repeat(129)]) {
+      expect(() => validateSecureStoreKey(key), key).toThrowError(/key must match/);
+      await expect(secureStoreGet({ key })).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+    }
+    expect(validateSecureStoreKey('oauth.google-drive.tokens_v2')).toBe(
+      'oauth.google-drive.tokens_v2',
+    );
+    await expect(secureStoreSet({ key: 'k', value: '' })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    });
+    await expect(
+      secureStoreSet({ key: 'k', value: 'x'.repeat(65_537) }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      secureStoreSet(null as unknown as Parameters<typeof secureStoreSet>[0]),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('credential-store adapter round-trips, redacts, and tolerates damage', async () => {
+    const store = createSecureWebDavCredentialStore('webdav.test-credentials');
+    await expect(store.get()).resolves.toBeNull();
+    await store.set({ username: 'jane', password: 'app-password' });
+    await expect(store.get()).resolves.toEqual({
+      username: 'jane',
+      password: 'app-password',
+    });
+    expect(JSON.stringify(store)).toBe('{"hasCredentials":true}');
+    expect(JSON.stringify(store)).not.toContain('app-password');
+    await expect(store.set({ username: '', password: 'x' })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    });
+    // Damaged stored value reads as no credentials, not a throw.
+    await secureStoreSet({ key: 'webdav.test-credentials', value: 'not json' });
+    await expect(store.get()).resolves.toBeNull();
+    await store.set({ username: 'jane', password: 'pw' });
+    await store.clear();
+    await expect(store.get()).resolves.toBeNull();
+    expect(JSON.stringify(store)).toBe('{"hasCredentials":false}');
+  });
+});
+
+describe('httpRequest validation (C2)', () => {
+  it('enforces HTTPS except localhost and rejects embedded credentials', () => {
+    expect(validateHttpUrl('https://cloud.example.com/dav/')).toBe(
+      'https://cloud.example.com/dav/',
+    );
+    expect(validateHttpUrl('http://localhost:8080/dav')).toBe(
+      'http://localhost:8080/dav',
+    );
+    expect(validateHttpUrl('http://127.0.0.1:8080/')).toBe('http://127.0.0.1:8080/');
+    expect(validateHttpUrl('http://[::1]:8080/')).toBe('http://[::1]:8080/');
+    expect(validateHttpUrl('https://example.com/a#fragment')).toBe(
+      'https://example.com/a',
+    );
+    for (const bad of [
+      'ftp://example.com/',
+      'example.com/no-scheme',
+      'https://user:pass@example.com/',
+      '',
+    ]) {
+      expect(() => validateHttpUrl(bad), bad).toThrowError(
+        expect.objectContaining({ code: 'INVALID_ARGUMENT' }),
+      );
+    }
+    expect(() => validateHttpUrl('http://cloud.example.com/')).toThrowError(
+      expect.objectContaining({ code: 'INSECURE_URL' }),
+    );
+  });
+
+  it('validates method, headers, body exclusivity, and timeout', () => {
+    const base = { url: 'https://example.com/dav', method: 'PROPFIND' };
+    expect(validateHttpRequestOptions({ ...base, method: 'propfind' }).method).toBe(
+      'PROPFIND',
+    );
+    expect(validateHttpRequestOptions({ ...base, method: 'MKCOL' }).timeoutMs).toBe(
+      30_000,
+    );
+    const invalidOptions: Parameters<typeof validateHttpRequestOptions>[0][] = [
+      { ...base, method: 'TRACE' },
+      { ...base, headers: { Host: 'evil.example.com' } },
+      { ...base, headers: { 'Content-Length': '5' } },
+      { ...base, headers: { 'Bad Name': 'x' } },
+      { ...base, headers: { Authorization: 'Basic x\r\nInjected: 1' } },
+      { ...base, bodyText: 'x', bodyBase64: 'eA==' },
+      { url: base.url, method: 'GET', bodyText: 'x' },
+      { ...base, bodyBase64: 'not canonical!' },
+      { ...base, timeoutMs: 50 },
+      { ...base, timeoutMs: 300_001 },
+      { ...base, timeoutMs: 1.5 },
+    ];
+    for (const options of invalidOptions) {
+      expect(
+        () => validateHttpRequestOptions(options),
+        JSON.stringify(options),
+      ).toThrowError(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    }
+    const ok = validateHttpRequestOptions({
+      ...base,
+      headers: { Authorization: 'Basic abc', Depth: '0' },
+      bodyText: '<propfind/>',
+      timeoutMs: 5_000,
+    });
+    expect(ok.bodyBytes).toEqual(new TextEncoder().encode('<propfind/>'));
+  });
+});
+
+interface StubResponseInit {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+}
+
+function stubFetch(
+  handler: (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: Uint8Array },
+  ) => StubResponseInit,
+): { calls: { url: string; method: string; headers: Record<string, string> }[] } {
+  const calls: { url: string; method: string; headers: Record<string, string> }[] =
+    [];
+  (globalThis as { fetch?: unknown }).fetch = async (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: Uint8Array },
+  ) => {
+    calls.push({ url, method: init.method, headers: { ...init.headers } });
+    const stub = handler(url, init);
+    const bytes =
+      typeof stub.body === 'string'
+        ? new TextEncoder().encode(stub.body)
+        : (stub.body ?? new Uint8Array());
+    return {
+      status: stub.status,
+      headers: {
+        forEach(callback: (value: string, name: string) => void) {
+          for (const [name, value] of Object.entries(stub.headers ?? {})) {
+            callback(value, name);
+          }
+        },
+      },
+      arrayBuffer: async () =>
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    };
+  };
+  return { calls };
+}
+
+describe('httpRequest web fallback (C2)', () => {
+  afterEach(() => {
+    delete (globalThis as { fetch?: unknown }).fetch;
+  });
+
+  it('returns status, lowercase headers, and text body', async () => {
+    stubFetch(() => ({
+      status: 207,
+      headers: { ETag: '"abc"', 'Content-Type': 'application/xml' },
+      body: '<multistatus/>',
+    }));
+    await expect(
+      httpRequest({
+        url: 'https://cloud.example.com/dav/file',
+        method: 'PROPFIND',
+        headers: { Authorization: 'Basic abc', Depth: '0' },
+        bodyText: '<propfind/>',
+      }),
+    ).resolves.toEqual({
+      status: 207,
+      headers: { etag: '"abc"', 'content-type': 'application/xml' },
+      bodyText: '<multistatus/>',
+    });
+  });
+
+  it('returns bodyBase64 only for non-UTF-8 bodies', async () => {
+    stubFetch(() => ({ status: 200, body: new Uint8Array([0xff, 0xfe, 0x00]) }));
+    const result = await httpRequest({
+      url: 'https://example.com/blob',
+      method: 'GET',
+    });
+    expect(result.bodyBase64).toBe('//4A');
+    expect(typeof result.bodyText).toBe('string');
+  });
+
+  it('strips Authorization/Cookie on cross-host redirect, keeps same-host', async () => {
+    const { calls } = stubFetch((url) => {
+      if (url === 'https://a.example.com/start') {
+        return { status: 302, headers: { Location: 'https://a.example.com/next' } };
+      }
+      if (url === 'https://a.example.com/next') {
+        return { status: 302, headers: { Location: 'https://b.example.com/final' } };
+      }
+      return { status: 200, body: 'done' };
+    });
+    const result = await httpRequest({
+      url: 'https://a.example.com/start',
+      method: 'GET',
+      headers: { Authorization: 'Bearer secret', Cookie: 's=1', 'X-Keep': 'yes' },
+    });
+    expect(result.bodyText).toBe('done');
+    expect(calls[1].headers.Authorization).toBe('Bearer secret');
+    expect(calls[2].headers.Authorization).toBeUndefined();
+    expect(calls[2].headers.Cookie).toBeUndefined();
+    expect(calls[2].headers['X-Keep']).toBe('yes');
+  });
+
+  it('rewrites 303 to GET without body and refuses https->http downgrade', async () => {
+    const { calls } = stubFetch((url) =>
+      url.endsWith('/submit')
+        ? { status: 303, headers: { Location: '/done' } }
+        : { status: 200, body: 'ok' },
+    );
+    await httpRequest({
+      url: 'https://example.com/submit',
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      bodyText: 'payload',
+    });
+    expect(calls[1].method).toBe('GET');
+    expect(calls[1].headers['Content-Type']).toBeUndefined();
+
+    stubFetch(() => ({
+      status: 302,
+      headers: { Location: 'http://localhost:8080/downgrade' },
+    }));
+    await expect(
+      httpRequest({ url: 'https://example.com/x', method: 'GET' }),
+    ).rejects.toMatchObject({ code: 'INSECURE_URL' });
+  });
+
+  it('returns a 308 without Location as-is (Drive resume signal)', async () => {
+    stubFetch(() => ({ status: 308, headers: { Range: 'bytes=0-99' } }));
+    const result = await httpRequest({
+      url: 'https://upload.example.com/session',
+      method: 'PUT',
+      bodyText: 'chunk',
+    });
+    expect(result.status).toBe(308);
+    expect(result.headers.range).toBe('bytes=0-99');
+  });
+
+  it('rejects oversized responses and transport failures generically', async () => {
+    stubFetch(() => ({
+      status: 200,
+      body: new Uint8Array(MAX_HTTP_RESPONSE_BYTES + 1),
+    }));
+    await expect(
+      httpRequest({ url: 'https://example.com/big', method: 'GET' }),
+    ).rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE' });
+
+    (globalThis as { fetch?: unknown }).fetch = async () => {
+      throw new Error('connect ECONNREFUSED https://secret-host.example.com');
+    };
+    const failure = (await httpRequest({
+      url: 'https://secret-host.example.com/dav',
+      method: 'GET',
+      headers: { Authorization: 'Basic secret' },
+    }).catch((error: unknown) => error)) as Error & { code: string };
+    expect(failure.code).toBe('NETWORK_ERROR');
+    expect(failure.message).not.toContain('secret-host');
+    expect(failure.message).not.toContain('secret');
+  });
+
+  it('nativeFetch matches the FetchLike shape', async () => {
+    stubFetch(() => ({
+      status: 201,
+      headers: { ETag: '"v1"' },
+      body: 'created',
+    }));
+    const response = await nativeFetch('https://example.com/dav/file', {
+      method: 'PUT',
+      headers: { Authorization: 'Basic abc' },
+      body: 'bundle-text',
+    });
+    expect(response.status).toBe(201);
+    expect(response.ok).toBe(true);
+    expect(response.headers.get('etag')).toBe('"v1"');
+    expect(response.headers.get('ETag')).toBe('"v1"');
+    expect(response.headers.get('missing')).toBeNull();
+    await expect(response.text()).resolves.toBe('created');
+  });
+});
+
