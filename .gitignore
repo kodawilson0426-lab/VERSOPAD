@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Capacitor / Android generated
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+
+# Signing / secrets — never commit
+*.keystore
+*.jks
+keystore.properties
+local.properties
+.env
+.env.*
+
+# Logs / caches
+*.log
+npm-debug.log*
+.cache/
+.vite/
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+
+# Release binaries
+releases/
+.gradle/
+android/local.properties
+__pycache__/
+*.pyc
