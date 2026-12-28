@@ -29,6 +29,7 @@ import {
   stressPatternLabel,
   wordOnset,
 } from "../src/wordlab";
+import { parseWordNetTsvChunked } from "../src/wordlab/wordnet";
 
 // --- modes: normalize / alliteration -------------------------------------
 
@@ -326,6 +327,58 @@ describe("loadWordNetLexicon", () => {
     expect(
       (await loadWordNetLexicon({ fetchFn: empty as never })).loaded,
     ).toBe(false);
+  });
+});
+
+describe("parseWordNetTsvChunked (D2: no multi-second UI block)", () => {
+  it("matches the synchronous parse+index exactly, incl. bucket order", async () => {
+    // Same word in two chunks (linesPerStep 2) must merge in file order.
+    const tsv = [
+      "bright\tadjective\tvivid\tdim\t",
+      "calm\tadjective\tserene\t\t",
+      "bright\tnoun\tlight\t\t",
+      "# comment",
+      "dim\tadjective\tdull\tbright\t",
+    ].join("\n");
+    const sync = buildLexiconIndex(parseLexiconTsv(tsv));
+    const chunked = await parseWordNetTsvChunked(tsv, {
+      linesPerStep: 2,
+      budgetMs: 0,
+      yieldFn: async () => {},
+    });
+    expect(chunked.size).toBe(sync.size);
+    expect([...chunked.byWord.entries()]).toEqual([...sync.byWord.entries()]);
+    expect(lookupRelation(chunked, "bright", "synonym").map((r) => r.word))
+      .toEqual(["light", "vivid"]);
+  });
+
+  it("yields between slices when the budget is exhausted", async () => {
+    let yields = 0;
+    const tsv = Array.from(
+      { length: 10 },
+      (_, i) => `word${i}\tnoun\tother${i}\t\t`,
+    ).join("\n");
+    const index = await parseWordNetTsvChunked(tsv, {
+      linesPerStep: 1,
+      budgetMs: 0, // every step is over budget -> yield after each but last
+      yieldFn: async () => {
+        yields += 1;
+      },
+    });
+    expect(index.size).toBe(10);
+    expect(yields).toBe(9);
+  });
+
+  it("small input resolves in one slice with no yield; empty stays empty", async () => {
+    let yields = 0;
+    const yieldFn = async () => {
+      yields += 1;
+    };
+    const index = await parseWordNetTsvChunked(LEXICON_TSV, { yieldFn });
+    expect(index.size).toBe(4);
+    expect(yields).toBe(0);
+    expect((await parseWordNetTsvChunked("# only comments\n")).size).toBe(0);
+    expect((await parseWordNetTsvChunked("")).size).toBe(0);
   });
 });
 
