@@ -1,30 +1,51 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28.
+Updated: 2026-12-28 (M0 integration complete, off-device verified).
 
-- Phase: M0 in progress (Jane approved plan + start 2026-12-28; app named **VersoPad**, package `com.coldakoda.versopad`).
-- Jane's decisions: master prompt is the governing spec; **the product
-  will be an Android APK**; plan revised accordingly.
-- Current plan: docs/REVISED-PLAN-2026-12-28.md (Capacitor 9 APK, rap
-  vertical slice first, M0–M9 with acceptance criteria). §8 amendment
-  (Jane, 2026-12-28): hybrid code structure — Kotlin native (SQLite,
-  Keystore, files, audio) + TypeScript/React original UI on ProseMirror
-  primitives + C++ native rhyme/flow core + Python reference/test
-  vectors, one shared JSON contract; original code in all
-  differentiating layers, open source as commodity infrastructure only,
-  no external assets (own SVG icons, system fonts, no stock/templates);
-  CMUdict open pronunciation data compiled into our own format is the
-  one stated exception. M0 must prove the hybrid seam in the APK.
-  §9 (Jane): some areas can be open source directly — Tier A original
-  identity layers, Tier B license-gated open source for commodity/
-  solved-hard areas behind adapters, Tier C study-only (competitors,
-  GPL/AGPL, paid extensions, asset packs).
-- Prior inspection: docs/INSPECTION-2026-12-28.md (platform/phase
-  assumptions superseded by the revised plan).
-- Toolchain verified: Node 24.22.1, SDK 34, JDK 17. Gap for Capacitor 9:
-  install free JDK 21 + SDK platform 37 before M0.
-- Waiting on Jane: nothing for M0; local git repo yes/no still open.
-- Current task: M0 — toolchain install (JDK 21 + SDK 37), scaffold,
-  installable proof APK proving hybrid seam (Kotlin SQLite save/load +
-  C++ analysis call + TypeScript editor, autosave surviving app kill)
-  for Note10+.
+## M0 status: BUILT + VERIFIED (on-device acceptance pending Jane)
+
+- Deliverable: `releases/VersoPad-0.1.0-debug.apk` — 5,902,292 bytes,
+  sha256 ee4c3a99206345bec4ae635e8376fc3c8d21b192196551b8722509f95297981d.
+  Debug-signed (v2), zipalign OK, badging: com.coldakoda.versopad,
+  versionCode 1, versionName 0.1.0, minSdk 26, targetSdk 37,
+  native-code arm64-v8a/armeabi-v7a/x86_64, no INTERNET permission
+  (only the AndroidX dynamic-receiver permission). verify-apk.sh 7/7.
+- Hybrid seam in one APK: TS/React library+canvas (original design,
+  own SVG icons, system fonts) -> ProseMirror-primitives editor ->
+  autosave via typed bridge -> Kotlin VersoPadNative plugin -> native
+  SQLite (versopad.db); analysis text -> JNI -> C++ core
+  (libversopad_core.so per ABI) -> per-line estimated syllables in UI.
+  Python reference + 39 golden vectors pin C++/TS behavior.
+- Tests actually run at integration: `npm run build` (tsc strict +
+  vite, 44 modules) PASS; `npm test` vitest 129/129 PASS; C++ host
+  test vs golden vectors 39/39 PASS; Gradle assembleDebug BUILD
+  SUCCESSFUL (100 tasks, AGP 9.4.1/Gradle 9.8.2/JDK 21/SDK 37).
+- Toolchain installed: Temurin JDK 21.0.13.1+2
+  (~/workspace/android-tools/jdk-21.0.13.1+2), SDK platform 37.0 +
+  build-tools 37.0.0, truststore-jdk21.jks with live egress CA.
+  Gradle env: see docs/lanes/L1-toolchain.md / README.
+- NOT verified: anything on-device (install, WebView rendering,
+  keyboard, back button, SQLite kill/reopen, JNI load on ART).
+  Jane installs the APK on his Note10+; acceptance = type, kill,
+  reopen, text still there.
+
+## Decisions / context
+
+- Plan: docs/REVISED-PLAN-2026-12-28.md (§8 hybrid/original, §9
+  open-source tiers). Contract: docs/CONTRACT.md. UI/UX competitor
+  research for M1+ identity: docs/RESEARCH-UI-UX.md (Jane likes the
+  M0 graphite/amber direction; verse-line motif already in icon/UI).
+- Git: local repo on main, checkpoint commits; GitHub
+  kodawilson0426-lab/VERSOPAD (Jane created; docs snapshot 5c50319
+  pushed by parent). Push cadence: every verified checkpoint.
+- Known limitations: syllables are a labeled heuristic estimate
+  (CMUdict engine is M1); no sections/rhyme/Word Lab yet (M1);
+  debug signing only; dev-only transitive licenses BlueOak-1.0.0 /
+  MPL-2.0 in build tooling (don't ship; see LICENSES.md).
+
+## Next concrete task
+
+Jane's on-device M0 acceptance. Then M1 rap vertical slice: song
+sections + bar numbering, CMUdict rhyme/syllable engine in C++ core,
+Word Lab v1, TXT/Markdown/JSON export-import — design concepts from
+docs/RESEARCH-UI-UX.md for Jane before M1 design locks.

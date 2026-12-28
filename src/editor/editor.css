@@ -1,0 +1,94 @@
+/*
+ * VersoPad editor styles (lane 4). Original CSS.
+ *
+ * Consumes design tokens from lane 3 (src/design/**) when present; every
+ * var has a fallback so the editor is correct standalone. Tokens consumed:
+ *   --vp-color-text      body text
+ *   --vp-color-muted     placeholder text
+ *   --vp-color-accent    caret + selection
+ *   --vp-color-border    (reserved for future blockquote/rule styling)
+ *   --vp-color-surface   editor background (transparent if unset)
+ *   --vp-font-body       font stack
+ *   --vp-editor-font-size
+ *   --vp-editor-line-height
+ *   --vp-editor-max-width  reading column width
+ */
+
+.vp-editor {
+  background: var(--vp-color-surface, transparent);
+  color: var(--vp-color-text, #1c1a17);
+  font-family: var(
+    --vp-font-body,
+    Georgia,
+    "Times New Roman",
+    "Noto Serif",
+    serif
+  );
+  font-size: var(--vp-editor-font-size, 1.125rem);
+  line-height: var(--vp-editor-line-height, 1.65);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vp-editor-surface {
+  /* ProseMirror adds .ProseMirror to the same element. */
+  position: relative;
+  max-width: var(--vp-editor-max-width, 42rem);
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 40vh;
+  outline: none;
+  caret-color: var(--vp-color-accent, #b3541e);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vp-editor-surface ::selection {
+  background: var(--vp-color-accent, #b3541e);
+  color: var(--vp-color-surface, #fff8f0);
+}
+
+/* Placeholder: shown only while the doc is a single empty block.
+   The class + data-placeholder are set by Editor.tsx. */
+.vp-editor-surface.vp-editor--empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--vp-color-muted, #8a8175);
+  pointer-events: none;
+}
+
+.vp-editor-surface p {
+  margin: 0 0 0.9em;
+}
+
+.vp-editor-surface h1,
+.vp-editor-surface h2,
+.vp-editor-surface h3 {
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 1.4em 0 0.6em;
+}
+
+.vp-editor-surface h1 {
+  font-size: 1.9em;
+}
+
+.vp-editor-surface h2 {
+  font-size: 1.5em;
+}
+
+.vp-editor-surface h3 {
+  font-size: 1.2em;
+}
+
+.vp-editor-surface > :first-child {
+  margin-top: 0;
+}
+
+.vp-editor-surface strong {
+  font-weight: 700;
+}
+
+.vp-editor-surface em {
+  font-style: italic;
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VersoPad</string>
+    <string name="title_activity_main">VersoPad</string>
+    <string name="package_name">com.coldakoda.versopad</string>
+    <string name="custom_url_scheme">com.coldakoda.versopad</string>
+</resources>

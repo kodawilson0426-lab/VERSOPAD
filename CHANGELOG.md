@@ -3,14 +3,15 @@
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
-## [0.1.0] — M0: toolchain + installable proof — UNRELEASED
+## [0.1.0] — M0: toolchain + installable proof — 2026-12-28
 
-> Status: **unreleased / in progress.** This entry describes the M0
-> scope as built by the eight M0 lanes. It becomes a release only when
-> the coordinator integrates the lanes, builds and verifies the debug
-> APK (`scripts/verify-apk.sh`), and confirms the M0 acceptance test on
-> device: open, type, kill the app, reopen, text is there. Until then,
-> treat every item below as intended-and-in-progress, not shipped.
+> Status: **built and verified off-device.** Debug APK
+> `releases/VersoPad-0.1.0-debug.apk` (5,902,292 bytes, sha256
+> `ee4c3a99206345bec4ae635e8376fc3c8d21b192196551b8722509f95297981d`)
+> passed `scripts/verify-apk.sh` (7/7: apksigner v2, zipalign,
+> badging com.coldakoda.versopad / 0.1.0 / minSdk 26 / targetSdk 37).
+> Remaining acceptance is Jane's on-device test: install, type, kill
+> the app, reopen, text is there. Not yet confirmed on device.
 
 ### Added
 

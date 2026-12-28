@@ -111,14 +111,16 @@ uncertainty labeled); the analysis contract shape stays.
   (M9), password via secure entry, never in chat; losing it would mean
   no updates under the same package name.
 
-## No git repo yet
+## Git + GitHub
 
-As of M0 start there is no local git repository for this project
-(verified 2026-12-28: not a git work tree). The plan recommends a local
-repo for commit checkpoints; it is Jane's call and still open. Until
-then, lane file ownership (`docs/CONTRACT.md`) is the collision guard,
-and `STATE.md` is the status record. *(Coordinator: update this entry
-if/when git init happens during integration.)*
+Jane asked for VersoPad on GitHub (2026-12-28), settling the git
+question: local repo initialized on `main` during M0 with checkpoint
+commits at integration points; Jane created
+`kodawilson0426-lab/VERSOPAD` (public at creation, to be made private)
+and the docs snapshot was pushed as `5c50319`. Cadence chosen by Jane:
+push at every verified checkpoint (integrated + tests passed,
+STATE/CHANGELOG updated), never half-written lane files. Binaries,
+keystores, and build outputs are gitignored and never pushed.
 
 ## Deferred on purpose
 

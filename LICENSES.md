@@ -60,16 +60,16 @@ Checked but **not adopted** in M0: `prosemirror-schema-basic` and
 
 | Component | License | Used for |
 |---|---|---|
-| AndroidX libraries (as resolved by the Capacitor 9 Android template) | Apache-2.0 | Android app shell — **verify exact artifacts/versions at integration** from `android/` Gradle files |
-| Kotlin standard library | Apache-2.0 | Kotlin plugin code — **verify version at integration** |
+| AndroidX libraries (activity 1.13.0, appcompat 1.8.0, coordinatorlayout 1.3.0, core 1.19.1, fragment 1.9.1, core-splashscreen 1.2.0, webkit 1.17.1, window 1.5.1 — `android/variables.gradle`, verified at integration) | Apache-2.0 | Android app shell |
+| Kotlin standard library 2.2.10 (AGP 9.4.1 built-in Kotlin, verified in build) | Apache-2.0 | Kotlin plugin code |
 | SQLite (Android platform) | Public domain | Native document storage |
-| LLVM libc++ (NDK C++ standard library, if linked by the C++ core) | Apache-2.0 with LLVM exceptions | C++ analysis core — **verify at integration** against `native/cpp/CMakeLists.txt` STL choice |
+| LLVM libc++ (NDK r27c, statically linked via `-DANDROID_STL=c++_static`, verified at integration) | Apache-2.0 with LLVM exceptions | C++ analysis core |
 
 ## Build-time / development dependencies (do not ship in the APK)
 
 As resolved in `package.json` / `package-lock.json` on 2026-12-28
 (Lane 2); licenses confirmed via `npm view` at the listed versions.
-**Verify at integration** that the final lockfile still matches.
+Final lockfile verified unchanged at integration (2026-12-28).
 
 | Package | Version | License | Used for |
 |---|---|---|---|

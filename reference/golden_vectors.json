@@ -1,0 +1,973 @@
+[
+  {
+    "input": "",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 0,
+      "wordCount": 0,
+      "charCount": 0,
+      "totalSyllables": 0,
+      "lines": []
+    }
+  },
+  {
+    "input": "hello",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 1,
+      "charCount": 5,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "hello",
+          "wordCount": 1,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "a",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 1,
+      "charCount": 1,
+      "totalSyllables": 1,
+      "lines": [
+        {
+          "index": 0,
+          "text": "a",
+          "wordCount": 1,
+          "syllables": 1
+        }
+      ]
+    }
+  },
+  {
+    "input": "the",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 1,
+      "charCount": 3,
+      "totalSyllables": 1,
+      "lines": [
+        {
+          "index": 0,
+          "text": "the",
+          "wordCount": 1,
+          "syllables": 1
+        }
+      ]
+    }
+  },
+  {
+    "input": "I make time",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 11,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "I make time",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "gentle people at the table",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 5,
+      "charCount": 26,
+      "totalSyllables": 8,
+      "lines": [
+        {
+          "index": 0,
+          "text": "gentle people at the table",
+          "wordCount": 5,
+          "syllables": 8
+        }
+      ]
+    }
+  },
+  {
+    "input": "little style",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 12,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "little style",
+          "wordCount": 2,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "She walked and played",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 21,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "She walked and played",
+          "wordCount": 4,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "wanted and needed",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 17,
+      "totalSyllables": 5,
+      "lines": [
+        {
+          "index": 0,
+          "text": "wanted and needed",
+          "wordCount": 3,
+          "syllables": 5
+        }
+      ]
+    }
+  },
+  {
+    "input": "makes likes",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 11,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "makes likes",
+          "wordCount": 2,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "boxes passes buzzes",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 19,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "boxes passes buzzes",
+          "wordCount": 3,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "watches wishes",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 14,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "watches wishes",
+          "wordCount": 2,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "She walked, wanted, makes boxes",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 5,
+      "charCount": 31,
+      "totalSyllables": 7,
+      "lines": [
+        {
+          "index": 0,
+          "text": "She walked, wanted, makes boxes",
+          "wordCount": 5,
+          "syllables": 7
+        }
+      ]
+    }
+  },
+  {
+    "input": "don't can't won't",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 17,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "don't can't won't",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "'cause rock'n'roll",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 18,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "'cause rock'n'roll",
+          "wordCount": 2,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "'' 'hello' ''",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 1,
+      "charCount": 13,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "'' 'hello' ''",
+          "wordCount": 1,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "In 2026, we wrote 16 bars!",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 26,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "In 2026, we wrote 16 bars!",
+          "wordCount": 4,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "well-known state-of-the-art",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 6,
+      "charCount": 27,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "well-known state-of-the-art",
+          "wordCount": 6,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "first line\nsecond line\nthird line here",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 3,
+      "wordCount": 7,
+      "charCount": 38,
+      "totalSyllables": 8,
+      "lines": [
+        {
+          "index": 0,
+          "text": "first line",
+          "wordCount": 2,
+          "syllables": 2
+        },
+        {
+          "index": 1,
+          "text": "second line",
+          "wordCount": 2,
+          "syllables": 3
+        },
+        {
+          "index": 2,
+          "text": "third line here",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "first line\nsecond line\n",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 2,
+      "wordCount": 4,
+      "charCount": 23,
+      "totalSyllables": 5,
+      "lines": [
+        {
+          "index": 0,
+          "text": "first line",
+          "wordCount": 2,
+          "syllables": 2
+        },
+        {
+          "index": 1,
+          "text": "second line",
+          "wordCount": 2,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "alpha\n\nomega",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 3,
+      "wordCount": 2,
+      "charCount": 12,
+      "totalSyllables": 5,
+      "lines": [
+        {
+          "index": 0,
+          "text": "alpha",
+          "wordCount": 1,
+          "syllables": 2
+        },
+        {
+          "index": 1,
+          "text": "",
+          "wordCount": 0,
+          "syllables": 0
+        },
+        {
+          "index": 2,
+          "text": "omega",
+          "wordCount": 1,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "\n",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 0,
+      "charCount": 1,
+      "totalSyllables": 0,
+      "lines": [
+        {
+          "index": 0,
+          "text": "",
+          "wordCount": 0,
+          "syllables": 0
+        }
+      ]
+    }
+  },
+  {
+    "input": "   ",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 0,
+      "charCount": 3,
+      "totalSyllables": 0,
+      "lines": [
+        {
+          "index": 0,
+          "text": "   ",
+          "wordCount": 0,
+          "syllables": 0
+        }
+      ]
+    }
+  },
+  {
+    "input": "too\tmany   spaces",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 17,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "too\tmany   spaces",
+          "wordCount": 3,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "LOUD AND CLEAR",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 14,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "LOUD AND CLEAR",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "rhythm happy yellow boy",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 23,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "rhythm happy yellow boy",
+          "wordCount": 4,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "bcdfg nth",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 9,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "bcdfg nth",
+          "wordCount": 2,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "queue free agree",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 16,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "queue free agree",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "café naïve",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 10,
+      "totalSyllables": 3,
+      "lines": [
+        {
+          "index": 0,
+          "text": "café naïve",
+          "wordCount": 3,
+          "syllables": 3
+        }
+      ]
+    }
+  },
+  {
+    "input": "fire 🔥 bars 🎤",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 13,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "fire 🔥 bars 🎤",
+          "wordCount": 2,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "family 👨‍👩‍👧 time",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 17,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "family 👨‍👩‍👧 time",
+          "wordCount": 2,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "éclair",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 2,
+      "charCount": 7,
+      "totalSyllables": 2,
+      "lines": [
+        {
+          "index": 0,
+          "text": "éclair",
+          "wordCount": 2,
+          "syllables": 2
+        }
+      ]
+    }
+  },
+  {
+    "input": "\"Hello,\" she said. \"Ready?\"",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 27,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "\"Hello,\" she said. \"Ready?\"",
+          "wordCount": 4,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "I write all day everyday, push and push through the pain",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 11,
+      "charCount": 56,
+      "totalSyllables": 14,
+      "lines": [
+        {
+          "index": 0,
+          "text": "I write all day everyday, push and push through the pain",
+          "wordCount": 11,
+          "syllables": 14
+        }
+      ]
+    }
+  },
+  {
+    "input": "started from the bottom now the whole crew shining\nevery bar a brick and the foundation climbing\nno shortcuts taken when the hunger keeps grinding",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 3,
+      "wordCount": 25,
+      "charCount": 146,
+      "totalSyllables": 37,
+      "lines": [
+        {
+          "index": 0,
+          "text": "started from the bottom now the whole crew shining",
+          "wordCount": 9,
+          "syllables": 12
+        },
+        {
+          "index": 1,
+          "text": "every bar a brick and the foundation climbing",
+          "wordCount": 8,
+          "syllables": 13
+        },
+        {
+          "index": 2,
+          "text": "no shortcuts taken when the hunger keeps grinding",
+          "wordCount": 8,
+          "syllables": 12
+        }
+      ]
+    }
+  },
+  {
+    "input": "supercalifragilisticexpialidocious",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 1,
+      "charCount": 34,
+      "totalSyllables": 13,
+      "lines": [
+        {
+          "index": 0,
+          "text": "supercalifragilisticexpialidocious",
+          "wordCount": 1,
+          "syllables": 13
+        }
+      ]
+    }
+  },
+  {
+    "input": "  leading and trailing spaces  ",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 31,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "  leading and trailing spaces  ",
+          "wordCount": 4,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 200,
+      "charCount": 999,
+      "totalSyllables": 200,
+      "lines": [
+        {
+          "index": 0,
+          "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "wordCount": 200,
+          "syllables": 200
+        }
+      ]
+    }
+  },
+  {
+    "input": "line 1 of the verse\nline 2 of the verse\nline 3 of the verse\nline 4 of the verse\nline 5 of the verse\nline 6 of the verse\nline 7 of the verse\nline 8 of the verse\nline 9 of the verse\nline 10 of the verse\nline 11 of the verse\nline 12 of the verse\nline 13 of the verse\nline 14 of the verse\nline 15 of the verse\nline 16 of the verse\nline 17 of the verse\nline 18 of the verse\nline 19 of the verse\nline 20 of the verse\nline 21 of the verse\nline 22 of the verse\nline 23 of the verse\nline 24 of the verse\nline 25 of the verse\nline 26 of the verse\nline 27 of the verse\nline 28 of the verse\nline 29 of the verse\nline 30 of the verse\nline 31 of the verse\nline 32 of the verse\nline 33 of the verse\nline 34 of the verse\nline 35 of the verse\nline 36 of the verse\nline 37 of the verse\nline 38 of the verse\nline 39 of the verse\nline 40 of the verse",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 40,
+      "wordCount": 160,
+      "charCount": 830,
+      "totalSyllables": 160,
+      "lines": [
+        {
+          "index": 0,
+          "text": "line 1 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 1,
+          "text": "line 2 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 2,
+          "text": "line 3 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 3,
+          "text": "line 4 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 4,
+          "text": "line 5 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 5,
+          "text": "line 6 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 6,
+          "text": "line 7 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 7,
+          "text": "line 8 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 8,
+          "text": "line 9 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 9,
+          "text": "line 10 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 10,
+          "text": "line 11 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 11,
+          "text": "line 12 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 12,
+          "text": "line 13 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 13,
+          "text": "line 14 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 14,
+          "text": "line 15 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 15,
+          "text": "line 16 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 16,
+          "text": "line 17 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 17,
+          "text": "line 18 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 18,
+          "text": "line 19 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 19,
+          "text": "line 20 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 20,
+          "text": "line 21 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 21,
+          "text": "line 22 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 22,
+          "text": "line 23 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 23,
+          "text": "line 24 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 24,
+          "text": "line 25 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 25,
+          "text": "line 26 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 26,
+          "text": "line 27 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 27,
+          "text": "line 28 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 28,
+          "text": "line 29 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 29,
+          "text": "line 30 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 30,
+          "text": "line 31 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 31,
+          "text": "line 32 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 32,
+          "text": "line 33 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 33,
+          "text": "line 34 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 34,
+          "text": "line 35 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 35,
+          "text": "line 36 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 36,
+          "text": "line 37 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 37,
+          "text": "line 38 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 38,
+          "text": "line 39 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        },
+        {
+          "index": 39,
+          "text": "line 40 of the verse",
+          "wordCount": 4,
+          "syllables": 4
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,43 @@
+import { formatClockTime } from "./format";
+
+export type SaveState = "saved" | "unsaved" | "saving" | "error";
+
+interface SaveStatusProps {
+  state: SaveState;
+  lastSavedAt: number | null;
+  onRetry: () => void;
+}
+
+export function SaveStatus({ state, lastSavedAt, onRetry }: SaveStatusProps) {
+  const label =
+    state === "saving"
+      ? "Saving…"
+      : state === "unsaved"
+        ? "Unsaved changes"
+        : state === "error"
+          ? "Save failed"
+          : "Saved";
+  return (
+    <span
+      className={`vp-save-status vp-save-status--${state}`}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="vp-save-status__dot" aria-hidden={true} />
+      <span className="vp-save-status__text">
+        {label}
+        {state === "saved" && lastSavedAt ? (
+          <span className="vp-save-status__text--saved-time">
+            {" "}
+            {formatClockTime(lastSavedAt)}
+          </span>
+        ) : null}
+      </span>
+      {state === "error" && (
+        <button type="button" className="vp-save-status__retry" onClick={onRetry}>
+          Retry
+        </button>
+      )}
+    </span>
+  );
+}
