@@ -141,6 +141,102 @@ reference implementation only, not shipped).
 - **Never ship (Tier C):** GPL/AGPL code (e.g. aubio), Tiptap paid
   extensions, competitor code/assets/layouts, external asset packs.
 
+## Optional cloud providers and self-hosted sync (no SDK in the APK)
+
+Added 2026-12-28 (lane D3) from the S10 findings in
+`docs/lanes/S10-cloud-providers.md` §6. These are **terms/verification
+flags, not legal conclusions**: the coordinator must verify each item
+against the provider's current terms before any public release that
+enables the adapter. Registration steps and shared values are in
+`docs/REGISTRATION-CLOUD.md`; the adapters themselves are in
+`src/sync/providers/` (Drive/Dropbox/Firebase) and `src/sync/webdav.ts`.
+
+Common posture for all of them:
+
+- **No provider SDK is embedded in the APK** — no Google API client
+  library, no Firebase SDK, no `google-services.json`, no Dropbox SDK.
+  The client code is original VersoPad code written against the
+  providers' public REST APIs (Drive REST v3, Dropbox API v2, Firebase
+  Storage REST), so no SDK license enters the APK. If an SDK is ever
+  adopted, its license gets a row here first (for reference only:
+  Google API client libraries and Firebase SDKs are Apache-2.0,
+  Dropbox SDKs are MIT — verify at adoption time).
+- **No API key, client ID, client secret, app key, or bucket name is
+  embedded** in source or the APK. Configuration is supplied by the
+  user on-device; unconfigured adapters report "setup needed" and make
+  no network calls. A secret shipped in an APK would not be secret, so
+  client types that need none are preferred (PKCE public clients).
+- **Encrypted bundles only.** Every adapter uploads only the S9
+  encrypted bundle envelope (PBKDF2-SHA256/210k + AES-GCM-256);
+  plaintext upload paths do not exist and plaintext input is refused
+  before any network call. Providers learn bundle size, timing, and
+  the header `createdAt` — not titles, counts, or content.
+- **Optional, never mandatory, never the only copy.** These are
+  proprietary services Jane explicitly requested as optional adapters
+  (2026-12-28). The local library and encrypted bundle export always
+  work without any account. Provider names (Google Drive, Dropbox,
+  Firebase) are used **nominatively** in settings/listing text only;
+  no provider logos or branding assets ship.
+
+Per provider:
+
+- **Google Drive.** Use is under the Google APIs Terms of Service and
+  the Google API Services User Data Policy (including its Limited Use
+  requirements for user data). The adapter requests only the
+  `drive.appdata` scope (hidden app-data folder; VersoPad cannot see
+  any other Drive file). Flags to verify before public release:
+  current scope classification for `drive.appdata`; whether publishing
+  the OAuth consent screen beyond test users triggers Google app
+  verification and a hosted privacy-policy URL; Google OAuth branding
+  rules if any Google sign-in button/logo were ever shown (none ship).
+  Drive API quota is per-project; bundle bytes count against the
+  **user's** Drive storage.
+- **Dropbox.** Use is under the Dropbox Developer Terms / API terms.
+  The app is registered as **App folder** access (not full Dropbox)
+  with only `files.metadata.read`, `files.content.read`, and
+  `files.content.write`. Flags to verify before public release: apps
+  start in development status with a limited number of linked users
+  (verify the current cap — `docs/REGISTRATION-CLOUD.md` notes 500)
+  and need Dropbox production approval before general public use;
+  Dropbox branding guidelines apply to any logo/button (none ship).
+  Storage counts against the user's Dropbox quota.
+- **Firebase.** Use is under the Firebase Terms of Service / Google
+  Cloud terms for the project Jane owns; the adapter talks to Firebase
+  Storage REST with a Firebase Auth ID token supplied by a future auth
+  layer (sign-in wiring is not shipped yet). Flags to verify before
+  Jane creates the project or any public release: **free-plan (Spark)
+  eligibility for Cloud Storage default buckets** — late-2024 changes
+  moved new default buckets toward requiring the Blaze pay-as-you-go
+  plan (card on file) even at $0 usage, so do not promise "free" until
+  checked against current terms; per-user Storage security rules are
+  load-bearing (default-deny, `users/<uid>/…` paths) because they
+  decide who can overwrite/delete a bundle, even though the bundle is
+  encrypted either way. Auth/Storage quotas and any egress costs are
+  the project owner's if ever exceeded.
+- **WebDAV (user's own server).** Original client code only; no server
+  code is embedded, so a WebDAV server's own license (e.g. AGPL for
+  some Nextcloud components) never enters the APK. The user's server,
+  the user's terms.
+- **PocketBase (self-hosted sync server package, `server/`).**
+  PocketBase is **MIT-licensed** (per `server/README.md`). It is a
+  server package only: the binary is fetched at deploy time, verified
+  by checksum, pinned by the operator, and **never committed to this
+  repo and never part of the APK**. `server/` itself is original
+  VersoPad documentation/configuration (schema, compose, proxy
+  examples); running it puts no PocketBase code in the app. There is
+  no official hosted instance, and no PocketBase client adapter ships
+  in the app yet (`server/client-adapter.md` is a design note). If a
+  hosted instance or client adapter is ever added, re-verify the
+  PocketBase license/version pinned and add the exact row here.
+
+Dataset entries above re-confirmed 2026-12-28 (lane D3): the CMUdict
+notice in `android/app/src/main/assets/cmudict-LICENSE.txt` matches
+the BSD-2-Clause-style grant, source commit, and copyright recorded
+here, and the WordNet notice in `public/wordnet-LICENSE.txt` plus the
+`#` header in `public/wordnet.tsv` (10,569,032 bytes on disk) match
+the Princeton WordNet 3.1 grant, archive SHA-256, and
+no-advertising-use-of-Princeton's-name condition recorded here.
+
 ## Audit note
 
 M9 (release) includes a full dependency/license audit against the final

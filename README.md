@@ -1,127 +1,150 @@
 # VersoPad
 
 VersoPad is a local-first creative writing studio for Android, built as a
-real APK. The flagship workspace is rap/lyric writing (sections, bars,
-rhyme and flow analysis); the document model is universal — song, novel,
-poem, screenplay, journal, and general documents share one section
-engine, one library, and one set of tools (contract v3, below).
-Everything runs on-device: no account, no cloud, no network calls in
-the writing path, $0 stack.
+real APK. Rap/lyric writing is the flagship workspace (sections, bars,
+rhyme and flow analysis, Word Lab, voice takes, metronome/beat tools),
+and the document model is universal: song, novel, poem, screenplay,
+journal, and general documents share one section engine, one library,
+and one set of tools. Writing works fully on-device with no account.
+Sync is optional, encrypted, and only ever to a destination the user
+configured themselves (see "Cloud sync posture" below). $0 stack; no
+paid services are required to build or use it.
 
-Package: `com.coldakoda.versopad` · Version: 0.2.0 (versionCode 2) ·
+Package: `com.coldakoda.versopad` · Version: 0.4.0 (versionCode 4) ·
 minSdk 26 (Android 8+) · target/compile SDK 37 · Reference device:
 Galaxy Note10+ (Android 12).
 
+Status honesty: 0.4.0 is built and verified **off-device** (vitest
+616/616, typecheck clean, Gradle `assembleDebug` successful, APK
+signature/zipalign/badging checked — see `STATE.md` and
+`CHANGELOG.md`). On-device acceptance on Jane's Note10+ is still
+pending; anything below that depends on the real device (microphone
+capture, share sheet, file picker, real-server sync) is
+device-unverified until that test happens.
+
 Governing documents: `docs/REVISED-PLAN-2026-12-28.md` (plan and
 milestones M0–M9), `docs/CONTRACT.md` (shared hybrid contract; M1
-addendum = contract v2, tonight addendum = contract v3 universal),
-`STATE.md` (current status), `ARCHITECTURE.md`, `CONTEXT.md` (decisions),
-`LICENSES.md` (dependency licenses and attribution).
+addendum = contract v2, universal addendum = contract v3), `STATE.md`
+(current status), `ARCHITECTURE.md`, `CONTEXT.md` (decisions),
+`LICENSES.md` (dependency/dataset/provider licenses and attribution),
+`docs/RELEASE.md` (release checklist), `docs/LISTING.md` (store
+listing draft), `docs/REGISTRATION-CLOUD.md` (cloud registration
+pack). Per-lane build reports live in `docs/lanes/`.
 
-## Tonight: all milestones, universal documents (contract v3)
+## Feature map by document type
 
-Jane's direction for the 2026-12-28 night session (away, auto-approved
-checkpoints at 16:00 / 17:00 / 18:00 / 18:45 / 20:28 / 22:00 EST, APK +
-GitHub push each): **all milestones M1–M9 together** as parallel
-streams, capabilities universal across document types, quality gate
-over breadth. M9 is release prep only — the signing keystore/password
-must come from Jane via secure entry, so no signed release tonight.
+Every document carries a `docType`
+(`song|novel|poem|screenplay|journal|general`) plus metadata
+(`bpm`, `key`, `timeSignature`, `goalWords`, `tags`, `folder`,
+`private`, `crypto{…}`) in native SQLite. Sections are the shared
+structure everywhere; each type just gets specialist default section
+kinds and panels. Tools marked "all types" work on any document, not
+only songs.
 
-Contract v3 (additive; storage `schemaVersion` stays 1):
+| Type | Default sections | Specialist tools |
+|---|---|---|
+| **Song** (flagship) | verse / hook (also chorus, bridge, intro, outro, adlibs, notes) | Bar numbering, CMUdict rhyme/syllable/stress analysis with rhyme-family colors and strictness control, flow view, Word Lab, metronome (count-in/subdivisions/swing), beat player pinned per document, voice takes pinned to sections, performance strip |
+| **Novel** | chapter / scene | Board + binder, entities (characters/places), word-count goals, snapshots/branching, presentation mode |
+| **Poem** | stanza | Rhyme/flow analysis, Word Lab (rhyme, thesaurus, alliteration, pattern), stage-light focus |
+| **Screenplay** | scene / act | Fountain import/export with round-trip, SmartType, scene/character/beat panels, revisions |
+| **Journal** | entry (notes section) | Private entries: AES-GCM-256 body encryption, key from passphrase via PBKDF2-SHA256 (210k iterations), stored title "Private entry", in-memory unlock with auto-lock, wrong passphrase = clean error, never a plaintext fallback |
+| **General** | part | Full editor, structure rail, export set, creative systems |
 
-- **DocumentType** `song|novel|poem|screenplay|journal|general` +
-  **metadata** JSON (`bpm`, `key`, `timeSignature`, `goalWords`,
-  `tags`, `folder`, `private`, `crypto{salt,iv,iterations}`) on every
-  document, stored in SQLite columns `doc_type` / `metadata_json`
-  (DB v3 additive migration; M0/M1 documents default to `song` / `{}`).
-  Bridge: `createDocument({title, docType?, metadata?})`,
-  `saveDocument` accepts `docType`/`metadata` (omitted = preserve,
-  present = replace), summaries include both. Metadata is validated
-  and capped on both the Kotlin and TS-fallback paths (sane bpm/key/
-  tags, bounded extension keys, 16 KB serialized cap).
-- **SectionKind** expands additively: `chapter|scene|stanza|act|part`
-  join the M1 kinds. Specialist defaults per type (song: verse/hook;
-  novel: chapter/scene; poem: stanza; screenplay: scene/act; journal:
-  entry = notes section; general: part) — same section engine
-  everywhere.
-- **Private/journal encryption** (journal stream): body encrypted in
-  TS via WebCrypto AES-GCM, key from passphrase (PBKDF2-SHA256, 210k
-  iterations), salt/iv in metadata, stored title "Private entry",
-  unlock in-memory only, wrong passphrase = clean error, never a
-  plaintext fallback.
-- Streams (disjoint ownership, coordinator wires shared screens):
-  S1 WordLab/flow (M2), S2 music/audio (M3), S3 board/binder (M4),
-  S4 screenplay/Fountain (M5), S5 journal/crypto (M6), S6 creative
-  systems (M7), S7 export formats + release prep (M8/M9), S8 core/QA/
-  docs (this contract-v3 core). Per-stream reports in `docs/lanes/`.
+All types: ProseMirror-primitives editor (original schema/UI — no
+Tiptap/Tailwind/shadcn/Lucide, own SVG icons, system fonts), autosave
+to SQLite through the Kotlin `VersoPadNative` plugin, undo/redo,
+find/replace, section add/reorder/relabel, snapshots/diff, clipboard,
+inbox, command palette, saved words, pronunciation overrides, and
+export to TXT / Markdown / DOCX / PDF / EPUB / JSON (Fountain for
+screenplays) via the Android share sheet. Import (TXT/Markdown/
+Fountain/JSON) via the system file picker always creates new
+documents; it never overwrites existing ones.
 
-## M1 scope — rap vertical slice (0.2.0, shipped)
+Word Lab and analysis honesty rules: the C++ core uses the bundled
+CMUdict pronunciation dictionary (135,164 entries) for
+syllables/stress/rhyme kinds (perfect / multisyllabic / slant /
+assonance); unknown words fall back to a heuristic and are labeled
+*estimated*, never presented as dictionary fact, and user
+pronunciation overrides win over the dictionary. The thesaurus uses
+the bundled Princeton WordNet 3.1 data (152,921 entries, lazy-loaded).
+An unknown query word returns no results rather than guesses. See
+`LICENSES.md` for both datasets' licenses/notices.
 
-M1 shipped as 0.2.0 (GitHub checkpoint `da2b3dd`): built and verified
-off-device (tests, C++/Python golden vectors, Gradle APK, signature/
-alignment/badging checks); on-device acceptance is Jane's.
+## Cloud sync posture (optional, encrypted, setup-needed where stated)
 
-M1 builds the rap/lyric slice on the M0 hybrid foundation:
+VersoPad is local-first: no VersoPad account exists, there is no
+VersoPad server, and nothing leaves the device unless the user
+explicitly exports a backup or configures and triggers sync. Every
+sync path carries only the **encrypted backup bundle** (whole library,
+PBKDF2-SHA256/210k + AES-GCM-256, header bound as AAD); there is no
+plaintext upload path, and private documents travel as ciphertext
+inside the ciphertext. Conflicts are keep-both: sync never silently
+overwrites either side.
 
-- **Song sections:** documents are made of sections (verse, hook,
-  chorus, bridge, intro, outro, adlibs, notes) with labels, section
-  spines/chips in the UI, add/reorder/relabel, and bar (line) numbering.
-  M0 documents migrate automatically (wrapped in one "Verse 1" section);
-  old documents still open. Section labels are structure, not lyric
-  text, so they never pollute syllable/bar counts.
-- **CMUdict rhyme/syllable/stress engine (C++ core):** dictionary-backed
-  syllables and stress per line, end-word rhyme groups colored by rhyme
-  family, rhyme kinds (perfect / multisyllabic / slant / assonance) and
-  a strictness control (see `CONTEXT.md` for the exact semantics).
-  Unknown words fall back to the M0 heuristic and are labeled
-  *estimated* — never presented as dictionary fact. User pronunciation
-  overrides win over the dictionary.
-- **Word Lab v1:** rhyme search over the bundled dictionary (strictness,
-  syllable/length filters), saved words, and pronunciation overrides.
-  Honest limits: an unknown query word with no override returns no
-  results (no guessing); in browser-dev fallback mode (no native
-  engine) rhyme search reports `dictionaryLoaded: false` and returns
-  empty results.
-- **Export / import:** TXT (`[Verse]` label lines), Markdown
-  (`## [Verse] label` headings, sections preserved), and JSON backup
-  (exact round-trip), shared via the Android share sheet and imported
-  via the system file picker. Import always creates new documents; it
-  never overwrites existing ones.
-- **Design:** graphite/amber identity continued from M0, plus section
-  spines, rhyme-family colors, and stage-light focus mode (current
-  section/line lit, rest dimmed) per `docs/RESEARCH-UI-UX.md`. The
-  three-concept rap-canvas choice is deferred to Jane; this direction
-  is reversible (see `CONTEXT.md`).
-- Documents in native SQLite through our own Kotlin Capacitor plugin
-  (`VersoPadNative`), autosave, no account/cloud/network in the writing
-  path. Debug signing only; no release keystore yet.
+What is wired in 0.4.0 (Library → Backup & Sync tab):
 
-Not in M1 itself: music tools / performance strip (M3), novel (M4),
-screenwriting (M5), journal + encryption (M6), DOCX/PDF export (M8),
-signed release (M9) — all pulled into tonight's parallel streams
-above, on the universal document model. See the plan for the full
-milestone map.
+- **Encrypted bundle export/import** — passphrase-protected
+  `.versopad-backup` file via share sheet / file picker, with an
+  import review (new / changed / conflict / unchanged; local-only
+  documents are never deleted).
+- **WebDAV** to the user's own server (Nextcloud/ownCloud/any WebDAV
+  host): test connection, upload/download encrypted bundle, keep-both
+  conflict dialog. Credentials are stored in the Android
+  Keystore-backed secure store (excluded from backups); transport is
+  the native HTTPS bridge (plain HTTP refused except localhost).
 
-### M0 (0.1.0) — what it proved
+What is **setup-needed / not wired yet** — the UI says so plainly and
+never fake-connects:
 
-M0 was the toolchain + installable-proof milestone: library + editor on
-ProseMirror primitives (no Tiptap/Tailwind/shadcn/Lucide, no external
-assets), SQLite autosave through the Kotlin plugin, and one C++
-analysis call over JNI (counts + heuristic *estimated* syllables) with a
-Python reference and golden vectors in exact agreement. M1 keeps that
-seam and replaces the heuristic-first analysis with the dictionary
-engine above (heuristic remains only as the labeled fallback).
+- **Google Drive / Dropbox / Firebase** adapters exist
+  (`src/sync/providers/`, original REST client code, no SDK, no
+  embedded keys) with status/config cards in the app, but Connect is
+  disabled until Jane registers the apps (`docs/REGISTRATION-CLOUD.md`)
+  and OAuth redirect capture / Firebase sign-in wiring lands. Until
+  then they report "setup needed" and make no network calls.
+- **PocketBase self-hosted server** (`server/`, MIT — server package
+  only, not in the APK) is deployable by anyone who wants their own
+  sync endpoint; there is no hosted instance and no in-app PocketBase
+  client adapter yet.
+
+Terms/verification flags for the proprietary providers (consent-screen
+verification, Dropbox production approval, Firebase free-plan
+eligibility) are recorded in `LICENSES.md`; verify against current
+terms before any public release that enables them.
+
+## Privacy posture
+
+- Documents, saved words, and overrides live on-device in SQLite.
+  Private/journal entries are encrypted on-device; the passphrase is
+  never stored or sent, and there is no recovery if it is forgotten.
+- No accounts, no analytics, no ads, no third-party tracking SDKs.
+- Permissions (final manifest re-check is a release gate):
+  `RECORD_AUDIO` (+ `MODIFY_AUDIO_SETTINGS`) is requested at runtime
+  only when voice-take recording starts; `INTERNET` exists solely for
+  optional user-configured encrypted sync above — no network request
+  happens until the user configures sync and triggers it, and
+  cleartext traffic is forbidden except localhost. Microphone
+  hardware is declared not required.
+- Sync providers/servers see ciphertext only, plus bundle size,
+  timing, and the bundle header's `createdAt`. Strength of a backup
+  is the strength of its passphrase.
+- Nothing leaves the device except what the user explicitly shares,
+  exports, or syncs. Deleting documents in-app or uninstalling removes
+  the local data (secure-store credentials are excluded from Android
+  backups and must be re-entered on a new device).
 
 ## Toolchain
 
-- Node 24+ (verified: v24.22.1) and npm.
-- JDK 21 (Capacitor 9 requirement) — installed under
-  `~/workspace/android-tools/` (Temurin; exact directory name depends on
-  the installed build).
-- Android SDK under `~/workspace/android-sdk/` with platform 37 and
-  matching build-tools; NDK for the C++ core.
-- Python 3 for the reference implementation / test vectors (not shipped
-  in the APK).
+- Node 24+ (verified: v24.22.1) and npm. (`package.json` engines:
+  Node ≥22.12.0.)
+- JDK 21 (Capacitor 9 requirement) — Temurin 21.0.13.1+2 under
+  `~/workspace/android-tools/jdk-21.0.13.1+2` in this workspace.
+- Gradle **9.8.2** via the project wrapper
+  (`android/gradle/wrapper/gradle-wrapper.properties`); AGP 9.4.1.
+- Android SDK under `~/workspace/android-sdk/` with platform 37,
+  build-tools 37.0.0, and NDK r27c for the C++ core.
+- Python 3 for the reference implementation / dataset compilers /
+  test vectors (not shipped in the APK).
 
 Do not downgrade to Capacitor 6 to match older JDK 17 / SDK 34 setups:
 that is end-of-life on day one and its target SDK blocks future store
@@ -130,13 +153,15 @@ releases (see `CONTEXT.md`).
 ### Workspace environment quirk (this VM)
 
 Gradle in this workspace needs IPv6 loopback preferred and the egress
-proxy settings, per `~/AGENTS.md`. Export before any Gradle build:
+proxy settings, per `~/AGENTS.md` and `docs/lanes/L1-toolchain.md`.
+Note the JDK 21 truststore is `truststore-jdk21.jks` (not the older
+`truststore.jks`). Export before any Gradle build:
 
 ```bash
-export JAVA_HOME="$(ls -d ~/workspace/android-tools/jdk-21* | head -n 1)"
+export JAVA_HOME="$HOME/workspace/android-tools/jdk-21.0.13.1+2"
 export ANDROID_HOME="$HOME/workspace/android-sdk"
 export PATH="$JAVA_HOME/bin:$PATH"   # separate statement: PATH must expand after JAVA_HOME is set
-export JDK_JAVA_OPTIONS="-Dhttps.proxyHost=hatch-egress-proxy -Dhttps.proxyPort=3128 -Dhttp.proxyHost=hatch-egress-proxy -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.0.0.1 -Djava.net.preferIPv6Addresses=true -Djavax.net.ssl.trustStore=$HOME/workspace/android-tools/certs/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit"
+export JDK_JAVA_OPTIONS="-Dhttps.proxyHost=hatch-egress-proxy -Dhttps.proxyPort=3128 -Dhttp.proxyHost=hatch-egress-proxy -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.0.0.1 -Djava.net.preferIPv6Addresses=true -Djavax.net.ssl.trustStore=$HOME/workspace/android-tools/certs/truststore-jdk21.jks -Djavax.net.ssl.trustStorePassword=changeit"
 ```
 
 If a build fails with "Could not receive a message from the daemon",
@@ -144,9 +169,10 @@ check `JDK_JAVA_OPTIONS` first, then remove the stale daemon registry
 (`rm /root/.gradle/daemon/*/registry.bin*`) and retry. If Google-hosted
 artifacts fail with `PKIX path validation failed` / "Resource missing"
 for dl.google.com, the proxy CA in the Java truststore is stale; the
-refresh procedure is documented in `~/AGENTS.md`.
+refresh procedure is documented in `~/AGENTS.md` (re-import
+`/etc/ssl/certs/hatch-egress-ca.pem` into `truststore-jdk21.jks`).
 
-## Build
+## Build, run, test
 
 ```bash
 cd ~/workspace/universal-creative-writing-studio
@@ -157,34 +183,66 @@ cd android
 ./gradlew assembleDebug
 ```
 
-### Pronunciation dictionary asset (M1)
+Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+Checkpoint APKs are copied to `releases/` (latest:
+`releases/VersoPad-0.4.0-debug.apk`, debug-signed — not a release
+build; signing is pending Jane's keystore, see `docs/RELEASE.md`).
 
-The rhyme engine's dictionary ships inside the APK as
-`android/app/src/main/assets/cmudict.tsv` (UTF-8, one
-`word<TAB>PHONEME PHONEME...` ARPABET line per pronunciation, lowercase
-words, alternate pronunciations as repeated lines, sorted — format in
-`docs/CONTRACT.md` M1 addendum). It is compiled from CMUdict by our own
-tooling (`reference/cmudict_compile.py`); see `LICENSES.md` for the
-dictionary license/attribution and `docs/lanes/L1-dictionary.md` for
-source evidence. Regenerate it (only when the source data or format
-changes — the compiled asset is committed, normal builds don't need
-this):
+Browser-dev mode (UI work without a device; native bridge falls back
+to localStorage, rhyme search reports `dictionaryLoaded: false`):
+
+```bash
+npm run dev            # vite dev server
+```
+
+Tests:
+
+```bash
+npm test               # vitest run (TS unit/contract tests)
+npm run typecheck      # tsc --noEmit
+```
+
+Python reference and C++ host tests live under `reference/`, `tests/`,
+and `native/cpp/tests/` (see `docs/lanes/L7-tests.md`).
+
+### Dataset assets (committed; regenerate only when source/format changes)
+
+There is no APK size limit (Jane, 2026-12-28): full datasets are
+bundled, never trimmed to hit a size target. Normal builds use the
+committed assets and need no network for them.
+
+Pronunciation dictionary (CMUdict → our TSV, ships at
+`android/app/src/main/assets/cmudict.tsv`, license notice alongside it
+at `cmudict-LICENSE.txt`):
 
 ```bash
 cd ~/workspace/universal-creative-writing-studio
-python3 reference/cmudict_compile.py          # download/cache + compile + validate
+python3 reference/cmudict_compile.py           # download/cache + compile + validate
 python3 reference/cmudict_compile.py --offline # cache only, no network
 python3 reference/cmudict_compile.py --check   # validate existing TSV only
+```
+
+Thesaurus (Princeton WordNet 3.1 → our TSV at `public/wordnet.tsv`,
+notice at `public/wordnet-LICENSE.txt`; Vite copies `public/` into
+`dist/`, and `cap sync` carries it into the APK under
+`assets/public/`). The compiler pins the source archive SHA-256 and
+re-verifies the license header on every run, refusing on mismatch.
+Note: the 0.3.0 GitHub snapshot excluded `wordnet.tsv`; regenerate it
+with this before building from a fresh clone that lacks it:
+
+```bash
+python3 reference/wordnet_compile.py           # download/cache + compile + validate
+python3 reference/wordnet_compile.py --offline # cache only, no network
+python3 reference/wordnet_compile.py --check   # validate existing TSV only
 # then rebuild so the asset is packaged:
 npm run build && npx cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
-There is no APK size limit (Jane, 2026-12-28): the full dictionary is
-bundled, never trimmed to hit a size target. If the asset is missing or
-invalid at runtime the engine degrades honestly —
-`dictionaryLoaded: false`, M0 heuristic fallback, results labeled
-estimated — instead of crashing.
+If either asset is missing or invalid at runtime the app degrades
+honestly — `dictionaryLoaded: false` with labeled-estimated fallback
+for analysis, an honest "thesaurus unavailable" state for Word Lab —
+instead of crashing.
 
 Notes:
 
@@ -192,43 +250,29 @@ Notes:
   (M0 integration); after that, `cap sync` is the routine step. Native
   Kotlin sources live in `native/kotlin/` (kept identical to the
   integrated copies under `android/app/src/main/java/`) and the C++
-  core in `native/cpp/` (see `docs/lanes/L5-kotlin*.md`,
-  `docs/lanes/L2-cpp-rhyme.md` / `L6-cpp.md`).
+  core in `native/cpp/`.
 - In this workspace the Gradle wrapper download may be blocked by the
-  egress proxy (known quirk from the TV launcher project, `~/AGENTS.md`).
-  If `./gradlew` cannot fetch its distribution, use a directly installed
-  Gradle binary from `~/workspace/android-tools/` at the version the
-  Capacitor 9 template requires, with the environment above.
-- Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-Tests:
-
-```bash
-npm test               # vitest run (TS unit/contract tests)
-```
-
-Python reference and C++ host tests live under `reference/`, `tests/`,
-and `native/cpp/tests/` (see `docs/lanes/L7-tests.md`).
+  egress proxy (known quirk, `~/AGENTS.md`). `./gradlew` is the normal
+  path (Gradle 9.8.2 distribution); if it cannot fetch its
+  distribution, use a directly installed Gradle 9.8.2 binary from
+  `~/workspace/android-tools/` with the environment above. Do not use
+  the older Gradle 8.7 install for this project.
 
 ## Verify and install the debug APK
 
 ```bash
-scripts/verify-apk.sh android/app/build/outputs/apk/debug/app-debug.apk
+VERSOPAD_EXPECTED_VERSION_NAME=0.4.0 VERSOPAD_EXPECTED_VERSION_CODE=4 \
+  scripts/verify-apk.sh releases/VersoPad-0.4.0-debug.apk
 ```
 
 This checks the signature (`apksigner verify --verbose`), alignment
 (`zipalign -c -v 4`), and badging (`aapt2 dump badging`): package
-`com.coldakoda.versopad`, versionName `0.2.0`, versionCode `2`,
-sdkVersion `26`, targetSdkVersion `37` (8 checks). Expected values are
-parameterized via environment variables, so an older APK can be checked
-without editing the script:
-
-```bash
-VERSOPAD_EXPECTED_VERSION_NAME=0.1.0 VERSOPAD_EXPECTED_VERSION_CODE=1 \
-  scripts/verify-apk.sh releases/VersoPad-0.1.0-debug.apk
-```
-
-It prints a PASS/FAIL summary and exits non-zero on any failure.
+`com.coldakoda.versopad`, versionName/versionCode, sdkVersion `26`,
+targetSdkVersion `37`. Expected values are parameterized via
+environment variables (the script's built-in defaults still expect
+0.2.0/versionCode 2, so pass the overrides above for current builds;
+older checkpoint APKs can be checked the same way). It prints a
+PASS/FAIL summary and exits non-zero on any failure.
 
 Install on a connected device (USB debugging on):
 
@@ -238,7 +282,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 Or copy the APK to the phone and open it (allow installs from that
 source when Android asks). This is a debug-signed build for testing —
-not a release build, and not signed with the eventual release keystore.
+not signed with the eventual release keystore.
 
 ## Project structure
 
@@ -247,27 +291,30 @@ not a release build, and not signed with the eventual release keystore.
 ├── README.md / ARCHITECTURE.md / CONTEXT.md / CHANGELOG.md / LICENSES.md
 ├── STATE.md                  # current status (coordinator-owned)
 ├── docs/
-│   ├── CONTRACT.md           # shared hybrid contract + M1 addendum (coordinator-owned)
+│   ├── CONTRACT.md           # shared hybrid contract + addenda
 │   ├── REVISED-PLAN-2026-12-28.md
-│   ├── INSPECTION-2026-12-28.md
-│   └── lanes/                # per-lane reports (L1–L8)
+│   ├── RELEASE.md / LISTING.md / REGISTRATION-CLOUD.md
+│   └── lanes/                # per-lane reports (L*, S*, I*, C*, D*)
 ├── index.html, vite.config.ts, tsconfig.json, capacitor.config.ts
-├── package.json              # versopad 0.2.0; Capacitor 9.2.1, React, ProseMirror
+├── package.json              # versopad 0.4.0; Capacitor 9.2.1, React, ProseMirror
+├── public/wordnet.tsv        # bundled thesaurus data (+ wordnet-LICENSE.txt)
 ├── src/
-│   ├── contract.ts           # TS types for the contract (coordinator-owned)
-│   ├── main.tsx, vite-env.d.ts
+│   ├── contract.ts           # TS types for the contract
 │   ├── App.tsx, design/, screens/, components/, icons.tsx   # UI
 │   ├── editor/               # ProseMirror sections/editor/autosave
-│   ├── export/               # TXT/Markdown/JSON serialize + import parse (M1)
+│   ├── wordlab/ audio/ board/ screenplay/ journal/ creative/
+│   ├── export/               # TXT/MD/DOCX/PDF/EPUB/Fountain/JSON
+│   ├── sync/                 # encrypted bundles, WebDAV, providers/
 │   └── native/bridge.ts      # typed bridge to VersoPadNative
 ├── native/
-│   ├── kotlin/com/coldakoda/versopad/   # plugin + SQLite helper (Lane 5)
+│   ├── kotlin/com/coldakoda/versopad/   # plugin, SQLite, secure store, HTTP
 │   └── cpp/                  # rhyme/syllable/stress core + JNI + CMake
-├── reference/                # Python reference, golden vectors, cmudict_compile.py
-├── tests/                    # TS unit tests (Lane 7)
-├── scripts/verify-apk.sh     # APK QA checks (Lane 8)
-└── android/                  # Capacitor Android project (cap add, M0)
-    └── app/src/main/assets/cmudict.tsv   # bundled pronunciation dictionary (M1)
+├── reference/                # Python reference, golden vectors, dataset compilers
+├── server/                   # optional PocketBase self-host package (not in APK)
+├── tests/                    # TS unit tests
+├── scripts/verify-apk.sh     # APK QA checks
+└── android/                  # Capacitor Android project
+    └── app/src/main/assets/cmudict.tsv   # bundled pronunciation dictionary
 ```
 
 See `ARCHITECTURE.md` for how the layers fit together and who owns what.

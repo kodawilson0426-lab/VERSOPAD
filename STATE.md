@@ -1,7 +1,8 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28 ~15:50 EST (0.3.0 integration checkpoint built;
-GitHub push in progress).
+Updated: 2026-12-28 ~16:40 EST (0.7.0 built = 18:00 Jane test APK;
+0.4.0–0.7.0 pushes QUEUED for Jane approval; all buildable scope
+done, remaining items Jane-gated).
 
 ## Tonight (Jane, away, auto-approved checkpoints)
 ALL milestones M1-M9 together as parallel streams across 8 lanes,
@@ -11,11 +12,54 @@ checkpoint times to coordinator discretion (verified APK + GitHub push
 checkpoints through the evening, final report 22:00 EST); rebalance
 toward hard/important work (rhyme, Fountain, journal encryption,
 document model), trim easy/polish, open source to save time. Working
-schedule: M1 checkpoint landed early ~15:23; stream phase 1+2 modules
-all built+unit-tested by ~15:32; integration wiring (3 lanes, spec
-docs/WIRING.md) → checkpoint ~17:00 (0.3.0); further polish/hardening
-checkpoints ~18:30, ~20:00; final 22:00. M9 = release prep only;
-signing keystore/password must come from Jane via secure entry.
+schedule: M1 checkpoint landed early ~15:23 (GitHub da2b3dd);
+0.3.0 integration checkpoint built ~15:50 and pushed bf91f88 under
+the then-active auto-approval (wordnet.tsv excluded, snapshot 413;
+regenerate via reference/wordnet_compile.py). Jane then changed the
+rule (~15:51): fixed checkpoint times 16:00/17:00/18:00/18:45/20:28/
+22:00 EST, each integrate/test/APK/local-commit then report ready
+for HIS approval before push; if absent, keep building and queue.
+Phase 2 (cloud UI, native secure-store/HTTP+INTERNET, hardening/
+release-verify/PocketBase) targets 17:00 checkpoint-ready. M9 =
+release prep only; signing keystore/password via Jane secure entry.
+
+## 0.7.0 checkpoint (~16:40 EST, push queued)
+- releases/VersoPad-0.7.0-debug.apk 12,072,990 B sha256
+  64fff10da6f7533f8eb2b120b738a70ccb3e7ae6faf1ddcbe9a85db77404b1bf
+  versionCode 7, verify-apk 8/8, vitest 648/648.
+- Remove-privacy UI complete. All tonight scope built; remaining:
+  Jane device verdict, push approvals, cloud registration,
+  keystore secure entry, real-server verification.
+
+## 0.6.0 checkpoint (~16:35 EST, push queued)
+- releases/VersoPad-0.6.0-debug.apk 12,071,478 B sha256
+  7f932ca8e89cd7579ab444025052c0119d7af7236dbcc39462cdbe29a7a91120
+  versionCode 6, verify-apk 8/8. vitest 648/648.
+- PocketBase client wired, lazy panels, remove-privacy logic.
+- Remaining: Jane test verdict + push approval, cloud registration,
+  keystore, remove-privacy UI, real-server/device verification.
+
+## 0.5.0 checkpoint (~16:30 EST, push queued)
+- releases/VersoPad-0.5.0-debug.apk 12,060,434 B sha256
+  9578ecec5e8068e24b43948380d32622ea1dce3fba319b63c35c, versionCode 5,
+  v2-signed/zipalign OK. vitest 631/631, tsc clean.
+- OAuth connect wired (deep links, Keystore tokens), Firebase
+  email/password behind Jane apiKey, audio flake fixed, WordNet
+  chunked parse, code-split, a11y, docs/listing complete.
+- Next: Jane 18:00 test + approval; checkpoints 18:45/20:28/22:00.
+
+## 0.4.0 checkpoint (~16:25 EST, push queued for Jane)
+- releases/VersoPad-0.4.0-debug.apk 12,033,740 B sha256
+  9222a8f9c64f1ad1e8e12ddf0c913f654baf9e6a0308bc027314122cd4c6c35c
+  v2-signed, zipalign OK, versionCode 4, INTERNET+RECORD_AUDIO.
+  vitest 616/616, tsc clean, assembleDebug SUCCESSFUL.
+- Cloud UI wired (bundle export/import, WebDAV + Keystore creds,
+  provider setup-needed cards), native secure store + HTTPS bridge,
+  editor insert/cursor, privacy completion, PocketBase server/,
+  unsigned release verified. docs/TEST-NOTES-0.4.0.md for Jane 18:00.
+- Remaining tonight: provider OAuth redirect capture + token store
+  wiring, Firebase ID-token wiring, polish from Jane test verdict,
+  checkpoints 18:00/18:45/20:28/22:00 (pushes on Jane approval).
 
 ## 0.3.0 checkpoint (~15:50 EST)
 - releases/VersoPad-0.3.0-debug.apk 11,983,874 bytes sha256

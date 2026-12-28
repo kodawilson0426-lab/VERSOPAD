@@ -3,6 +3,59 @@
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
+## [0.7.0] — Remove-privacy UI (queued) — 2026-12-28 ~16:40 EST
+
+> Remove-privacy armed-confirm UI + palette command (save-first
+> ordering, no silent plaintext path). vitest 648/648, tsc clean,
+> assembleDebug SUCCESSFUL, verify-apk 8/8, versionCode 7.
+> APK releases/VersoPad-0.7.0-debug.apk 12,072,990 bytes sha256
+> 64fff10da6f7533f8eb2b120b738a70ccb3e7ae6faf1ddcbe9a85db77404b1bf.
+> Final 18:00 Jane test build (TEST-NOTES-0.7.0.md). Push queued.
+
+## [0.6.0] — PocketBase client + lazy panels (queued) — 2026-12-28 ~16:35 EST
+
+> PocketBase adapter + SyncPanel card (self-host, ciphertext only,
+> keep-both), lazy-loaded canvas panels + SyncPanel (entry chunk
+> ~313kB), verify-apk.sh parameterized (8/8 on this APK),
+> remove-privacy logic+tests (UI wiring documented, not yet in
+> canvas), Python 20/20 + C++ host 94/94 re-verified.
+> vitest 648/648, tsc clean, assembleDebug SUCCESSFUL.
+> APK releases/VersoPad-0.6.0-debug.apk 12,071,478 bytes sha256
+> 7f932ca8e89cd7579ab444025052c0119d7af7236dbcc39462cdbe29a7a91120.
+> Supersedes 0.5.0 as 18:00 Jane test build (TEST-NOTES-0.6.0.md).
+> Push queued for Jane approval. On-device unverified.
+
+## [0.5.0] — OAuth wiring + polish (queued for Jane approval) — 2026-12-28 ~16:30 EST
+
+> Drive/Dropbox connect flow wired (deep-link redirect capture,
+> Keystore token store + pending PKCE, browser sign-in, encrypted
+> upload/download keep-both), Firebase email/password behind Jane's
+> apiKey, audio ordering flake fixed at root, WordNet chunked parse
+> (~1.5-1.9s block removed), bundle code-split (entry 889→357kB),
+> a11y/contrast CSS fixes, LICENSES/README/LISTING completed.
+> Verified: vitest 631/631 (18 files), tsc clean, assembleDebug
+> SUCCESSFUL, APK v2-signed/zipalign OK versionCode 5.
+> APK releases/VersoPad-0.5.0-debug.apk 12,060,434 bytes sha256
+> 9578ecec5e8068e24b43948380d32622ea1dce3fba319b63c35c.
+> 18:00 Jane test build; notes docs/TEST-NOTES-0.5.0.md.
+> Push queued for Jane approval. On-device unverified.
+
+## [0.4.0] — Cloud + hardening checkpoint (queued for Jane approval) — 2026-12-28 ~16:25 EST
+
+> Encrypted backup bundles + WebDAV sync UI, Drive/Dropbox/Firebase
+> adapters behind config (setup-needed until Jane registers),
+> Keystore secure store, native HTTPS bridge, INTERNET permission
+> (optional encrypted sync only), editor insert-at-cursor + cursor
+> section pin, make-private/change-passphrase/cleanup, PocketBase
+> server/ package, unsigned release build verified (6,639,583 B,
+> genuinely unsigned — signing pending Jane secure entry).
+> Verified: vitest 616/616 (18 files), tsc clean, Gradle
+> assembleDebug SUCCESSFUL, APK v2-signed/zipalign OK versionCode 4.
+> APK releases/VersoPad-0.4.0-debug.apk 12,033,740 bytes sha256
+> 9222a8f9c64f1ad1e8e12ddf0c913f654baf9e6a0308bc027314122cd4c6c35c.
+> Test notes: docs/TEST-NOTES-0.4.0.md. On-device unverified;
+> GitHub push queued for Jane approval per checkpoint rule.
+
 ## [0.3.0] — All-milestones integration checkpoint — 2026-12-28 ~15:50 EST
 
 > M2–M8 stream modules wired into the shared screens (docs/WIRING.md):

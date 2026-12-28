@@ -124,6 +124,12 @@ and the docs snapshot was pushed as `5c50319`. Cadence chosen by Jane:
 push at every verified checkpoint (integrated + tests passed,
 STATE/CHANGELOG updated), never half-written lane files. Binaries,
 keystores, and build outputs are gitignored and never pushed.
+**Amended ~15:51 EST 2026-12-28:** checkpoints at fixed times
+(16:00/17:00/18:00/18:45/20:28/22:00 EST) integrate/test/build the
+APK/commit locally, then report ready for **Jane's approval before
+any push**; if Jane is absent, work keeps building and pushes queue.
+The 0.3.0 push (`bf91f88`) happened under the earlier auto-approval;
+0.4.0 + 0.5.0 are committed locally and queued for Jane's approval.
 
 ## M1 design direction: picked by coordinator, concept choice deferred
 
@@ -229,8 +235,64 @@ Two semantics decisions worth recording:
 
 ## Deferred on purpose
 
-No collaboration, no cloud, no AI rewriting. Journal passphrase
-encryption ships with the journal stream tonight (M6/S5) on the
-contract-v3 metadata design. DOCX/PDF/EPUB export is tonight's S7
-stream (original generators); FDX remains evaluated, not promised.
-Microphone permission only when recording ships.
+No collaboration, no AI rewriting. FDX remains evaluated, not
+promised. (Superseded below: journal encryption, DOCX/PDF/EPUB
+export, microphone recording, and optional encrypted cloud sync all
+shipped during the 2026-12-28 build session.)
+
+## Current state: 0.5.0 (2026-12-28 ~16:30 EST, push queued)
+
+`releases/VersoPad-0.5.0-debug.apk` — 12,060,434 bytes, sha256
+`9578ecec5e8068e24b43948380d32622ea1dce3fba319b63c35e41739e89d89c`,
+versionCode 5, debug-signed (v2), zipalign OK, minSdk 26/target 37,
+permissions RECORD_AUDIO + INTERNET. Jane's test build for 18:00 EST;
+test script in `docs/TEST-NOTES-0.5.0.md`. Nothing has been
+device-verified yet — every result so far is off-device (unit/host
+tests, builds, APK badging/signature checks).
+
+What 0.5.0 contains, beyond M1: all document types on the universal
+model (song/novel/poem/screenplay/journal/general), WordNet
+thesaurus, audio (metronome/beat/takes), board/binder/entities/
+goals, Fountain screenplay tools, journal encryption with private
+sessions (make-private / change-passphrase / plaintext cleanup in
+the canvas; remove-privacy planned in `canvasWiring.planRemovePrivacy`,
+UI wiring pending coordinator — see `docs/lanes/E2-hardening.md`),
+snapshots/clips/inbox/command palette/presentation, DOCX/PDF/EPUB
+export, and the cloud layer below. `scripts/verify-apk.sh` derives
+expected version/package/SDK from `android/app/build.gradle`,
+`android/variables.gradle`, and `package.json` (flags/env override),
+so it no longer goes stale each release.
+
+## Cloud posture: local-first, encrypted, opt-in, unregistered
+
+The app is local-first with no account and no analytics; INTERNET
+exists only for optional sync Jane configures. Backups/sync move
+**ciphertext only** — the bundle passphrase never reaches a server.
+Shipped: encrypted bundle export/import (passphrase, review/conflict
+screen), WebDAV adapter with credentials in the Android Keystore
+secure store, native HTTPS bridge, Drive/Dropbox OAuth connect flow
+(deep-link redirect capture + Keystore token store) and Firebase
+email/password — the last three behind Jane's own provider
+registration (`docs/REGISTRATION-CLOUD.md`); until he registers
+them the UI honestly shows "Setup needed" and adapters are
+mock-tested only. A self-hosted PocketBase option is packaged in
+`server/` (schema + deploy docs; binary fetched and checksum-
+verified at deploy time, never committed). No provider account,
+client ID, or secret has been created by an agent.
+
+## Jane's next steps (in order)
+
+1. **Test verdict** on the 0.5.0 APK (Note10+, `docs/TEST-NOTES-0.5.0.md`)
+   — especially basics/kill-reopen, mic takes, share sheet,
+   thesaurus load, private lock/unlock. This gates design lock-in
+   and the polish queue.
+2. **Approve queued pushes** (0.4.0 + 0.5.0 local commits) under the
+   checkpoint-approval rule above.
+3. **Cloud registration** (only if he wants sync): create the
+   Google/Dropbox/Firebase apps per `docs/REGISTRATION-CLOUD.md`
+   and supply client IDs / Firebase apiKey; WebDAV needs his server.
+4. **Release keystore**: create it via secure entry (password never
+   in chat) so M9 release signing can replace debug signing;
+   unsigned release build already verified (R8 clean), see
+   `docs/RELEASE.md`. Losing the keystore means no updates under
+   `com.coldakoda.versopad`, so it needs a backed-up home.
