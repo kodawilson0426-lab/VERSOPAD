@@ -33,15 +33,32 @@ Syllable heuristic (deterministic, known-imperfect; "estimated syllables"):
     5. Minimum 1.
   Steps 2-4 are mutually exclusive by ending, so no double subtraction.
 
+M1 analysis v2 (contract addendum) is implemented below the v1 code:
+dictionary-backed syllables/stress, rhyme grouping of line end words, and
+rhymeSearch. Semantics, including every ambiguity resolution, are documented
+on analyze_text_v2 / rhyme_search and in docs/lanes/L7-tests-m1.md. The v1
+functions above are unchanged so the M0 golden vectors stay byte-identical.
+
 CLI:
-  python3 analysis_reference.py "some text"   # print analysis JSON
+  python3 analysis_reference.py "some text"   # print v1 analysis JSON
   python3 analysis_reference.py --vectors     # (re)write golden_vectors.json
                                               # next to this script
   python3 analysis_reference.py --vectors PATH  # write vectors to PATH
   python3 analysis_reference.py -             # read text from stdin
+  python3 analysis_reference.py --v2 [--dict TSV] [--strictness X]
+                                [--override word="K AE1 T"]... "some text"
+                                              # print v2 analysis JSON
+                                              # (default dict: fixture TSV
+                                              #  next to this script)
+  python3 analysis_reference.py --rhyme WORD [--dict TSV] [--strictness X]
+                                [--limit N] [--override word="..."]...
+                                              # print rhymeSearch JSON
+  python3 analysis_reference.py --vectors-v2 [PATH]
+                                              # (re)write golden_vectors_v2.json
 """
 
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -151,6 +168,388 @@ def analyze_text(text: str) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# M1 analysis v2 + rhymeSearch (contract addendum, 2026-12-28).
+#
+# Ambiguity resolutions (mirrored by the C++ core, native/cpp/analysis.h;
+# the golden v2 vectors are the shared fixture that pins them):
+#   - Word normalization for lookup and endWord: ASCII-lowercase, strip
+#     leading/trailing apostrophes, keep internal ones ("don't" stays).
+#     Lookup is exact after normalization (no stemming/possessive rules).
+#   - Pronunciation validity: whitespace-separated ARPABET tokens, case
+#     insensitive; 15 vowels may carry a stress digit 0/1/2 (missing = 0),
+#     24 consonants must not; at least one vowel; at most 64 phonemes.
+#     An override that fails validation is ignored (never an error).
+#   - Syllables/stress come from the FIRST pronunciation (valid override
+#     wins and replaces all alternates); rhyme matching uses the best kind
+#     across alternate pronunciations.
+#   - Line stress = one digit per syllable for the whole line, words in
+#     order concatenated with no separator; unknown words contribute one
+#     '0' per heuristic syllable. Empty line: stress "".
+#   - Rhyme tail comparisons ignore stress digits except for choosing the
+#     tail start (last primary-stressed vowel, else last vowel).
+#   - Groups are connected components (transitive union) of lines whose
+#     end words rhyme at a strictness-allowed kind; only groups of >= 2
+#     get an id, assigned 0,1,2... in order of first occurrence. A line's
+#     rhymeKind is its best allowed kind to any other line in its group
+#     (rank multisyllabic > perfect > slant > assonance). Identical known
+#     end words rhyme perfectly; unknown end words never group, even when
+#     repeated (no guessing). Blank lines never group.
+#   - estimated = any word in the line fell back to the M0 heuristic.
+#     dictionaryLoaded reflects the dictionary only: with no dictionary
+#     but valid overrides, override words still pronounce/rhyme.
+#   - Strictness is clamped to [0,1]; NaN/non-finite counts as 0.7.
+#   - rhymeSearch candidates = dictionary words union override words,
+#     minus the query word itself; filters are inclusive; length filters
+#     use the normalized word's character count; limit <= 0 -> no results;
+#     sort score desc, syllable closeness to the query's first
+#     pronunciation, then alphabetical. Query whitespace is not trimmed
+#     by the engine (callers trim). Unknown query (no valid override,
+#     not in dictionary) -> empty results.
+# ---------------------------------------------------------------------------
+
+ARPABET_VOWELS = frozenset(
+    "AA AE AH AO AW AY EH ER EY IH IY OW OY UH UW".split()
+)
+ARPABET_CONSONANTS = frozenset(
+    "B CH D DH F G HH JH K L M N NG P R S SH T TH V W Y Z ZH".split()
+)
+RHYME_KIND_RANK = {"none": 0, "assonance": 1, "slant": 2, "perfect": 3,
+                   "multisyllabic": 4}
+RHYME_KIND_SCORE = {"perfect": 1, "multisyllabic": 1, "slant": 0.75,
+                    "assonance": 0.55, "none": 0}
+DEFAULT_STRICTNESS = 0.7
+MAX_PHONEMES = 64
+MAX_PRONUNCIATIONS_PER_WORD = 16
+
+
+def normalize_word(word: str) -> str:
+    """Lowercase (ASCII) and strip outer apostrophes; keep internal ones."""
+    lowered = "".join(
+        chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in word
+    )
+    return lowered.strip("'")
+
+
+def parse_pronunciation(text):
+    """Validate an ARPABET string; return tuple of normalized tokens or None.
+
+    Normalized: uppercase, vowels always carry a stress digit, consonants
+    never do. Requires >= 1 vowel and <= 64 phonemes.
+    """
+    if not isinstance(text, str):
+        return None
+    tokens = text.split()
+    if not tokens or len(tokens) > MAX_PHONEMES:
+        return None
+    normalized = []
+    vowels = 0
+    for token in tokens:
+        token = token.upper()
+        base, digit = token, None
+        if token and token[-1] in "012":
+            base, digit = token[:-1], token[-1]
+        if base in ARPABET_VOWELS:
+            normalized.append(base + (digit or "0"))
+            vowels += 1
+        elif base in ARPABET_CONSONANTS and digit is None:
+            normalized.append(base)
+        else:
+            return None
+    if vowels == 0:
+        return None
+    return tuple(normalized)
+
+
+def pronunciation_syllables(pron) -> int:
+    return sum(1 for p in pron if p[:-1] in ARPABET_VOWELS)
+
+
+def pronunciation_stress(pron) -> str:
+    return "".join(p[-1] for p in pron if p[:-1] in ARPABET_VOWELS)
+
+
+def parse_dictionary(tsv_text: str) -> dict:
+    """Parse dictionary TSV bytes/text into {word: [pronunciation, ...]}.
+
+    Lines are "word<TAB>PHONEME PHONEME..."; repeated words are alternate
+    pronunciations in file order (exact duplicates stored once, at most 16
+    per word). Blank lines and '#' comments are ignored; a UTF-8 BOM and
+    CRLF endings are tolerated; malformed lines are skipped, never fatal.
+    """
+    if isinstance(tsv_text, bytes):
+        tsv_text = tsv_text.decode("utf-8", errors="replace")
+    if tsv_text.startswith("\ufeff"):
+        tsv_text = tsv_text[1:]
+    dictionary = {}
+    for line in tsv_text.split("\n"):
+        line = line.rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        word, sep, phonemes = line.partition("\t")
+        if not sep:
+            continue
+        word = normalize_word(word.strip())
+        if not word or not all("a" <= c <= "z" or c == "'" for c in word):
+            continue
+        pron = parse_pronunciation(phonemes)
+        if pron is None:
+            continue
+        prons = dictionary.setdefault(word, [])
+        if pron not in prons and len(prons) < MAX_PRONUNCIATIONS_PER_WORD:
+            prons.append(pron)
+    return {w: p for w, p in dictionary.items() if p}
+
+
+def load_dictionary(path) -> dict:
+    return parse_dictionary(Path(path).read_bytes())
+
+
+def _valid_overrides(overrides) -> dict:
+    """Normalize override keys; drop entries with invalid pronunciations."""
+    valid = {}
+    if overrides:
+        for word, phonemes in overrides.items():
+            if not isinstance(word, str):
+                continue
+            pron = parse_pronunciation(phonemes)
+            key = normalize_word(word)
+            if pron is not None and key:
+                valid[key] = pron
+    return valid
+
+
+def _pronunciations(word, dictionary, valid_overrides):
+    """All pronunciations for a normalized word: override, else dictionary."""
+    if word in valid_overrides:
+        return [valid_overrides[word]]
+    if dictionary:
+        return list(dictionary.get(word, []))
+    return []
+
+
+def _clamp_strictness(strictness) -> float:
+    try:
+        value = float(strictness)
+    except (TypeError, ValueError):
+        return DEFAULT_STRICTNESS
+    if not math.isfinite(value):
+        return DEFAULT_STRICTNESS
+    return min(1.0, max(0.0, value))
+
+
+def _kind_allowed(kind: str, strictness: float) -> bool:
+    if kind in ("perfect", "multisyllabic"):
+        return True
+    if kind == "slant":
+        return strictness < 0.85
+    if kind == "assonance":
+        return strictness < 0.5
+    return False
+
+
+def _rhyme_tail(pron):
+    """(base-phoneme tail, tail-start vowel) from last primary-stressed
+    vowel, else last vowel. Stress digits dropped from the tail."""
+    vowel_positions = [i for i, p in enumerate(pron) if p[:-1] in ARPABET_VOWELS]
+    start = vowel_positions[-1]
+    for i in reversed(vowel_positions):
+        if pron[i][-1] == "1":
+            start = i
+            break
+    tail = tuple(p[:-1] if p[:-1] in ARPABET_VOWELS else p for p in pron[start:])
+    return tail, pron[start][:-1]
+
+
+def rhyme_kind_between(pron_a, pron_b) -> str:
+    """Ungated rhyme kind between two pronunciations (contract semantics)."""
+    tail_a, vowel_a = _rhyme_tail(pron_a)
+    tail_b, vowel_b = _rhyme_tail(pron_b)
+    if tail_a == tail_b:
+        tail_vowels = sum(1 for p in tail_a if p in ARPABET_VOWELS)
+        return "multisyllabic" if tail_vowels > 1 else "perfect"
+    if vowel_a != vowel_b:
+        return "none"
+    final_a = pron_a[-1][:-1] if pron_a[-1][:-1] in ARPABET_VOWELS else pron_a[-1]
+    final_b = pron_b[-1][:-1] if pron_b[-1][:-1] in ARPABET_VOWELS else pron_b[-1]
+    both_end_vowel = final_a in ARPABET_VOWELS and final_b in ARPABET_VOWELS
+    if both_end_vowel or final_a == final_b:
+        return "slant"
+    return "assonance"
+
+
+def _best_kind(prons_a, prons_b, strictness) -> str:
+    """Best strictness-allowed kind across pronunciation pairs, else none."""
+    best = "none"
+    for pron_a in prons_a:
+        for pron_b in prons_b:
+            kind = rhyme_kind_between(pron_a, pron_b)
+            if _kind_allowed(kind, strictness) and (
+                RHYME_KIND_RANK[kind] > RHYME_KIND_RANK[best]
+            ):
+                best = kind
+    return best
+
+
+def analyze_text_v2(text, dictionary=None, strictness=DEFAULT_STRICTNESS,
+                    overrides=None) -> dict:
+    """Analysis v2: contract result dict with schemaVersion 2.
+
+    dictionary is a parse_dictionary() result (or None/empty for the
+    heuristic fallback, dictionaryLoaded false). overrides maps word ->
+    ARPABET string; valid overrides win over the dictionary.
+    """
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    strictness = _clamp_strictness(strictness)
+    valid_overrides = _valid_overrides(overrides)
+    dictionary_loaded = bool(dictionary)
+
+    line_results = []
+    end_prons = []  # pronunciations of each line's end word ([] = cannot rhyme)
+    total_words = 0
+    total_syllables = 0
+    for index, line in enumerate(split_lines(text)):
+        words = extract_words(line)
+        syllables = 0
+        stress_parts = []
+        estimated = False
+        for word in words:
+            prons = _pronunciations(normalize_word(word), dictionary,
+                                    valid_overrides)
+            if prons:
+                syllables += pronunciation_syllables(prons[0])
+                stress_parts.append(pronunciation_stress(prons[0]))
+            else:
+                estimated_syllables = count_syllables(word)
+                syllables += estimated_syllables
+                stress_parts.append("0" * estimated_syllables)
+                estimated = True
+        end_word = normalize_word(words[-1]) if words else ""
+        end_prons.append(
+            _pronunciations(end_word, dictionary, valid_overrides)
+            if end_word else []
+        )
+        line_results.append(
+            {
+                "index": index,
+                "text": line,
+                "wordCount": len(words),
+                "syllables": syllables,
+                "endWord": end_word,
+                "stress": "".join(stress_parts),
+                "estimated": estimated,
+                "rhymeGroup": -1,
+                "rhymeKind": "none",
+            }
+        )
+        total_words += len(words)
+        total_syllables += syllables
+
+    # Rhyme groups: connected components over allowed pairwise kinds.
+    parent = list(range(len(line_results)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    pair_kinds = {}
+    for i in range(len(line_results)):
+        if not end_prons[i]:
+            continue
+        for j in range(i + 1, len(line_results)):
+            if not end_prons[j]:
+                continue
+            kind = _best_kind(end_prons[i], end_prons[j], strictness)
+            if kind != "none":
+                pair_kinds[(i, j)] = kind
+                parent[find(i)] = find(j)
+
+    members = {}
+    for i in range(len(line_results)):
+        if end_prons[i]:
+            members.setdefault(find(i), []).append(i)
+    groups = [m for m in members.values() if len(m) >= 2]
+    groups.sort(key=lambda m: m[0])  # ids by first occurrence
+    for group_id, group in enumerate(groups):
+        for i in group:
+            best = "none"
+            for j in group:
+                if i == j:
+                    continue
+                kind = pair_kinds.get((min(i, j), max(i, j)), "none")
+                if RHYME_KIND_RANK[kind] > RHYME_KIND_RANK[best]:
+                    best = kind
+            line_results[i]["rhymeGroup"] = group_id
+            line_results[i]["rhymeKind"] = best
+
+    return {
+        "schemaVersion": 2,
+        "dictionaryLoaded": dictionary_loaded,
+        "lineCount": len(line_results),
+        "wordCount": total_words,
+        "charCount": len(text),
+        "totalSyllables": total_syllables,
+        "rhymeGroupCount": len(groups),
+        "lines": line_results,
+    }
+
+
+def rhyme_search(word, dictionary=None, strictness=DEFAULT_STRICTNESS,
+                 limit=50, min_syllables=None, max_syllables=None,
+                 min_length=None, max_length=None, overrides=None) -> dict:
+    """rhymeSearch: {results: [{word,syllables,stress,score,kind}],
+    dictionaryLoaded}. See the ambiguity notes at the top of this section."""
+    if not isinstance(word, str):
+        raise TypeError("word must be a string")
+    strictness = _clamp_strictness(strictness)
+    valid_overrides = _valid_overrides(overrides)
+    dictionary_loaded = bool(dictionary)
+    query = normalize_word(word)  # whitespace NOT trimmed; callers trim
+    query_prons = _pronunciations(query, dictionary, valid_overrides)
+    if not query_prons or limit is None or int(limit) <= 0:
+        return {"results": [], "dictionaryLoaded": dictionary_loaded}
+    query_syllables = pronunciation_syllables(query_prons[0])
+
+    candidates = set(dictionary or ()) | set(valid_overrides)
+    results = []
+    for candidate in candidates:
+        if candidate == query:
+            continue
+        prons = _pronunciations(candidate, dictionary, valid_overrides)
+        if not prons:
+            continue
+        syllables = pronunciation_syllables(prons[0])
+        if min_syllables is not None and syllables < min_syllables:
+            continue
+        if max_syllables is not None and syllables > max_syllables:
+            continue
+        if min_length is not None and len(candidate) < min_length:
+            continue
+        if max_length is not None and len(candidate) > max_length:
+            continue
+        kind = _best_kind(query_prons, prons, strictness)
+        if kind == "none":
+            continue
+        results.append(
+            {
+                "word": candidate,
+                "syllables": syllables,
+                "stress": pronunciation_stress(prons[0]),
+                "score": RHYME_KIND_SCORE[kind],
+                "kind": kind,
+            }
+        )
+    results.sort(
+        key=lambda r: (-r["score"], abs(r["syllables"] - query_syllables),
+                       r["word"])
+    )
+    return {"results": results[: int(limit)],
+            "dictionaryLoaded": dictionary_loaded}
+
+
 # Golden-vector inputs. Expected outputs are generated by analyze_text above;
 # every case was also hand-checked against the contract when authored.
 # Coverage: empty, single word, silent-e, -le (consonant and y), -ed/-es
@@ -215,6 +614,241 @@ def write_vectors(path: Path) -> int:
     return len(vectors)
 
 
+# Golden v2 cases, run against fixture_dictionary.tsv (hand-built, next to
+# this script) unless a case sets "dictionary": false. Expected outputs are
+# generated by analyze_text_v2 / rhyme_search above and hand-checked in
+# test_analysis_reference.py. Input keys mirror the contract options:
+# analysis {text, strictness?, overrides?, dictionary?},
+# rhymeSearch {word, strictness?, limit?, minSyllables?, maxSyllables?,
+#              minLength?, maxLength?, overrides?, dictionary?}.
+VECTOR_V2_CASES = [
+    # --- analysis: grouping kinds ---
+    {"name": "perfect-cat-hat", "kind": "analysis",
+     "input": {"text": "the cat\nmy hat"}},
+    {"name": "group-ids-by-first-occurrence", "kind": "analysis",
+     "input": {"text": "cat\nday\nhat\nway\nbat"}},
+    {"name": "multisyllabic-unbelievable", "kind": "analysis",
+     "input": {"text": "unbelievable\nconceivable"}},
+    {"name": "multisyllabic-fire-higher-desire", "kind": "analysis",
+     "input": {"text": "fire\nhigher\ndesire"}},
+    {"name": "slant-cat-cast", "kind": "analysis",
+     "input": {"text": "cat\ncast"}},
+    {"name": "slant-shining-grinding", "kind": "analysis",
+     "input": {"text": "shining\ngrinding"}},
+    {"name": "mixed-group-best-kind-per-line", "kind": "analysis",
+     "input": {"text": "shining\nmining\ngrinding"}},
+    {"name": "assonance-low-strictness", "kind": "analysis",
+     "input": {"text": "cat\ncan", "strictness": 0.4}},
+    {"name": "love-above-glove-perfect", "kind": "analysis",
+     "input": {"text": "love\nabove\nglove"}},
+    {"name": "time-rhyme-climb-perfect", "kind": "analysis",
+     "input": {"text": "time\nrhyme\nclimb"}},
+    {"name": "orange-storage-slant", "kind": "analysis",
+     "input": {"text": "orange\nstorage"}},
+    {"name": "orange-cat-no-rhyme", "kind": "analysis",
+     "input": {"text": "orange\ncat", "strictness": 0.4}},
+    {"name": "love-move-no-rhyme", "kind": "analysis",
+     "input": {"text": "love\nmove", "strictness": 0.4}},
+    {"name": "alternate-pronunciation-rhymes", "kind": "analysis",
+     "input": {"text": "can\nsun"}},
+    {"name": "identical-known-end-words", "kind": "analysis",
+     "input": {"text": "cat\ncat"}},
+    # --- analysis: strictness gates ---
+    {"name": "assonance-gated-at-default", "kind": "analysis",
+     "input": {"text": "cat\ncan"}},
+    {"name": "slant-gated-at-0.9", "kind": "analysis",
+     "input": {"text": "cat\ncast", "strictness": 0.9}},
+    {"name": "perfect-allowed-at-0.85-boundary", "kind": "analysis",
+     "input": {"text": "cat\nhat", "strictness": 0.85}},
+    {"name": "slant-allowed-at-0.5-boundary", "kind": "analysis",
+     "input": {"text": "cat\ncast", "strictness": 0.5}},
+    {"name": "assonance-gated-at-0.5-boundary", "kind": "analysis",
+     "input": {"text": "cat\ncan", "strictness": 0.5}},
+    # --- analysis: unknown words / estimated fallback ---
+    {"name": "unknown-slang-yeet", "kind": "analysis",
+     "input": {"text": "yeet\nbeat"}},
+    {"name": "unknown-repeated-never-groups", "kind": "analysis",
+     "input": {"text": "yeet\nyeet"}},
+    {"name": "estimated-mixed-line-still-groups", "kind": "analysis",
+     "input": {"text": "yeet cat\nhat"}},
+    {"name": "no-dictionary-fallback", "kind": "analysis",
+     "input": {"text": "the cat\nmy hat", "dictionary": False}},
+    # --- analysis: overrides ---
+    {"name": "override-unknown-rhymes", "kind": "analysis",
+     "input": {"text": "yeet\nbeat", "overrides": {"yeet": "Y IY1 T"}}},
+    {"name": "override-changes-slant-to-multisyllabic", "kind": "analysis",
+     "input": {"text": "orange\nstorage",
+               "overrides": {"orange": "AO1 R AH0 JH"}}},
+    {"name": "override-breaks-rhyme", "kind": "analysis",
+     "input": {"text": "cat\nhat", "overrides": {"cat": "K AE1 T AH0"}}},
+    {"name": "override-invalid-ignored", "kind": "analysis",
+     "input": {"text": "cat\nhat", "overrides": {"cat": "K ZZ9 T"}}},
+    {"name": "stress-digits-ignored-in-tail", "kind": "analysis",
+     "input": {"text": "cat\nbat",
+               "overrides": {"cat": "K AE2 T", "bat": "B AE0 T"}}},
+    # --- analysis: shape / normalization ---
+    {"name": "empty-text-v2", "kind": "analysis", "input": {"text": ""}},
+    {"name": "blank-and-punctuation-lines", "kind": "analysis",
+     "input": {"text": "cat\n\n...hat!"}},
+    {"name": "endword-normalization", "kind": "analysis",
+     "input": {"text": "the 'cat'\nmy HAT!"}},
+    {"name": "stress-concatenated-across-words", "kind": "analysis",
+     "input": {"text": "my unbelievable heart"}},
+    {"name": "apostrophe-word-known", "kind": "analysis",
+     "input": {"text": "i don't"}},
+    # --- rhymeSearch ---
+    {"name": "search-cat-default", "kind": "rhymeSearch",
+     "input": {"word": "cat"}},
+    {"name": "search-cat-low-strictness-assonance", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.4}},
+    {"name": "search-cat-strict-perfect-only", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.9}},
+    {"name": "search-love-syllable-closeness-sort", "kind": "rhymeSearch",
+     "input": {"word": "love"}},
+    {"name": "search-love-low-strictness", "kind": "rhymeSearch",
+     "input": {"word": "love", "strictness": 0.4}},
+    {"name": "search-unknown-query", "kind": "rhymeSearch",
+     "input": {"word": "yeet"}},
+    {"name": "search-unknown-query-with-override", "kind": "rhymeSearch",
+     "input": {"word": "yeet", "strictness": 0.4,
+               "overrides": {"yeet": "Y IY1 T"}}},
+    {"name": "search-min-syllables-filter", "kind": "rhymeSearch",
+     "input": {"word": "love", "minSyllables": 2}},
+    {"name": "search-max-syllables-filter", "kind": "rhymeSearch",
+     "input": {"word": "love", "maxSyllables": 1}},
+    {"name": "search-min-length-filter", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.4, "minLength": 4}},
+    {"name": "search-max-length-filter", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.4, "maxLength": 3}},
+    {"name": "search-limit", "kind": "rhymeSearch",
+     "input": {"word": "cat", "limit": 2}},
+    {"name": "search-limit-zero", "kind": "rhymeSearch",
+     "input": {"word": "cat", "limit": 0}},
+    {"name": "search-multisyllabic-excludes-self", "kind": "rhymeSearch",
+     "input": {"word": "unbelievable"}},
+    {"name": "search-orange-slant-only", "kind": "rhymeSearch",
+     "input": {"word": "orange"}},
+    {"name": "search-orange-strict-empty", "kind": "rhymeSearch",
+     "input": {"word": "orange", "strictness": 0.9}},
+    {"name": "search-time-perfect", "kind": "rhymeSearch",
+     "input": {"word": "time"}},
+    {"name": "search-can-alternate-pronunciation", "kind": "rhymeSearch",
+     "input": {"word": "can"}},
+    {"name": "search-override-applies-to-candidate", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.9,
+               "overrides": {"can": "K AE1 T"}}},
+    {"name": "search-no-dictionary", "kind": "rhymeSearch",
+     "input": {"word": "cat", "dictionary": False}},
+    {"name": "search-query-normalized", "kind": "rhymeSearch",
+     "input": {"word": "CAT"}},
+]
+
+
+def run_vector_v2_case(case: dict, dictionary: dict) -> dict:
+    """Execute one golden v2 case against the given dictionary."""
+    options = dict(case["input"])
+    case_dictionary = dictionary if options.pop("dictionary", True) else None
+    if case["kind"] == "analysis":
+        return analyze_text_v2(
+            options.pop("text"),
+            dictionary=case_dictionary,
+            strictness=options.pop("strictness", DEFAULT_STRICTNESS),
+            overrides=options.pop("overrides", None),
+        )
+    if case["kind"] == "rhymeSearch":
+        return rhyme_search(
+            options.pop("word"),
+            dictionary=case_dictionary,
+            strictness=options.pop("strictness", DEFAULT_STRICTNESS),
+            limit=options.pop("limit", 50),
+            min_syllables=options.pop("minSyllables", None),
+            max_syllables=options.pop("maxSyllables", None),
+            min_length=options.pop("minLength", None),
+            max_length=options.pop("maxLength", None),
+            overrides=options.pop("overrides", None),
+        )
+    raise ValueError("unknown vector kind: %r" % (case["kind"],))
+
+
+def build_vectors_v2(dictionary: dict) -> dict:
+    return {
+        "schemaVersion": 2,
+        "dictionary": "fixture_dictionary.tsv",
+        "description": (
+            "VersoPad analysis v2 + rhymeSearch golden vectors. Run each "
+            "case against reference/fixture_dictionary.tsv unless the case "
+            "input sets \"dictionary\": false (no dictionary loaded). "
+            "Generated by reference/analysis_reference.py --vectors-v2; "
+            "semantics in docs/CONTRACT.md M1 addendum."
+        ),
+        "cases": [
+            {
+                "name": case["name"],
+                "kind": case["kind"],
+                "input": case["input"],
+                "expected": run_vector_v2_case(case, dictionary),
+            }
+            for case in VECTOR_V2_CASES
+        ],
+    }
+
+
+def write_vectors_v2(path: Path, dictionary: dict) -> int:
+    vectors = build_vectors_v2(dictionary)
+    path.write_text(
+        json.dumps(vectors, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return len(vectors["cases"])
+
+
+def _parse_v2_flags(args: list):
+    """Split v2 CLI flags from positional words.
+
+    Returns (options, positionals) or None after printing a usage error.
+    Flags: --dict PATH | --no-dict | --strictness X | --limit N |
+    --override word="K AE1 T" (repeatable).
+    """
+    options = {"dict": None, "strictness": DEFAULT_STRICTNESS, "limit": 50,
+               "overrides": {}}
+    positionals = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--dict", "--strictness", "--limit", "--override"):
+            if i + 1 >= len(args):
+                print("error: %s needs a value" % arg, file=sys.stderr)
+                return None
+            value = args[i + 1]
+            i += 2
+            if arg == "--dict":
+                options["dict"] = value
+            elif arg == "--strictness":
+                options["strictness"] = float(value)
+            elif arg == "--limit":
+                options["limit"] = int(value)
+            else:
+                word, sep, phonemes = value.partition("=")
+                if not sep:
+                    print('error: --override needs word="K AE1 T"',
+                          file=sys.stderr)
+                    return None
+                options["overrides"][word] = phonemes
+        elif arg == "--no-dict":
+            options["dict"] = False
+            i += 1
+        else:
+            positionals.append(arg)
+            i += 1
+    return options, positionals
+
+
+def _cli_dictionary(options):
+    if options["dict"] is False:
+        return None
+    path = options["dict"] or Path(__file__).with_name("fixture_dictionary.tsv")
+    return load_dictionary(path)
+
+
 def main(argv: list) -> int:
     args = argv[1:]
     if not args or args[0] in ("-h", "--help"):
@@ -224,6 +858,35 @@ def main(argv: list) -> int:
         out = Path(args[1]) if len(args) > 1 else Path(__file__).with_name("golden_vectors.json")
         count = write_vectors(out)
         print("wrote %d golden vectors to %s" % (count, out))
+        return 0
+    if args[0] == "--vectors-v2":
+        out = Path(args[1]) if len(args) > 1 else Path(__file__).with_name("golden_vectors_v2.json")
+        dictionary = load_dictionary(
+            Path(__file__).with_name("fixture_dictionary.tsv"))
+        count = write_vectors_v2(out, dictionary)
+        print("wrote %d golden v2 vectors to %s" % (count, out))
+        return 0
+    if args[0] in ("--v2", "--rhyme"):
+        parsed = _parse_v2_flags(args[1:])
+        if parsed is None:
+            return 2
+        options, positionals = parsed
+        dictionary = _cli_dictionary(options)
+        if args[0] == "--rhyme":
+            if len(positionals) != 1:
+                print("error: --rhyme needs exactly one word", file=sys.stderr)
+                return 2
+            result = rhyme_search(
+                positionals[0], dictionary=dictionary,
+                strictness=options["strictness"], limit=options["limit"],
+                overrides=options["overrides"] or None)
+        else:
+            text = sys.stdin.read() if positionals == ["-"] else " ".join(positionals)
+            result = analyze_text_v2(
+                text, dictionary=dictionary,
+                strictness=options["strictness"],
+                overrides=options["overrides"] or None)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args == ["-"]:
         text = sys.stdin.read()

@@ -96,16 +96,19 @@ localStorage with identical semantics, for development only.
 M0 ships an original deterministic syllable heuristic (specified exactly
 in `docs/CONTRACT.md`, implemented identically in C++ and Python). It is
 known-imperfect, so the UI labels it "estimated syllables" — no fake
-precision. M1 replaces it with the CMUdict-backed engine (perfect/slant/
-multisyllabic rhymes, stress, strictness control, user overrides,
-uncertainty labeled); the analysis contract shape stays.
+precision. M1 replaces it as the primary source with the CMUdict-backed
+engine (perfect/slant/multisyllabic/assonance rhymes, stress, strictness
+control, user overrides, uncertainty labeled); the heuristic remains
+only as the labeled fallback for unknown words / missing dictionary,
+and the analysis contract grew additively (v2), it did not break.
 
 ## Identity: VersoPad, `com.coldakoda.versopad`, debug signing
 
 - App name **VersoPad** — Jane, 2026-12-28, approving the plan and M0
   start.
-- Package `com.coldakoda.versopad`, versionName 0.1.0, versionCode 1,
-  minSdk 26, target/compile SDK 37. The package name is permanent once
+- Package `com.coldakoda.versopad`, minSdk 26, target/compile SDK 37.
+  versionName/versionCode: 0.1.0/1 at M0, bumped to 0.2.0/2 for M1
+  (`package.json` + `android/app/build.gradle` kept in sync). The package name is permanent once
   released; debug builds use it before final lock-in.
 - **Debug signing only in M0.** The release keystore is created later
   (M9), password via secure entry, never in chat; losing it would mean
@@ -121,6 +124,69 @@ and the docs snapshot was pushed as `5c50319`. Cadence chosen by Jane:
 push at every verified checkpoint (integrated + tests passed,
 STATE/CHANGELOG updated), never half-written lane files. Binaries,
 keystores, and build outputs are gitignored and never pushed.
+
+## M1 design direction: picked by coordinator, concept choice deferred
+
+Jane authorized the 2026-12-28 build session while away (to 17:00 EST).
+The plan/research (`docs/RESEARCH-UI-UX.md`) called for three
+rap-canvas concept directions to come to Jane before M1 design locks;
+with Jane away, the coordinator picked the direction that continues
+what Jane already approved — the M0 graphite/amber identity he liked —
+plus the identity additions the research sequenced into M1: section
+spines, rhyme-family colors, and stage-light focus (current
+section/line lit, rest dimmed). This is explicitly **reversible**: the
+three-concept choice is deferred, not cancelled, and Jane's on-device
+verdict can still redirect the canvas before the design is treated as
+locked. Nothing in M1's data model or engine depends on this choice.
+
+## M1 strictness semantics (rhyme kinds)
+
+One strictness dial (default 0.7) gates which rhyme kinds count, in
+both line grouping and Word Lab search — same semantics in C++ and the
+Python reference (contract v2):
+
+- **≥ 0.85:** perfect and multisyllabic only (identical rhyme tails;
+  multisyllabic = perfect across more than one vowel).
+- **≥ 0.5 (default zone):** adds slant (stressed vowel + final
+  consonant match, tails differ).
+- **< 0.5:** adds assonance (stressed vowel match only).
+
+Rhyme tail = phonemes from the last primary-stressed vowel (else last
+vowel) to the end of the word. Scores in Word Lab: perfect/
+multisyllabic 1, slant 0.75, assonance 0.55. The dial changes which
+kinds are admitted, never the underlying phonetics — tightening it can
+only remove groups/results, never invent new ones.
+
+## M1 dictionary format and honesty rules
+
+- Bundled asset `android/app/src/main/assets/cmudict.tsv`: UTF-8,
+  `word<TAB>ARPABET phonemes with stress digits`, lowercase words,
+  alternate pronunciations as repeated lines, sorted. Compiled by our
+  `reference/cmudict_compile.py` from CMUdict into our format (the one
+  dataset exception to no-external-assets; license in `LICENSES.md`).
+  First pronunciation wins for syllables/stress; user overrides win
+  over the dictionary.
+- Unknown words are never guessed at: heuristic syllables, stress 0s,
+  line flagged `estimated`. Unknown Word Lab query (no override) =
+  empty results. Missing/invalid dictionary asset =
+  `dictionaryLoaded: false` + labeled heuristic fallback, no crash.
+  Browser-dev fallback rhyme search likewise reports
+  `dictionaryLoaded: false` with empty results.
+- Section labels are structure, not lyrics: excluded from `bodyText`,
+  so analysis/bar counts are never polluted by "[Verse]" lines. M0
+  documents migrate by wrapping in one "Verse 1" section; storage
+  `schemaVersion` stays 1 and old documents still open.
+- Import never overwrites: TXT/Markdown/JSON import always creates new
+  documents.
+
+## No APK size limit (Jane, 2026-12-28)
+
+VersoPad has no size limit: bundle full datasets, dictionaries,
+original assets, and future on-device models; never strip a feature or
+degrade data quality for size. Size is reported at each checkpoint and
+performance budgets still hold (cold start, typing, rhyme-query
+latency) — big is fine, slow is not. M1 consequence: the full CMUdict
+asset ships untrimmed.
 
 ## Deferred on purpose
 

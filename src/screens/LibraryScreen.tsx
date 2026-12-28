@@ -3,7 +3,8 @@ import type { DocumentSummary } from "../contract";
 import { createDocument, deleteDocument, listDocuments } from "../native/bridge";
 import { DocumentCard } from "../components/DocumentCard";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
-import { AlertIcon, LogoMark, PlusIcon, RefreshIcon } from "../icons";
+import { AlertIcon, ImportIcon, LogoMark, PlusIcon, RefreshIcon } from "../icons";
+import { importFromFile } from "../components/importExport";
 
 interface LibraryScreenProps {
   onOpen: (documentId: string) => void;
@@ -23,6 +24,8 @@ export function LibraryScreen({ onOpen }: LibraryScreenProps) {
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -61,6 +64,28 @@ export function LibraryScreen({ onOpen }: LibraryScreenProps) {
       setCreating(false);
     }
   }, [creating, newTitle, onOpen]);
+
+  const handleImport = useCallback(async () => {
+    if (importing) return;
+    setImporting(true);
+    setActionError(null);
+    setImportNotice(null);
+    try {
+      const outcome = await importFromFile();
+      if (!outcome.cancelled) {
+        setImportNotice(
+          outcome.importedTitles.length === 1
+            ? `Imported “${outcome.importedTitles[0]}” as a new document.`
+            : `Imported ${outcome.importedTitles.length} documents as new copies.`,
+        );
+        await load();
+      }
+    } catch (error) {
+      setActionError(`Import failed: ${errorMessage(error)}`);
+    } finally {
+      setImporting(false);
+    }
+  }, [importing, load]);
 
   const confirmDelete = useCallback(async (id: string) => {
     setDeletingId(id);
@@ -121,6 +146,19 @@ export function LibraryScreen({ onOpen }: LibraryScreenProps) {
             </div>
           )}
 
+          {importNotice && (
+            <div className="vp-banner vp-banner--info" role="status">
+              <span className="vp-banner__text">{importNotice}</span>
+              <button
+                type="button"
+                className="vp-btn vp-btn--ghost"
+                onClick={() => setImportNotice(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {createFormOpen ? (
             <form
               className="vp-create-form"
@@ -175,14 +213,25 @@ export function LibraryScreen({ onOpen }: LibraryScreenProps) {
               </div>
             </form>
           ) : (
-            <button
-              type="button"
-              className="vp-btn vp-btn--primary vp-create-btn"
-              onClick={() => setCreateFormOpen(true)}
-            >
-              <PlusIcon />
-              New document
-            </button>
+            <div className="vp-library__actions">
+              <button
+                type="button"
+                className="vp-btn vp-btn--primary vp-create-btn"
+                onClick={() => setCreateFormOpen(true)}
+              >
+                <PlusIcon />
+                New document
+              </button>
+              <button
+                type="button"
+                className="vp-btn vp-import-btn"
+                onClick={() => void handleImport()}
+                disabled={importing}
+              >
+                <ImportIcon size={19} />
+                {importing ? "Importing…" : "Import"}
+              </button>
+            </div>
           )}
 
           {loadState === "loading" && (

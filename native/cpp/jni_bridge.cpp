@@ -4,24 +4,40 @@
 //
 //     object NativeCore {
 //         init { System.loadLibrary("versopad_core") }
-//         external fun analyzeText(text: String): String
+//         external fun analyzeText(requestJson: String): String
+//         external fun rhymeSearch(requestJson: String): String
+//         external fun nativeSetDictionary(bytes: ByteArray): Boolean
+//         external fun validatePronunciation(phonemes: String): Boolean
 //     }
 //
-// Payload: the contract request JSON, {"schemaVersion":1,"text":"..."}
-// (docs/CONTRACT.md "Analysis contract"), in; contract result JSON
-// out. This bridge parses the request, extracts "text", and runs
-// the core on it. Tolerance: input whose first non-whitespace
-// character is not '{' is treated as raw text to analyze, so the
-// bridge also works if a caller passes plain text. Input starting
-// with '{' must be a well-formed request object with a string
-// "text" field and schemaVersion 1 if present, else
-// IllegalArgumentException is thrown.
+// Payloads are contract JSON in/out (docs/CONTRACT.md, M1 addendum):
+//   analyzeText:  {"schemaVersion":2,"text":"...","strictness":0.7,
+//                  "overrides":{"word":"K AE1 T"}}
+//                 -> v2 analysis JSON. schemaVersion 1 or 2 (or
+//                 absent) accepted; strictness/overrides optional.
+//                 Tolerance from M0 kept: input whose first
+//                 non-whitespace character is not '{' is raw text.
+//   rhymeSearch:  {"word":"cat","strictness":0.7,"limit":50,
+//                  "minSyllables":1,"maxSyllables":3,"minLength":2,
+//                  "maxLength":9,"overrides":{...}}
+//                 -> {"results":[...],"dictionaryLoaded":bool}.
+//                 Non-object input is treated as the raw query word.
+//   nativeSetDictionary: raw cmudict.tsv asset bytes; returns true
+//                 iff at least one valid entry loaded. Bad data
+//                 never crashes; it unloads the dictionary and the
+//                 core falls back to the M0 heuristic, labeled
+//                 estimated (dictionaryLoaded:false).
+//   validatePronunciation: ARPABET validation for setOverride.
 //
-// The JNI name below matches that declaration. The second parameter
-// is jobject, which is ABI-compatible whether analyzeText is an
-// instance method (receives `this`) or a @JvmStatic/companion method
-// (receives the jclass, a jobject subclass) — either declaration
-// links against this one symbol.
+// Malformed request JSON, wrong field types, or an unsupported
+// schemaVersion throw IllegalArgumentException. Invalid ARPABET
+// inside overrides does not throw: the core ignores those entries
+// so stored overrides can never brick analysis.
+//
+// The second parameter of each function is jobject, which is
+// ABI-compatible whether the Kotlin declaration is an instance
+// method (receives `this`) or @JvmStatic/companion (receives the
+// jclass, a jobject subclass) — either declaration links.
 //
 // Encoding: Java strings are UTF-16. GetStringUTFChars would give
 // *modified* UTF-8 (NUL as 0xC0 0x80, supplementary characters as
@@ -30,9 +46,12 @@
 // standard UTF-8 manually (combining surrogate pairs), runs the
 // core, and converts the JSON result back UTF-8 -> UTF-16 for
 // NewString. Unpaired surrogates and invalid sequences become
-// U+FFFD. No C++ exception crosses the JNI boundary.
+// U+FFFD. Number parsing is manual (no strtod), so strictness and
+// limits never depend on the process locale. No C++ exception
+// crosses the JNI boundary.
 #include <jni.h>
 
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <string>
@@ -149,16 +168,10 @@ std::vector<jchar> utf8ToUtf16(const std::string& utf8) {
 
 // --- Contract request JSON parsing ---
 //
-// Minimal strict JSON reader, just enough to extract the "text"
-// string from {"schemaVersion":1,"text":"..."}: full string
-// unescaping (including \uXXXX surrogate pairs), unknown fields
-// skipped at any nesting depth (capped), trailing garbage rejected.
-
-struct RequestParse {
-    bool ok = false;
-    std::string text;
-    std::string error;
-};
+// Minimal strict JSON reader: full string unescaping (including
+// \uXXXX surrogate pairs), numbers, string->string objects for
+// overrides, unknown fields skipped at any nesting depth (capped),
+// trailing garbage rejected.
 
 class JsonReader {
   public:
@@ -284,6 +297,138 @@ class JsonReader {
         return true;
     }
 
+    // Parse a JSON number into a double, locale-free (strtod would
+    // honor the process locale's decimal point). Grammar:
+    // -?digits(.digits)?([eE][+-]?digits)? — validated strictly so
+    // tokens like "1.2.3" or "--1" are rejected, not misread.
+    bool parseNumber(double& value) {
+        std::string token;
+        if (!parseNumberToken(token)) {
+            return false;
+        }
+        std::size_t i = 0;
+        bool negative = false;
+        if (i < token.size() && token[i] == '-') {
+            negative = true;
+            ++i;
+        }
+        double mantissa = 0.0;
+        long exponent = 0;
+        std::size_t digits = 0;
+        while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+            // Beyond ~15 significant digits, extra digits only scale
+            // the exponent; the value is already past double
+            // precision for our thresholds/limits.
+            if (mantissa < 1e15) {
+                mantissa = mantissa * 10.0 + (token[i] - '0');
+            } else {
+                ++exponent;
+            }
+            ++digits;
+            ++i;
+        }
+        if (digits == 0) {
+            return false;
+        }
+        if (i < token.size() && token[i] == '.') {
+            ++i;
+            std::size_t fracDigits = 0;
+            while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+                if (mantissa < 1e15) {
+                    mantissa = mantissa * 10.0 + (token[i] - '0');
+                    --exponent;
+                }
+                ++fracDigits;
+                ++i;
+            }
+            if (fracDigits == 0) {
+                return false;
+            }
+        }
+        if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+            ++i;
+            bool expNegative = false;
+            if (i < token.size() && (token[i] == '+' || token[i] == '-')) {
+                expNegative = token[i] == '-';
+                ++i;
+            }
+            long expValue = 0;
+            std::size_t expDigits = 0;
+            while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+                if (expValue < 100000) {
+                    expValue = expValue * 10 + (token[i] - '0');
+                }
+                ++expDigits;
+                ++i;
+            }
+            if (expDigits == 0) {
+                return false;
+            }
+            exponent += expNegative ? -expValue : expValue;
+        }
+        if (i != token.size()) {
+            return false;
+        }
+        // Scale by 10^exponent. The exponent is clamped so absurd
+        // inputs (1e999999) saturate to inf/0, which the core then
+        // clamps (strictness) or the integer conversion clamps.
+        double result = mantissa;
+        if (exponent > 308) {
+            result = HUGE_VAL;
+        } else if (exponent < -308) {
+            result = 0.0;
+        } else if (exponent != 0) {
+            result = mantissa * std::pow(10.0, static_cast<double>(exponent));
+        }
+        value = negative ? -result : result;
+        return true;
+    }
+
+    // Parse a JSON number as an integer: fractional values truncate
+    // toward zero; magnitude clamps to +-1e9 (limits/filters beyond
+    // that are meaningless for a dictionary of this size).
+    bool parseInteger(long long& value) {
+        double number = 0.0;
+        if (!parseNumber(number)) {
+            return false;
+        }
+        if (!(number >= -1e9)) { // also catches NaN, though JSON has none
+            value = -1000000000LL;
+        } else if (number > 1e9) {
+            value = 1000000000LL;
+        } else {
+            value = static_cast<long long>(number);
+        }
+        return true;
+    }
+
+    // Parse {"word":"K AE1 T",...} into overrides. Values must be
+    // strings (ARPABET validity is the core's business, not the
+    // bridge's). Duplicate keys: last wins.
+    bool parseOverrides(versopad::Overrides& out) {
+        if (!consume('{')) {
+            return false;
+        }
+        if (consume('}')) {
+            return true;
+        }
+        while (true) {
+            std::string key;
+            std::string value;
+            if (!parseString(key) || !consume(':') ||
+                !parseString(value)) {
+                return false;
+            }
+            out[key] = value;
+            if (consume('}')) {
+                return true;
+            }
+            if (!consume(',')) {
+                return false;
+            }
+        }
+    }
+
     bool skipValue(int depth) {
         if (depth > 64) {
             return false;
@@ -373,8 +518,31 @@ class JsonReader {
     std::size_t pos_ = 0;
 };
 
-RequestParse extractRequestText(const std::string& input) {
-    RequestParse result;
+// Shared field handling for both requests. Returns false with
+// `error` set on malformed input. `handleField` returns false if
+// it does not recognize the key (caller then skips the value) —
+// implemented via the two request parsers below instead of a
+// callback to keep error messages specific.
+bool checkSchemaVersion(JsonReader& reader, const char* fn,
+                        std::string& error) {
+    double version = 0.0;
+    if (!reader.parseNumber(version) ||
+        !(version == 1.0 || version == 2.0)) {
+        error = std::string(fn) + ": unsupported schemaVersion";
+        return false;
+    }
+    return true;
+}
+
+struct AnalyzeRequest {
+    bool ok = false;
+    std::string text;
+    versopad::AnalyzeOptions options;
+    std::string error;
+};
+
+AnalyzeRequest parseAnalyzeRequest(const std::string& input) {
+    AnalyzeRequest result;
     JsonReader reader(input);
     if (reader.peekNonWhitespace() != '{') {
         // Tolerance: not a request object -> raw text to analyze.
@@ -399,12 +567,22 @@ RequestParse extractRequestText(const std::string& input) {
                     return result;
                 }
                 foundText = true;
-            } else if (key == "schemaVersion") {
-                std::string token;
-                if (!reader.parseNumberToken(token) ||
-                    !(token == "1" || token == "1.0")) {
+            } else if (key == "strictness") {
+                if (!reader.parseNumber(result.options.strictness)) {
                     result.error =
-                        "analyzeText: unsupported schemaVersion";
+                        "analyzeText: \"strictness\" must be a number";
+                    return result;
+                }
+            } else if (key == "overrides") {
+                if (!reader.parseOverrides(result.options.overrides)) {
+                    result.error =
+                        "analyzeText: \"overrides\" must be an object "
+                        "of word -> ARPABET strings";
+                    return result;
+                }
+            } else if (key == "schemaVersion") {
+                if (!checkSchemaVersion(reader, "analyzeText",
+                                        result.error)) {
                     return result;
                 }
             } else if (!reader.skipValue(0)) {
@@ -432,6 +610,104 @@ RequestParse extractRequestText(const std::string& input) {
     return result;
 }
 
+struct RhymeRequest {
+    bool ok = false;
+    std::string word;
+    versopad::RhymeSearchOptions options;
+    std::string error;
+};
+
+RhymeRequest parseRhymeRequest(const std::string& input) {
+    RhymeRequest result;
+    JsonReader reader(input);
+    if (reader.peekNonWhitespace() != '{') {
+        // Tolerance: not a request object -> raw query word.
+        result.ok = true;
+        result.word = input;
+        return result;
+    }
+
+    reader.consume('{');
+    bool foundWord = false;
+    if (!reader.consume('}')) {
+        while (true) {
+            std::string key;
+            if (!reader.parseString(key) || !reader.consume(':')) {
+                result.error = "rhymeSearch: malformed request JSON";
+                return result;
+            }
+            long long integer = 0;
+            if (key == "word") {
+                if (!reader.parseString(result.word)) {
+                    result.error =
+                        "rhymeSearch: request \"word\" must be a string";
+                    return result;
+                }
+                foundWord = true;
+            } else if (key == "strictness") {
+                if (!reader.parseNumber(result.options.strictness)) {
+                    result.error =
+                        "rhymeSearch: \"strictness\" must be a number";
+                    return result;
+                }
+            } else if (key == "limit") {
+                if (!reader.parseInteger(result.options.limit)) {
+                    result.error = "rhymeSearch: \"limit\" must be a number";
+                    return result;
+                }
+            } else if (key == "minSyllables" || key == "maxSyllables" ||
+                       key == "minLength" || key == "maxLength") {
+                if (!reader.parseInteger(integer)) {
+                    result.error =
+                        "rhymeSearch: \"" + key + "\" must be a number";
+                    return result;
+                }
+                if (key == "minSyllables") {
+                    result.options.minSyllables = integer;
+                } else if (key == "maxSyllables") {
+                    result.options.maxSyllables = integer;
+                } else if (key == "minLength") {
+                    result.options.minLength = integer;
+                } else {
+                    result.options.maxLength = integer;
+                }
+            } else if (key == "overrides") {
+                if (!reader.parseOverrides(result.options.overrides)) {
+                    result.error =
+                        "rhymeSearch: \"overrides\" must be an object "
+                        "of word -> ARPABET strings";
+                    return result;
+                }
+            } else if (key == "schemaVersion") {
+                if (!checkSchemaVersion(reader, "rhymeSearch",
+                                        result.error)) {
+                    return result;
+                }
+            } else if (!reader.skipValue(0)) {
+                result.error = "rhymeSearch: malformed request JSON";
+                return result;
+            }
+            if (reader.consume('}')) {
+                break;
+            }
+            if (!reader.consume(',')) {
+                result.error = "rhymeSearch: malformed request JSON";
+                return result;
+            }
+        }
+    }
+    if (!reader.atEnd()) {
+        result.error = "rhymeSearch: trailing data after request JSON";
+        return result;
+    }
+    if (!foundWord) {
+        result.error = "rhymeSearch: request JSON missing \"word\"";
+        return result;
+    }
+    result.ok = true;
+    return result;
+}
+
 // Throw a Java exception; if the class cannot be found, an
 // exception is already pending and the caller just returns null.
 void throwJavaException(JNIEnv* env, const char* className,
@@ -443,42 +719,53 @@ void throwJavaException(JNIEnv* env, const char* className,
     }
 }
 
+// jstring -> UTF-8. Returns false only if GetStringChars failed
+// (OutOfMemoryError already pending).
+bool jstringToUtf8(JNIEnv* env, jstring value, std::string& out) {
+    const jsize length = env->GetStringLength(value);
+    const jchar* chars = env->GetStringChars(value, nullptr);
+    if (chars == nullptr) {
+        return false;
+    }
+    try {
+        out = utf16ToUtf8(chars, length);
+    } catch (...) {
+        env->ReleaseStringChars(value, chars);
+        throw;
+    }
+    env->ReleaseStringChars(value, chars);
+    return true;
+}
+
+jstring utf8ToJstring(JNIEnv* env, const std::string& utf8) {
+    const std::vector<jchar> utf16 = utf8ToUtf16(utf8);
+    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
+}
+
 } // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_coldakoda_versopad_NativeCore_analyzeText(JNIEnv* env,
                                                    jobject /*thiz*/,
-                                                   jstring text) {
-    if (text == nullptr) {
+                                                   jstring requestJson) {
+    if (requestJson == nullptr) {
         throwJavaException(env, "java/lang/IllegalArgumentException",
-                           "analyzeText: text must not be null");
+                           "analyzeText: request must not be null");
         return nullptr;
     }
     try {
-        const jsize length = env->GetStringLength(text);
-        const jchar* chars = env->GetStringChars(text, nullptr);
-        if (chars == nullptr) {
+        std::string utf8;
+        if (!jstringToUtf8(env, requestJson, utf8)) {
             return nullptr; // OutOfMemoryError already pending
         }
-        std::string utf8;
-        try {
-            utf8 = utf16ToUtf8(chars, length);
-        } catch (...) {
-            env->ReleaseStringChars(text, chars);
-            throw;
-        }
-        env->ReleaseStringChars(text, chars);
-
-        const RequestParse request = extractRequestText(utf8);
+        const AnalyzeRequest request = parseAnalyzeRequest(utf8);
         if (!request.ok) {
             throwJavaException(env, "java/lang/IllegalArgumentException",
                                request.error.c_str());
             return nullptr;
         }
-        const std::string json = versopad::analyzeTextJson(request.text);
-        const std::vector<jchar> utf16 = utf8ToUtf16(json);
-        return env->NewString(utf16.data(),
-                              static_cast<jsize>(utf16.size()));
+        return utf8ToJstring(
+            env, versopad::analyzeTextJsonV2(request.text, request.options));
     } catch (const std::exception& e) {
         throwJavaException(env, "java/lang/RuntimeException", e.what());
         return nullptr;
@@ -486,5 +773,94 @@ Java_com_coldakoda_versopad_NativeCore_analyzeText(JNIEnv* env,
         throwJavaException(env, "java/lang/RuntimeException",
                            "analyzeText: unknown native error");
         return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_coldakoda_versopad_NativeCore_rhymeSearch(JNIEnv* env,
+                                                   jobject /*thiz*/,
+                                                   jstring requestJson) {
+    if (requestJson == nullptr) {
+        throwJavaException(env, "java/lang/IllegalArgumentException",
+                           "rhymeSearch: request must not be null");
+        return nullptr;
+    }
+    try {
+        std::string utf8;
+        if (!jstringToUtf8(env, requestJson, utf8)) {
+            return nullptr;
+        }
+        const RhymeRequest request = parseRhymeRequest(utf8);
+        if (!request.ok) {
+            throwJavaException(env, "java/lang/IllegalArgumentException",
+                               request.error.c_str());
+            return nullptr;
+        }
+        return utf8ToJstring(
+            env, versopad::rhymeSearchJson(request.word, request.options));
+    } catch (const std::exception& e) {
+        throwJavaException(env, "java/lang/RuntimeException", e.what());
+        return nullptr;
+    } catch (...) {
+        throwJavaException(env, "java/lang/RuntimeException",
+                           "rhymeSearch: unknown native error");
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_coldakoda_versopad_NativeCore_nativeSetDictionary(
+    JNIEnv* env, jobject /*thiz*/, jbyteArray bytes) {
+    if (bytes == nullptr) {
+        throwJavaException(env, "java/lang/IllegalArgumentException",
+                           "nativeSetDictionary: bytes must not be null");
+        return JNI_FALSE;
+    }
+    try {
+        const jsize length = env->GetArrayLength(bytes);
+        std::string tsv;
+        tsv.resize(static_cast<std::size_t>(length));
+        if (length > 0) {
+            env->GetByteArrayRegion(
+                bytes, 0, length,
+                reinterpret_cast<jbyte*>(&tsv[0]));
+            if (env->ExceptionCheck()) {
+                return JNI_FALSE; // exception already pending
+            }
+        }
+        const versopad::DictionaryStats stats =
+            versopad::setDictionary(tsv);
+        return stats.loaded ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) {
+        throwJavaException(env, "java/lang/RuntimeException", e.what());
+        return JNI_FALSE;
+    } catch (...) {
+        throwJavaException(env, "java/lang/RuntimeException",
+                           "nativeSetDictionary: unknown native error");
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_coldakoda_versopad_NativeCore_validatePronunciation(
+    JNIEnv* env, jobject /*thiz*/, jstring phonemes) {
+    if (phonemes == nullptr) {
+        throwJavaException(env, "java/lang/IllegalArgumentException",
+                           "validatePronunciation: phonemes must not be null");
+        return JNI_FALSE;
+    }
+    try {
+        std::string utf8;
+        if (!jstringToUtf8(env, phonemes, utf8)) {
+            return JNI_FALSE;
+        }
+        return versopad::isValidPronunciation(utf8) ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) {
+        throwJavaException(env, "java/lang/RuntimeException", e.what());
+        return JNI_FALSE;
+    } catch (...) {
+        throwJavaException(env, "java/lang/RuntimeException",
+                           "validatePronunciation: unknown native error");
+        return JNI_FALSE;
     }
 }

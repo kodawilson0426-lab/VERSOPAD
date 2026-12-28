@@ -6,37 +6,66 @@ rhyme and flow analysis); novel, screenwriting, and journal workspaces
 follow in later milestones. Everything runs on-device: no account, no
 cloud, no network calls in the writing path, $0 stack.
 
-Package: `com.coldakoda.versopad` · Version: 0.1.0 (versionCode 1) ·
+Package: `com.coldakoda.versopad` · Version: 0.2.0 (versionCode 2) ·
 minSdk 26 (Android 8+) · target/compile SDK 37 · Reference device:
 Galaxy Note10+ (Android 12).
 
 Governing documents: `docs/REVISED-PLAN-2026-12-28.md` (plan and
-milestones M0–M9), `docs/CONTRACT.md` (shared hybrid contract v1),
+milestones M0–M9), `docs/CONTRACT.md` (shared hybrid contract; M1
+addendum = contract v2),
 `STATE.md` (current status), `ARCHITECTURE.md`, `CONTEXT.md` (decisions),
 `LICENSES.md` (dependency licenses and attribution).
 
-## M0 scope — honestly
+## M1 scope — rap vertical slice (0.2.0)
 
-M0 is a toolchain + installable-proof milestone. It proves the hybrid
-seam end to end in one debug APK:
+M1 builds the rap/lyric slice on the M0 hybrid foundation:
 
-- Library + editor screens (original TypeScript/React UI on ProseMirror
-  primitives — no Tiptap, no Tailwind/shadcn/Lucide, no external assets).
-- Documents saved to native SQLite through our own Kotlin Capacitor
-  plugin (`VersoPadNative`), with autosave. The M0 acceptance test:
-  type, kill the app, reopen, text is still there.
-- One C++ native analysis call (line/word/character counts and
-  *estimated* syllables per line) round-tripping through JNI, with a
-  Python reference implementation and golden test vectors that must
-  agree exactly.
-- Debug signing only. No release keystore yet.
+- **Song sections:** documents are made of sections (verse, hook,
+  chorus, bridge, intro, outro, adlibs, notes) with labels, section
+  spines/chips in the UI, add/reorder/relabel, and bar (line) numbering.
+  M0 documents migrate automatically (wrapped in one "Verse 1" section);
+  old documents still open. Section labels are structure, not lyric
+  text, so they never pollute syllable/bar counts.
+- **CMUdict rhyme/syllable/stress engine (C++ core):** dictionary-backed
+  syllables and stress per line, end-word rhyme groups colored by rhyme
+  family, rhyme kinds (perfect / multisyllabic / slant / assonance) and
+  a strictness control (see `CONTEXT.md` for the exact semantics).
+  Unknown words fall back to the M0 heuristic and are labeled
+  *estimated* — never presented as dictionary fact. User pronunciation
+  overrides win over the dictionary.
+- **Word Lab v1:** rhyme search over the bundled dictionary (strictness,
+  syllable/length filters), saved words, and pronunciation overrides.
+  Honest limits: an unknown query word with no override returns no
+  results (no guessing); in browser-dev fallback mode (no native
+  engine) rhyme search reports `dictionaryLoaded: false` and returns
+  empty results.
+- **Export / import:** TXT (`[Verse]` label lines), Markdown
+  (`## [Verse] label` headings, sections preserved), and JSON backup
+  (exact round-trip), shared via the Android share sheet and imported
+  via the system file picker. Import always creates new documents; it
+  never overwrites existing ones.
+- **Design:** graphite/amber identity continued from M0, plus section
+  spines, rhyme-family colors, and stage-light focus mode (current
+  section/line lit, rest dimmed) per `docs/RESEARCH-UI-UX.md`. The
+  three-concept rap-canvas choice is deferred to Jane; this direction
+  is reversible (see `CONTEXT.md`).
+- Documents in native SQLite through our own Kotlin Capacitor plugin
+  (`VersoPadNative`), autosave, no account/cloud/network in the writing
+  path. Debug signing only; no release keystore yet.
 
-M0 is **not** the rap vertical slice. Sections/bar numbering, the
-CMUdict-backed rhyme engine, Word Lab, music tools, novel/screenwriting/
-journal workspaces, and export formats are M1 and later (see the plan).
-The syllable count in M0 is a deterministic heuristic and is labeled
-"estimated" in the UI; it is replaced by the dictionary-backed engine
-in M1.
+Not in M1: music tools / performance strip (M3), novel (M4),
+screenwriting (M5), journal + encryption (M6), DOCX/PDF export (M8),
+signed release (M9). See the plan for the full milestone map.
+
+### M0 (0.1.0) — what it proved
+
+M0 was the toolchain + installable-proof milestone: library + editor on
+ProseMirror primitives (no Tiptap/Tailwind/shadcn/Lucide, no external
+assets), SQLite autosave through the Kotlin plugin, and one C++
+analysis call over JNI (counts + heuristic *estimated* syllables) with a
+Python reference and golden vectors in exact agreement. M1 keeps that
+seam and replaces the heuristic-first analysis with the dictionary
+engine above (heuristic remains only as the labeled fallback).
 
 ## Toolchain
 
@@ -83,13 +112,43 @@ cd android
 ./gradlew assembleDebug
 ```
 
+### Pronunciation dictionary asset (M1)
+
+The rhyme engine's dictionary ships inside the APK as
+`android/app/src/main/assets/cmudict.tsv` (UTF-8, one
+`word<TAB>PHONEME PHONEME...` ARPABET line per pronunciation, lowercase
+words, alternate pronunciations as repeated lines, sorted — format in
+`docs/CONTRACT.md` M1 addendum). It is compiled from CMUdict by our own
+tooling (`reference/cmudict_compile.py`); see `LICENSES.md` for the
+dictionary license/attribution and `docs/lanes/L1-dictionary.md` for
+source evidence. Regenerate it (only when the source data or format
+changes — the compiled asset is committed, normal builds don't need
+this):
+
+```bash
+cd ~/workspace/universal-creative-writing-studio
+python3 reference/cmudict_compile.py          # download/cache + compile + validate
+python3 reference/cmudict_compile.py --offline # cache only, no network
+python3 reference/cmudict_compile.py --check   # validate existing TSV only
+# then rebuild so the asset is packaged:
+npm run build && npx cap sync android
+cd android && ./gradlew assembleDebug
+```
+
+There is no APK size limit (Jane, 2026-12-28): the full dictionary is
+bundled, never trimmed to hit a size target. If the asset is missing or
+invalid at runtime the engine degrades honestly —
+`dictionaryLoaded: false`, M0 heuristic fallback, results labeled
+estimated — instead of crashing.
+
 Notes:
 
-- The `android/` project is generated once with `npx cap add android`
-  (coordinator-owned at integration); after that, `cap sync` is the
-  routine step. Native Kotlin sources live in `native/kotlin/` and the
-  C++ core in `native/cpp/`; integration wires them into `android/`
-  (see `docs/lanes/L5-kotlin.md` and `docs/lanes/L6-cpp.md`).
+- The `android/` project was generated once with `npx cap add android`
+  (M0 integration); after that, `cap sync` is the routine step. Native
+  Kotlin sources live in `native/kotlin/` (kept identical to the
+  integrated copies under `android/app/src/main/java/`) and the C++
+  core in `native/cpp/` (see `docs/lanes/L5-kotlin*.md`,
+  `docs/lanes/L2-cpp-rhyme.md` / `L6-cpp.md`).
 - In this workspace the Gradle wrapper download may be blocked by the
   egress proxy (known quirk from the TV launcher project, `~/AGENTS.md`).
   If `./gradlew` cannot fetch its distribution, use a directly installed
@@ -114,9 +173,17 @@ scripts/verify-apk.sh android/app/build/outputs/apk/debug/app-debug.apk
 
 This checks the signature (`apksigner verify --verbose`), alignment
 (`zipalign -c -v 4`), and badging (`aapt2 dump badging`): package
-`com.coldakoda.versopad`, versionName `0.1.0`, sdkVersion `26`,
-targetSdkVersion `37`. It prints a PASS/FAIL summary and exits non-zero
-on any failure.
+`com.coldakoda.versopad`, versionName `0.2.0`, versionCode `2`,
+sdkVersion `26`, targetSdkVersion `37` (8 checks). Expected values are
+parameterized via environment variables, so an older APK can be checked
+without editing the script:
+
+```bash
+VERSOPAD_EXPECTED_VERSION_NAME=0.1.0 VERSOPAD_EXPECTED_VERSION_CODE=1 \
+  scripts/verify-apk.sh releases/VersoPad-0.1.0-debug.apk
+```
+
+It prints a PASS/FAIL summary and exits non-zero on any failure.
 
 Install on a connected device (USB debugging on):
 
@@ -135,25 +202,27 @@ not a release build, and not signed with the eventual release keystore.
 ├── README.md / ARCHITECTURE.md / CONTEXT.md / CHANGELOG.md / LICENSES.md
 ├── STATE.md                  # current status (coordinator-owned)
 ├── docs/
-│   ├── CONTRACT.md           # shared hybrid contract v1 (coordinator-owned)
+│   ├── CONTRACT.md           # shared hybrid contract + M1 addendum (coordinator-owned)
 │   ├── REVISED-PLAN-2026-12-28.md
 │   ├── INSPECTION-2026-12-28.md
 │   └── lanes/                # per-lane reports (L1–L8)
 ├── index.html, vite.config.ts, tsconfig.json, capacitor.config.ts
-├── package.json              # versopad 0.1.0; Capacitor 9.2.1, React, ProseMirror
+├── package.json              # versopad 0.2.0; Capacitor 9.2.1, React, ProseMirror
 ├── src/
-│   ├── contract.ts           # TS types for contract v1 (coordinator-owned)
+│   ├── contract.ts           # TS types for the contract (coordinator-owned)
 │   ├── main.tsx, vite-env.d.ts
-│   ├── App.tsx, design/, screens/, components/, icons.tsx   # UI (Lane 3)
-│   ├── editor/               # ProseMirror schema/component/autosave (Lane 4)
-│   └── native/bridge.ts      # typed bridge to VersoPadNative (Lane 5)
+│   ├── App.tsx, design/, screens/, components/, icons.tsx   # UI
+│   ├── editor/               # ProseMirror sections/editor/autosave
+│   ├── export/               # TXT/Markdown/JSON serialize + import parse (M1)
+│   └── native/bridge.ts      # typed bridge to VersoPadNative
 ├── native/
 │   ├── kotlin/com/coldakoda/versopad/   # plugin + SQLite helper (Lane 5)
-│   └── cpp/                  # analysis core + JNI + CMake (Lane 6)
-├── reference/                # Python reference + golden vectors (Lane 7)
+│   └── cpp/                  # rhyme/syllable/stress core + JNI + CMake
+├── reference/                # Python reference, golden vectors, cmudict_compile.py
 ├── tests/                    # TS unit tests (Lane 7)
 ├── scripts/verify-apk.sh     # APK QA checks (Lane 8)
-└── android/                  # generated by `cap add android` at integration
+└── android/                  # Capacitor Android project (cap add, M0)
+    └── app/src/main/assets/cmudict.tsv   # bundled pronunciation dictionary (M1)
 ```
 
 See `ARCHITECTURE.md` for how the layers fit together and who owns what.

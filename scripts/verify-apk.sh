@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# verify-apk.sh — VersoPad M0 APK QA checks.
+# verify-apk.sh — VersoPad APK QA checks (M1: expects 0.2.0 / versionCode 2 by default).
 #
 # Usage: scripts/verify-apk.sh <path-to.apk>
 #
@@ -10,17 +10,23 @@
 #   2. zipalign -c -v 4
 #   3. aapt2 dump badging, asserting:
 #        package name       com.coldakoda.versopad
-#        versionName        0.1.0
-#        sdkVersion         26
-#        targetSdkVersion   37
+#        versionName        0.2.0   (override: VERSOPAD_EXPECTED_VERSION_NAME)
+#        versionCode        2       (override: VERSOPAD_EXPECTED_VERSION_CODE)
+#        sdkVersion         26        (override: VERSOPAD_EXPECTED_SDK_VERSION)
+#        targetSdkVersion   37        (override: VERSOPAD_EXPECTED_TARGET_SDK_VERSION)
+# Expected values are parameterized so older/newer APKs can be checked
+# without editing this script, e.g.:
+#   VERSOPAD_EXPECTED_VERSION_NAME=0.1.0 VERSOPAD_EXPECTED_VERSION_CODE=1 \
+#     scripts/verify-apk.sh releases/VersoPad-0.1.0-debug.apk
 # Prints a PASS/FAIL summary. Exit 0 = all checks pass,
 # 1 = a check failed, 2 = usage / environment error.
 set -u
 
-EXPECTED_PACKAGE="com.coldakoda.versopad"
-EXPECTED_VERSION_NAME="0.1.0"
-EXPECTED_SDK_VERSION="26"
-EXPECTED_TARGET_SDK_VERSION="37"
+EXPECTED_PACKAGE="${VERSOPAD_EXPECTED_PACKAGE:-com.coldakoda.versopad}"
+EXPECTED_VERSION_NAME="${VERSOPAD_EXPECTED_VERSION_NAME:-0.2.0}"
+EXPECTED_VERSION_CODE="${VERSOPAD_EXPECTED_VERSION_CODE:-2}"
+EXPECTED_SDK_VERSION="${VERSOPAD_EXPECTED_SDK_VERSION:-26}"
+EXPECTED_TARGET_SDK_VERSION="${VERSOPAD_EXPECTED_TARGET_SDK_VERSION:-37}"
 
 failures=0
 checks=0
@@ -109,9 +115,10 @@ if [ "$AAPT2_STATUS" -ne 0 ]; then
 else
   pass "aapt2 dump badging"
 
-  # package: name='com.coldakoda.versopad' versionCode='1' versionName='0.1.0' ...
+  # package: name='com.coldakoda.versopad' versionCode='2' versionName='0.2.0' ...
   PACKAGE_NAME="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
   VERSION_NAME="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+  VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
   # minSdkVersion:'26'  /  targetSdkVersion:'37'
   SDK_VERSION="$(printf '%s\n' "$BADGING" | sed -n "s/^minSdkVersion:'\([^']*\)'.*/\1/p" | head -n 1)"
   TARGET_SDK_VERSION="$(printf '%s\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -n 1)"
@@ -126,6 +133,12 @@ else
     pass "versionName is $EXPECTED_VERSION_NAME"
   else
     fail "versionName is '${VERSION_NAME:-<missing>}', expected $EXPECTED_VERSION_NAME"
+  fi
+
+  if [ "$VERSION_CODE" = "$EXPECTED_VERSION_CODE" ]; then
+    pass "versionCode is $EXPECTED_VERSION_CODE"
+  else
+    fail "versionCode is '${VERSION_CODE:-<missing>}', expected $EXPECTED_VERSION_CODE"
   fi
 
   if [ "$SDK_VERSION" = "$EXPECTED_SDK_VERSION" ]; then

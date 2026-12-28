@@ -4,76 +4,75 @@
 // Pure functions over the serialized JSON shape — no ProseMirror import —
 // so they are trivially unit-testable and safe to call anywhere.
 //
-// Semantics:
-// - Blocks (paragraph, heading) are joined by "\n".
-// - hard_break inside a block becomes "\n".
+// M1 semantics (schema v2 sections; M0 docs migrate on read):
+// - bodyText is lyric lines only: section labels are NOT included.
+// - Blocks (paragraph, heading) inside a section are joined by "\n";
+//   hard_break inside a block also becomes "\n".
+// - Sections are separated by exactly one blank line ("\n\n" join).
 // - Marks (strong/em) contribute no characters.
-// - An empty document (one empty paragraph) is "".
+// - An empty document (one empty section/paragraph) is "".
 // - A trailing empty paragraph yields a trailing "\n" (round-trips with
 //   textToDocJson; the analysis contract ignores a trailing newline).
 // - Invalid JSON / non-doc root -> "" (never throws).
+// getSections() startLine/lineCount index into this exact text.
 
-interface JsonNode {
-  type?: unknown;
-  text?: unknown;
-  content?: unknown;
-}
+import { emptyDocObject, normalizeDocObject } from "./sections";
+import type { BlockJson, DocJson } from "./sections";
 
-function isRecord(value: unknown): value is JsonNode {
-  return typeof value === "object" && value !== null;
-}
+export { getSections, sectionsFromDocObject } from "./sections";
 
-/** Serialized empty document: one empty paragraph. */
+/** Serialized empty v2 document: one Verse 1 section, one empty paragraph. */
 export function emptyDocJson(): string {
-  return JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] });
+  return JSON.stringify(emptyDocObject());
 }
 
 /**
- * Build a document from plain text: each "\n"-separated line becomes a
- * paragraph. CRLF/CR are normalized to "\n". Empty text -> empty document.
- * Note plain text carries no heading/mark information, so this always
- * produces paragraphs; it is for imports/seeding, not for round-tripping
- * formatted docs (store bodyJson for that).
+ * Build a v2 document from plain text: one Verse 1 section, each
+ * "\n"-separated line a paragraph. CRLF/CR normalize to "\n". Empty text
+ * -> empty document. Plain text carries no section/mark information, so
+ * this is for imports/seeding, not round-tripping formatted docs (store
+ * bodyJson for that). docJsonToText(textToDocJson(text)) === text.
  */
 export function textToDocJson(text: string): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const content = lines.map((line) =>
-    line === ""
-      ? { type: "paragraph" }
-      : { type: "paragraph", content: [{ type: "text", text: line }] },
-  );
-  return JSON.stringify({ type: "doc", content });
+  const doc: DocJson = {
+    type: "doc",
+    content: [
+      {
+        type: "section",
+        attrs: { id: "section-1", kind: "verse", label: "Verse 1" },
+        content: lines.map((line) =>
+          line === ""
+            ? { type: "paragraph" as const }
+            : {
+                type: "paragraph" as const,
+                content: [{ type: "text" as const, text: line }],
+              },
+        ),
+      },
+    ],
+  };
+  return JSON.stringify(doc);
 }
 
-function inlineText(node: JsonNode): string {
-  if (node.type === "text") {
-    return typeof node.text === "string" ? node.text : "";
-  }
-  if (node.type === "hard_break") {
-    return "\n";
-  }
-  // Unknown inline wrapper: extract whatever text it contains rather than
-  // dropping user words on the floor.
-  if (Array.isArray(node.content)) {
-    return node.content
-      .map((child) => (isRecord(child) ? inlineText(child) : ""))
-      .join("");
-  }
-  return "";
+function blockText(block: BlockJson): string {
+  return (block.content ?? [])
+    .map((inline) => (inline.type === "hard_break" ? "\n" : (inline.text ?? "")))
+    .join("");
 }
 
 /**
  * Extract plain text from an already-parsed doc object (e.g. the result of
  * `state.doc.toJSON()` in the editor, avoiding a stringify/parse round
- * trip). Unknown block types still contribute their inline text.
+ * trip). M0 and v2 shapes both work; unknown wrappers still contribute
+ * their text rather than dropping user words.
  */
 export function docObjectToText(doc: unknown): string {
-  if (!isRecord(doc) || doc.type !== "doc" || !Array.isArray(doc.content)) {
-    return "";
-  }
-  return doc.content
-    .map((block) => (isRecord(block) ? inlineText(block) : ""))
-    .join("\n");
+  const normalized = normalizeDocObject(doc);
+  if (!normalized) return "";
+  return normalized.content
+    .map((section) => section.content.map(blockText).join("\n"))
+    .join("\n\n");
 }
 
 /** Extract plain text (bodyText) from serialized bodyJson. Never throws. */

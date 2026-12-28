@@ -1,7 +1,8 @@
 # VersoPad Architecture
 
 VersoPad is a hybrid Android app: four layers, one shared versioned JSON
-contract (`docs/CONTRACT.md`, contract v1), wrapped with Capacitor 9.2.1
+contract (`docs/CONTRACT.md`; v1 at M0, M1 addendum = contract v2),
+wrapped with Capacitor 9.2.1
 into a real APK (`com.coldakoda.versopad`, minSdk 26, target SDK 37).
 The hybrid seam is proven in M0, not bolted on later. Plan:
 `docs/REVISED-PLAN-2026-12-28.md` §8–§9.
@@ -12,10 +13,14 @@ The hybrid seam is proven in M0, not bolted on later. Plan:
 
 App shell and everything that must be truly native: the
 `VersoPadNative` Capacitor plugin, native SQLite storage using our own
-schema, and (in later milestones) Android Keystore encryption, file
-picker/share, audio recording/playback, back button/keyboard/haptics,
-S Pen. Storage is native SQLite behind the bridge adapter interface —
-chosen over Dexie/IndexedDB for archive reliability (see `CONTEXT.md`).
+schema, and (in later milestones) Android Keystore encryption, audio
+recording/playback, back button/keyboard/haptics, S Pen. Storage is
+native SQLite behind the bridge adapter interface — chosen over
+Dexie/IndexedDB for archive reliability (see `CONTEXT.md`). M1 adds:
+additive SQLite tables for pronunciation overrides and saved words,
+share-sheet export (`ACTION_SEND`), file-picker import
+(`ACTION_OPEN_DOCUMENT`), and lazy loading of the bundled dictionary
+asset (`assets/cmudict.tsv`, read once, bytes passed to the C++ core).
 
 ### TypeScript + React (web layer in the APK) — `src/`
 
@@ -30,17 +35,20 @@ browser development (not a mock).
 
 ### C++ (NDK native core) — `native/cpp/`
 
-Deterministic analysis engine: in M0, line/word/character counts and
-estimated syllables; from M1, the phonetic/rhyme/syllable/stress/flow
-engine, plus search indexing and version diff later. Narrow JNI boundary
+Deterministic analysis engine: M0 shipped line/word/character counts
+and estimated syllables; M1 is the phonetic engine — dictionary-backed
+syllables/stress, end-word rhyme grouping (perfect / multisyllabic /
+slant / assonance, strictness-gated), and rhyme search for Word Lab —
+plus search indexing and version diff later. Narrow JNI boundary
 (documents/text in, analysis out) via our own Capacitor plugin path, to
 contain build/debug cost. Analysis never runs on the typing path in the
 UI; calls are debounced off the keystroke path.
 
 ### Python (reference, not shipped) — `reference/`
 
-Algorithm research, dictionary compiler (M1), golden test-vector
-generation, metrics. The Python reference implements the same contract
+Algorithm research, the CMUdict dictionary compiler
+(`reference/cmudict_compile.py`, M1), golden test-vector generation,
+metrics. The Python reference implements the same contract
 as the C++ core and must produce identical results; shared golden
 vectors pin both implementations (and the TS tests) to the same numbers.
 
@@ -72,6 +80,59 @@ Full text: `docs/CONTRACT.md`; TS types: `src/contract.ts`.
   heuristic with the CMUdict-backed engine while keeping the contract
   shape.
 
+## M1 contract v2 (sections, rhyme engine, dictionary, Word Lab, export)
+
+Full text: `docs/CONTRACT.md` M1 addendum. Storage `schemaVersion`
+stays 1; the changes are additive.
+
+- **Sections:** the ProseMirror doc is now `section+`; each section
+  node carries `{id, kind, label}` with kind one of verse / hook /
+  chorus / bridge / intro / outro / adlibs / notes, containing
+  paragraph/heading blocks. M0 documents (top-level blocks) migrate on
+  load by wrapping in one `{kind:"verse", label:"Verse 1"}` section;
+  migration never throws. `bodyText` is lyric lines only — paragraphs
+  joined by `\n`, sections separated by one blank line, labels excluded
+  — so analysis and bar counts stay clean. Export reads sections from
+  `bodyJson`. Editor handle: add/move/relabel sections, scroll-to,
+  undo/redo, find/replace; per-line rhyme groups and focus mode are
+  passed in as props.
+- **Dictionary asset:** `android/app/src/main/assets/cmudict.tsv` —
+  UTF-8 `word<TAB>ARPABET phonemes with stress digits`, lowercase,
+  alternate pronunciations as repeated lines, sorted; compiled by
+  `reference/cmudict_compile.py` from CMUdict (license/attribution in
+  `LICENSES.md`). No size limit: the full dictionary bundles. Kotlin
+  reads it once and passes bytes to C++ `setDictionary`; absent/invalid
+  data yields `dictionaryLoaded: false` plus the labeled M0 heuristic
+  fallback — never a crash.
+- **Analysis v2:** `analyzeText({text, strictness?, overrides?})`
+  (strictness default 0.7). Result `schemaVersion: 2` adds
+  `dictionaryLoaded` and `rhymeGroupCount`; each line adds `endWord`,
+  `stress` (digit per syllable; unknown words get 0s), `estimated`
+  (true if any word fell back to the heuristic), `rhymeGroup`, and
+  `rhymeKind`. Rhyme tail = phonemes from the last primary-stressed
+  vowel (else last vowel) to the end. Perfect: tails identical;
+  multisyllabic: perfect across >1 vowel; slant: stressed vowel and
+  final consonant match but tails differ; assonance: stressed vowel
+  only. Strictness gates kinds: ≥0.85 perfect/multisyllabic only,
+  ≥0.5 adds slant, <0.5 adds assonance. Groups form among line end
+  words, deterministic by first occurrence. Syllables/stress come from
+  the dictionary's first pronunciation; user overrides win.
+- **Word Lab / rhyme search:** `rhymeSearch({word, strictness?, limit?,
+  syllable/length filters, overrides?})` returns scored results
+  (perfect/multisyllabic 1, slant 0.75, assonance 0.55; sorted by score,
+  syllable closeness, then alphabetically), excluding the query word.
+  Unknown query word without an override returns `[]` — no guessing.
+  Bridge additions: pronunciation overrides and saved words (SQLite
+  tables `overrides`, `saved_words`; ARPABET validated on write),
+  `shareText`, `pickTextFile`. The TS localStorage fallback mirrors the
+  semantics; its rhyme search honestly returns
+  `dictionaryLoaded: false, results: []` (native engine required).
+- **Export/import (`src/export/`):** `serializeTxt` (`[Verse]` label
+  lines), `serializeMarkdown` (`## [Verse] label` headings, sections
+  preserved), `serializeJsonBackup` (exact), `parseImport` for
+  txt/markdown/json. Round-trip tested; import always creates new
+  documents, never overwrites.
+
 ## Data flow
 
 **Editing → autosave → SQLite**
@@ -93,13 +154,14 @@ because the archive is the SQLite row, not WebView state.
 **Text → C++ analysis → stats**
 
 ```text
-editor text (bodyText)
-  -> bridge.analyzeText({text})            (debounced)
-  -> VersoPadNative plugin (Kotlin)
-  -> JNI -> C++ analysis core (native/cpp/)
-  -> Analysis JSON (contract v1)
-  -> stats UI (counts; syllables labeled "estimated")
-Python reference (reference/) implements the same contract;
+editor text (bodyText; section labels excluded)
+  -> bridge.analyzeText({text, strictness, overrides})   (debounced)
+  -> VersoPadNative plugin (Kotlin; dictionary asset loaded once)
+  -> JNI -> C++ rhyme/syllable/stress core (native/cpp/)
+  -> Analysis JSON (contract v2: rhyme groups/kinds, stress, estimated)
+  -> rhyme-family colors + stats UI (estimated lines labeled)
+Word Lab -> bridge.rhymeSearch(...) -> same C++ dictionary engine.
+Python reference (reference/) implements the same semantics;
 golden vectors must match C++ and TS results exactly.
 ```
 
@@ -133,10 +195,21 @@ problem, Tier B is allowed and preferred over a worse reinvention.
 Icons are our own SVG set; every visual and sound in the APK is made for
 this product. The one stated exception is pronunciation data: CMUdict
 (~134k words) compiled by our Python tooling into our own compact format
-from M1, with our algorithms, grapheme-to-phoneme fallback, slang
-lexicon, and user overrides around it. No datasets ship in M0.
+from M1 (`assets/cmudict.tsv`), with our algorithms and user overrides
+around it; unknown words use the labeled heuristic fallback (a
+grapheme-to-phoneme/slang layer is future work, not M1). No datasets
+shipped in M0; CMUdict is the first, license recorded in `LICENSES.md`.
 
-## Module map and lane ownership (M0)
+## Module map and lane ownership (M1; M0 map in git history)
+
+M1 lanes (disjoint, contract addendum): L1 dictionary
+(`reference/cmudict_compile.py`, `assets/cmudict.tsv`), L2 C++ rhyme
+engine (`native/cpp/**` except tests), L3 UI, L4 editor/sections, L5
+Kotlin+bridge (canonical `native/kotlin/**` and integrated
+`android/app/src/main/java/**` kept identical), L6 export
+(`src/export/**`), L7 Python reference + tests, L8 docs/licenses/QA +
+version bump. Coordinator: contract, `src/contract.ts`, integration,
+build, push. The M0 ownership table below remains the path map.
 
 | Area | Paths | Owner |
 |---|---|---|
@@ -162,7 +235,10 @@ is updated by the coordinator after integration.
   when the recording milestone ships; files via Android's picker/share
   sheet, no broad storage permission.
 - Offline by construction: all assets and dictionaries bundled in the
-  APK; no network calls in the writing path.
+  APK; no network calls in the writing path. No APK size limit (Jane,
+  2026-12-28): bundle full datasets/models as needed, never strip a
+  feature for size; performance budgets below still hold — big is
+  fine, slow is not.
 - Performance budgets (measured on the Note10+, set before M1): cold
   start to editable < 2 s; typing never blocked by analysis; rhyme
   query < 100 ms after dictionary load; autosave off the typing path;

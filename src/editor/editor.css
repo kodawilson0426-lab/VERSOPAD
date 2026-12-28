@@ -1,17 +1,23 @@
 /*
- * VersoPad editor styles (lane 4). Original CSS.
+ * VersoPad editor styles (lane 4). Original CSS, no external assets.
  *
  * Consumes design tokens from lane 3 (src/design/**) when present; every
  * var has a fallback so the editor is correct standalone. Tokens consumed:
  *   --vp-color-text      body text
- *   --vp-color-muted     placeholder text
+ *   --vp-color-muted     placeholder / bar numbers
  *   --vp-color-accent    caret + selection
- *   --vp-color-border    (reserved for future blockquote/rule styling)
+ *   --vp-color-border    (reserved)
  *   --vp-color-surface   editor background (transparent if unset)
  *   --vp-font-body       font stack
  *   --vp-editor-font-size
  *   --vp-editor-line-height
  *   --vp-editor-max-width  reading column width
+ *
+ * M1 sections: spine color per kind + label chip are pure CSS keyed off
+ * the section node's data-kind/data-label (schema.ts toDOM). Bar numbers
+ * come from decoration data-bar attributes (decorations.ts). Rhyme
+ * highlights are .vp-rhyme--0..7 inline decorations; focus mode dims via
+ * .vp-section--dimmed. None of this is document content.
  */
 
 .vp-editor {
@@ -47,18 +53,86 @@
   color: var(--vp-color-surface, #fff8f0);
 }
 
-/* Placeholder: shown only while the doc is a single empty block.
-   The class + data-placeholder are set by Editor.tsx. */
+/* Placeholder: shown only while the doc is a single empty section.
+   The class + data-placeholder are set by Editor.tsx. It floats over the
+   first paragraph area, below the section label chip. */
 .vp-editor-surface.vp-editor--empty::before {
   content: attr(data-placeholder);
   float: left;
   height: 0;
+  margin-top: 2.1em;
+  margin-left: 3.4rem;
   color: var(--vp-color-muted, #8a8175);
   pointer-events: none;
 }
 
+/* ---------- Sections ---------- */
+
+.vp-section {
+  --vp-section-color: #b3541e;
+  position: relative;
+  margin: 0 0 1.6em;
+  /* Left gutter holds the spine + bar numbers. */
+  padding-left: 3.4rem;
+  border-left: 3px solid var(--vp-section-color);
+  transition: opacity 180ms ease;
+}
+
+.vp-section[data-kind="verse"] { --vp-section-color: #b3541e; }
+.vp-section[data-kind="hook"] { --vp-section-color: #c2185b; }
+.vp-section[data-kind="chorus"] { --vp-section-color: #7b1fa2; }
+.vp-section[data-kind="bridge"] { --vp-section-color: #1565c0; }
+.vp-section[data-kind="intro"] { --vp-section-color: #2e7d32; }
+.vp-section[data-kind="outro"] { --vp-section-color: #00695c; }
+.vp-section[data-kind="adlibs"] { --vp-section-color: #ef6c00; }
+.vp-section[data-kind="notes"] { --vp-section-color: #616161; }
+
+/* Label chip: presentation only (attr), never editable text/bodyText. */
+.vp-section::before {
+  content: attr(data-label);
+  display: inline-block;
+  margin: 0 0 0.55em -0.15rem;
+  padding: 0.08em 0.6em;
+  border: 1px solid var(--vp-section-color);
+  border-radius: 999px;
+  color: var(--vp-section-color);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: 0.68em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Focus mode (decorations.ts): dim non-current sections. */
+.vp-section--dimmed {
+  opacity: 0.32;
+}
+
+/* ---------- Blocks / bar gutter ---------- */
+
 .vp-editor-surface p {
-  margin: 0 0 0.9em;
+  position: relative;
+  margin: 0 0 0.45em;
+  min-height: 1em;
+}
+
+/* Bar number in the gutter (data-bar from decorations.ts; non-empty
+   paragraphs only, counting per section). */
+.vp-editor-surface p.vp-bar-line::before {
+  content: attr(data-bar);
+  position: absolute;
+  left: -3.1rem;
+  width: 2.2rem;
+  text-align: right;
+  color: var(--vp-color-muted, #8a8175);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: 0.72em;
+  line-height: inherit;
+  user-select: none;
+  pointer-events: none;
 }
 
 .vp-editor-surface h1,
@@ -66,29 +140,34 @@
 .vp-editor-surface h3 {
   font-weight: 700;
   line-height: 1.25;
-  margin: 1.4em 0 0.6em;
+  margin: 1em 0 0.5em;
 }
 
-.vp-editor-surface h1 {
-  font-size: 1.9em;
-}
-
-.vp-editor-surface h2 {
-  font-size: 1.5em;
-}
-
-.vp-editor-surface h3 {
-  font-size: 1.2em;
-}
+.vp-editor-surface h1 { font-size: 1.9em; }
+.vp-editor-surface h2 { font-size: 1.5em; }
+.vp-editor-surface h3 { font-size: 1.2em; }
 
 .vp-editor-surface > :first-child {
   margin-top: 0;
 }
 
-.vp-editor-surface strong {
-  font-weight: 700;
+.vp-editor-surface strong { font-weight: 700; }
+.vp-editor-surface em { font-style: italic; }
+
+/* ---------- Rhyme end-word highlights (palette of 8) ---------- */
+
+.vp-rhyme {
+  border-radius: 0.22em;
+  padding: 0 0.08em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
-.vp-editor-surface em {
-  font-style: italic;
-}
+.vp-rhyme--0 { background: rgba(255, 193, 7, 0.38); box-shadow: inset 0 -2px 0 #f9a825; }
+.vp-rhyme--1 { background: rgba(76, 175, 80, 0.32); box-shadow: inset 0 -2px 0 #2e7d32; }
+.vp-rhyme--2 { background: rgba(33, 150, 243, 0.3); box-shadow: inset 0 -2px 0 #1565c0; }
+.vp-rhyme--3 { background: rgba(233, 30, 99, 0.26); box-shadow: inset 0 -2px 0 #c2185b; }
+.vp-rhyme--4 { background: rgba(156, 39, 176, 0.26); box-shadow: inset 0 -2px 0 #7b1fa2; }
+.vp-rhyme--5 { background: rgba(255, 87, 34, 0.3); box-shadow: inset 0 -2px 0 #d84315; }
+.vp-rhyme--6 { background: rgba(0, 150, 136, 0.3); box-shadow: inset 0 -2px 0 #00695c; }
+.vp-rhyme--7 { background: rgba(121, 85, 72, 0.3); box-shadow: inset 0 -2px 0 #4e342e; }

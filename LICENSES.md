@@ -100,11 +100,22 @@ reference implementation only, not shipped).
 
 ## Datasets and assets
 
-- **No datasets in M0.** CMUdict pronunciation data is planned for M1,
-  compiled by our Python tooling into our own format; its license and
-  attribution must be recorded here at adoption, before it ships.
-  WordNet likewise if/when adopted. Hunspell dictionaries vary by
-  dictionary — check each before any adoption.
+- **CMUdict pronunciation dictionary (M1, ships in the APK).** Compiled
+  by our `reference/cmudict_compile.py` into our own asset format
+  (`android/app/src/main/assets/cmudict.tsv`: lowercase word + ARPABET
+  phonemes with stress digits). Our compiler code and format are
+  original (Tier A); the pronunciation data itself is the one stated
+  dataset exception (Tier B open dataset, plan §9).
+  License verified from source by Lane 1 (docs/lanes/L1-dictionary.md):
+  Copyright (C) 1993-2015 Carnegie Mellon University, BSD-2-Clause-style
+  grant (redistribution/use in source and binary forms permitted with
+  notice retention), source cmusphinx/cmudict pinned commit
+  74790861f652b15e4ac49015a90074ad62a27690. Full verbatim license text
+  ships in the APK at assets/cmudict-LICENSE.txt and in the lane doc.
+  135,164 entries / 126,052 unique words compiled into our TSV format.
+- **No other datasets.** WordNet likewise if/when adopted (license
+  recorded here first). Hunspell dictionaries vary by dictionary —
+  check each before any adoption.
 - **No external assets:** no stock images, icon packs, downloaded
   fonts, sound packs, templates, or outside sample text. Icons are our
   own SVG set; fonts are Android system fonts. Nothing to attribute.

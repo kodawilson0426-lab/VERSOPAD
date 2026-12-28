@@ -1,34 +1,85 @@
 // VersoEditor — original React editor layer on ProseMirror core primitives
 // (prosemirror-state/view/keymap/commands/history, Tier B). No Tiptap.
 //
-// Contract with the UI lane:
-// - `initialBodyJson` is read ONCE at mount. Later prop changes are ignored
-//   on purpose (re-applying them would clobber the cursor/selection).
-//   To open a different document, remount with a new React `key`
-//   (e.g. key={document.id}).
-// - `onChange` fires on every doc-changing transaction (no debounce here;
-//   the UI lane debounces autosave). It receives the serialized bodyJson
-//   and the derived bodyText, ready for saveDocument.
+// Contract with the UI lane (M1, docs/CONTRACT.md addendum):
+// - `initialBodyJson` is read ONCE at mount (M0 docs migrate to sections).
+//   Later prop changes are ignored on purpose (re-applying them would
+//   clobber the cursor/selection). To open a different document, remount
+//   with a new React `key` (e.g. key={document.id}).
+// - `onChange(bodyJson, bodyText, sections)` fires on every doc-changing
+//   transaction (no debounce here; the UI lane debounces autosave).
+//   bodyText excludes section labels; sections index into bodyText.
+// - `rhymeGroups` is per bodyText line (null = no group); the end word of
+//   grouped lines is highlighted. `focusMode` dims non-current sections.
+//   Both props are live: changing them re-decorates without touching the
+//   document or firing onChange.
+// - Imperative handle via ref: addSection / moveSection / setSectionKind /
+//   scrollToSection / undo / redo / findReplace (see VersoEditorHandle).
 // - Empty or invalid `initialBodyJson` starts an empty document; the
 //   editor never crashes on stored data (see docFromJson).
 
-import { useEffect, useRef } from "react";
-import { EditorState } from "prosemirror-state";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import {
+  EditorState,
+  Plugin,
+  Selection,
+  TextSelection,
+} from "prosemirror-state";
 import type { Command } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, setBlockType, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 
+import type { SectionInfo, SectionKind } from "../contract";
+import { decorationPlugin, decorationPluginKey } from "./decorations";
+import type { DecorationConfig } from "./decorations";
+import {
+  addSectionTransaction,
+  findReplaceTransaction,
+  findSection,
+  moveSectionTransaction,
+  repairSectionIdsTransaction,
+  setSectionKindTransaction,
+} from "./operations";
 import { docFromJson, versoSchema } from "./schema";
-import { docObjectToText } from "./text";
+import { docObjectToText, sectionsFromDocObject } from "./text";
 import "./editor.css";
 
 export interface VersoEditorProps {
   initialBodyJson: string;
-  onChange: (bodyJson: string, bodyText: string) => void;
+  onChange: (
+    bodyJson: string,
+    bodyText: string,
+    sections: SectionInfo[],
+  ) => void;
+  /** Per bodyText line; null = no rhyme group. Live-updatable. */
+  rhymeGroups?: (number | null)[];
+  /** Dim every section except the cursor's. Live-updatable. */
+  focusMode?: boolean;
   ariaLabel?: string;
   placeholder?: string;
+}
+
+export interface VersoEditorHandle {
+  /** Insert an empty section after the cursor's section; cursor moves in. */
+  addSection(kind: SectionKind): void;
+  /** Swap a section with its neighbour (no-op at the edges). */
+  moveSection(id: string, dir: -1 | 1): void;
+  /** Change kind; auto labels regenerate, custom labels are kept. */
+  setSectionKind(id: string, kind: SectionKind): void;
+  /** Move the cursor to the section start, focus, and scroll it into view. */
+  scrollToSection(id: string): void;
+  /** Returns false when there is nothing to undo. */
+  undo(): boolean;
+  /** Returns false when there is nothing to redo. */
+  redo(): boolean;
+  /**
+   * Plain-text, case-insensitive find/replace (all=false: first match
+   * only). Returns the number of replacements. See operations.ts for the
+   * exact semantics (marks, boundaries, newlines).
+   */
+  findReplace(query: string, replacement: string, all: boolean): number;
 }
 
 const insertHardBreak: Command = (state, dispatch) => {
@@ -42,25 +93,39 @@ const insertHardBreak: Command = (state, dispatch) => {
   return true;
 };
 
-function buildPlugins() {
+function buildPlugins(initialDecorations: DecorationConfig) {
   const { strong, em } = versoSchema.marks;
   const { paragraph, heading } = versoSchema.nodes;
   return [
     history(),
+    // Pasting a copied section duplicates its id; repair immediately so
+    // id-addressed handle methods always target one section.
+    new Plugin({
+      appendTransaction: (transactions, _oldState, newState) => {
+        if (!transactions.some((tr) => tr.docChanged)) return null;
+        const repair = repairSectionIdsTransaction(newState);
+        return repair?.setMeta("addToHistory", false) ?? null;
+      },
+    }),
+    decorationPlugin(initialDecorations),
     keymap({
       "Mod-z": undo,
       "Mod-y": redo,
       "Shift-Mod-z": redo,
       "Mod-b": toggleMark(strong),
       "Mod-i": toggleMark(em),
-      // No toolbar in M0, so headings are keyboard-driven. (Markdown-ish
-      // input rules would need prosemirror-inputrules, which is not an
-      // approved M0 dependency; keymap-only keeps the dep list tight.)
+      // Headings are keyboard-driven (no toolbar dependency in the editor;
+      // the UI lane drives sections through the handle).
       "Mod-Alt-0": setBlockType(paragraph),
       "Mod-Alt-1": setBlockType(heading, { level: 1 }),
       "Mod-Alt-2": setBlockType(heading, { level: 2 }),
       "Mod-Alt-3": setBlockType(heading, { level: 3 }),
       "Shift-Enter": insertHardBreak,
+      // Enter/Backspace/Delete fall through to baseKeymap: Enter splits
+      // the paragraph inside its section; Backspace at a section's first
+      // line joins into the previous section (merging if it was the only
+      // block); deleting everything leaves one section + paragraph
+      // (schema section+/block+ fitting). Verified headlessly, lane doc.
     }),
     keymap(baseKeymap),
   ];
@@ -68,67 +133,186 @@ function buildPlugins() {
 
 function isEmptyDoc(state: EditorState): boolean {
   const { doc } = state;
-  return doc.childCount === 1 && doc.firstChild?.content.size === 0;
+  const section = doc.firstChild;
+  return (
+    doc.childCount === 1 &&
+    section !== null &&
+    section.childCount === 1 &&
+    section.firstChild?.content.size === 0
+  );
 }
 
-export function VersoEditor({
-  initialBodyJson,
-  onChange,
-  ariaLabel,
-  placeholder = "Write the first bar…",
-}: VersoEditorProps) {
-  const mountRef = useRef<HTMLDivElement>(null);
-  // Latest callback without recreating the EditorView when the parent
-  // re-renders with a new closure.
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  });
-
-  useEffect(() => {
-    const mount = mountRef.current;
-    if (!mount) return;
-
-    const view = new EditorView(mount, {
-      state: EditorState.create({
-        schema: versoSchema,
-        doc: docFromJson(initialBodyJson),
-        plugins: buildPlugins(),
-      }),
-      // Android WebView keyboard behavior: sentence capitalization,
-      // autocorrect, and spellcheck on the editable surface.
-      attributes: {
-        class: "vp-editor-surface",
-        role: "textbox",
-        "aria-multiline": "true",
-        "aria-label": ariaLabel ?? "Document editor",
-        "data-placeholder": placeholder,
-        autocapitalize: "sentences",
-        autocorrect: "on",
-        spellcheck: "true",
-      },
-      dispatchTransaction(transaction) {
-        const nextState = view.state.apply(transaction);
-        view.updateState(nextState);
-        view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(nextState));
-        if (transaction.docChanged) {
-          const docJson = nextState.doc.toJSON() as unknown;
-          onChangeRef.current(
-            JSON.stringify(docJson),
-            docObjectToText(docJson),
-          );
-        }
-      },
+export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
+  function VersoEditor(
+    {
+      initialBodyJson,
+      onChange,
+      rhymeGroups,
+      focusMode = false,
+      ariaLabel,
+      placeholder = "Write the first bar…",
+    },
+    ref,
+  ) {
+    const mountRef = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    // Latest callback without recreating the EditorView when the parent
+    // re-renders with a new closure.
+    const onChangeRef = useRef(onChange);
+    useEffect(() => {
+      onChangeRef.current = onChange;
     });
-    view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(view.state));
+    // Initial decoration config is captured at mount; later prop changes
+    // are pushed through plugin meta by the effect below.
+    const initialDecorationsRef = useRef<DecorationConfig>({
+      rhymeGroups,
+      focusMode,
+    });
 
-    return () => {
-      view.destroy();
-    };
-    // Mount-once by design: initialBodyJson/ariaLabel/placeholder are
-    // initial values. Remount via `key` to open another document.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    useEffect(() => {
+      const mount = mountRef.current;
+      if (!mount) return;
 
-  return <div ref={mountRef} className="vp-editor" />;
-}
+      const view = new EditorView(mount, {
+        state: EditorState.create({
+          schema: versoSchema,
+          doc: docFromJson(initialBodyJson),
+          plugins: buildPlugins(initialDecorationsRef.current),
+        }),
+        // Android WebView keyboard behavior: sentence capitalization,
+        // autocorrect, and spellcheck on the editable surface.
+        attributes: {
+          class: "vp-editor-surface",
+          role: "textbox",
+          "aria-multiline": "true",
+          "aria-label": ariaLabel ?? "Document editor",
+          "data-placeholder": placeholder,
+          autocapitalize: "sentences",
+          autocorrect: "on",
+          spellcheck: "true",
+        },
+        dispatchTransaction(transaction) {
+          const nextState = view.state.apply(transaction);
+          view.updateState(nextState);
+          view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(nextState));
+          if (transaction.docChanged) {
+            const docJson = nextState.doc.toJSON() as unknown;
+            onChangeRef.current(
+              JSON.stringify(docJson),
+              docObjectToText(docJson),
+              sectionsFromDocObject(docJson),
+            );
+          }
+        },
+      });
+      viewRef.current = view;
+      view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(view.state));
+
+      return () => {
+        viewRef.current = null;
+        view.destroy();
+      };
+      // Mount-once by design: initialBodyJson/ariaLabel/placeholder are
+      // initial values. Remount via `key` to open another document.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Live decoration props: meta-only transaction, no doc change, no
+    // onChange, no history entry.
+    const decorationPropsRef = useRef({ rhymeGroups, focusMode });
+    useEffect(() => {
+      const prev = decorationPropsRef.current;
+      if (prev.rhymeGroups === rhymeGroups && prev.focusMode === focusMode) {
+        return;
+      }
+      decorationPropsRef.current = { rhymeGroups, focusMode };
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch(
+        view.state.tr.setMeta(decorationPluginKey, {
+          config: { rhymeGroups, focusMode } satisfies DecorationConfig,
+        }),
+      );
+    }, [rhymeGroups, focusMode]);
+
+    useImperativeHandle(
+      ref,
+      (): VersoEditorHandle => ({
+        addSection(kind) {
+          const view = viewRef.current;
+          if (!view) return;
+          view.dispatch(addSectionTransaction(view.state, kind));
+          view.focus();
+        },
+        moveSection(id, dir) {
+          const view = viewRef.current;
+          if (!view) return;
+          const tr = moveSectionTransaction(view.state, id, dir);
+          if (tr) view.dispatch(tr);
+        },
+        setSectionKind(id, kind) {
+          const view = viewRef.current;
+          if (!view) return;
+          const tr = setSectionKindTransaction(view.state, id, kind);
+          if (tr) view.dispatch(tr);
+        },
+        scrollToSection(id) {
+          const view = viewRef.current;
+          if (!view) return;
+          const range = findSection(view.state.doc, id);
+          if (!range) return;
+          // range.pos+2 = start of the section's first block content.
+          const target = Math.min(
+            range.pos + 2,
+            view.state.doc.content.size,
+          );
+          let selection: Selection;
+          try {
+            selection = TextSelection.create(view.state.doc, target);
+          } catch {
+            selection = Selection.near(view.state.doc.resolve(target));
+          }
+          view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+          view.focus();
+          // Belt-and-braces for WebView scroll containers PM can't see.
+          const escaped =
+            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+              ? CSS.escape(id)
+              : id.replace(/["\\]/g, "\\$&");
+          view.dom
+            .querySelector(`[data-section-id="${escaped}"]`)
+            ?.scrollIntoView({ block: "start", behavior: "smooth" });
+        },
+        undo() {
+          const view = viewRef.current;
+          if (!view) return false;
+          const done = undo(view.state, view.dispatch);
+          if (done) view.focus();
+          return done;
+        },
+        redo() {
+          const view = viewRef.current;
+          if (!view) return false;
+          const done = redo(view.state, view.dispatch);
+          if (done) view.focus();
+          return done;
+        },
+        findReplace(query, replacement, all) {
+          const view = viewRef.current;
+          if (!view) return 0;
+          const { transaction, count } = findReplaceTransaction(
+            view.state,
+            query,
+            replacement,
+            all,
+          );
+          if (transaction) view.dispatch(transaction);
+          return count;
+        },
+      }),
+      [],
+    );
+
+    return <div ref={mountRef} className="vp-editor" />;
+  },
+);

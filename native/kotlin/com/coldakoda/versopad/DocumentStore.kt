@@ -7,11 +7,21 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 
 /**
- * SQLite-backed document storage for VersoPad (contract v1, docs/CONTRACT.md).
+ * SQLite-backed storage for VersoPad (contract v2, docs/CONTRACT.md).
  *
- * Schema is ours and intentionally minimal for M0:
+ * Schema is ours:
  *   documents(id TEXT PK, title TEXT, body_json TEXT, body_text TEXT,
  *             word_count INTEGER, created_at INTEGER, updated_at INTEGER)
+ *   overrides(word TEXT PK, phonemes TEXT)          -- M1, DB v2
+ *   saved_words(word TEXT PK, created_at INTEGER)   -- M1, DB v2
+ *
+ * DB v1 (M0) had only `documents`. The v1 -> v2 migration is purely
+ * additive (CREATE TABLE IF NOT EXISTS for the two new tables); existing
+ * documents are never touched. See [onUpgrade].
+ *
+ * Words/phonemes stored here are already normalized and validated by the
+ * plugin (lowercase word, uppercase ARPABET tokens); this class trusts
+ * its callers on shape and only enforces storage semantics.
  *
  * Timestamps are epoch milliseconds. [StoredDocument.wordCount] is computed
  * from body_text on every create/save using the contract word definition
@@ -66,16 +76,47 @@ class DocumentStore(context: Context) :
         db.execSQL(
             "CREATE INDEX idx_documents_updated_at ON documents(updated_at DESC)",
         )
+        createM1Tables(db)
+    }
+
+    /** M1 tables (DB v2). IF NOT EXISTS so fresh installs and the
+     *  v1 -> v2 upgrade share exactly this code path. */
+    private fun createM1Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS overrides (
+                word TEXT PRIMARY KEY,
+                phonemes TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS saved_words (
+                word TEXT PRIMARY KEY,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        // Saved-word list is "most recently saved first".
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_saved_words_created_at " +
+                "ON saved_words(created_at DESC)",
+        )
     }
 
     /**
-     * Migrations must never drop user writing. There is only schema v1 so
-     * far; when DB_VERSION is bumped, add additive ALTER TABLE / CREATE
-     * TABLE steps per version here. Deliberately no DROP anywhere.
+     * Migrations must never drop user writing. Additive steps only,
+     * gated per version; deliberately no DROP anywhere.
+     *
+     * v1 -> v2 (M1): add `overrides` + `saved_words`. An M0 database
+     * upgrades in place; every document row is preserved as-is.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // No migrations yet (v1 is the first shipped schema). Future steps
-        // go here as `if (oldVersion < N) { ... }` additive changes only.
+        if (oldVersion < 2) {
+            createM1Tables(db)
+        }
+        // Future steps go here as `if (oldVersion < N) { ... }`.
     }
 
     /**
@@ -187,6 +228,114 @@ class DocumentStore(context: Context) :
         writableDatabase.delete(TABLE, "$COL_ID = ?", arrayOf(id)) > 0
     }
 
+
+    // -- Pronunciation overrides (M1) ------------------------------------
+
+    /** All overrides as word -> phonemes, sorted by word. */
+    fun listOverrides(): Map<String, String> = synchronized(lock) {
+        val overrides = LinkedHashMap<String, String>()
+        readableDatabase.query(
+            TABLE_OVERRIDES,
+            arrayOf(COL_WORD, COL_PHONEMES),
+            null, null, null, null,
+            "$COL_WORD ASC",
+        ).use { cursor ->
+            val wordIdx = cursor.getColumnIndexOrThrow(COL_WORD)
+            val phonemesIdx = cursor.getColumnIndexOrThrow(COL_PHONEMES)
+            while (cursor.moveToNext()) {
+                overrides[cursor.getString(wordIdx)] = cursor.getString(phonemesIdx)
+            }
+        }
+        overrides
+    }
+
+    /** Number of stored overrides (for the plugin's entry cap). */
+    fun overrideCount(): Int = synchronized(lock) { countRows(TABLE_OVERRIDES) }
+
+    fun hasOverride(word: String): Boolean = synchronized(lock) {
+        exists(TABLE_OVERRIDES, word)
+    }
+
+    /** Inserts or replaces one override; returns the full updated map. */
+    fun setOverride(word: String, phonemes: String): Map<String, String> =
+        synchronized(lock) {
+            val values = ContentValues().apply {
+                put(COL_WORD, word)
+                put(COL_PHONEMES, phonemes)
+            }
+            writableDatabase.insertWithOnConflict(
+                TABLE_OVERRIDES, null, values, SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            listOverrides()
+        }
+
+    /** Deletes one override (absent word is not an error); returns the map. */
+    fun deleteOverride(word: String): Map<String, String> = synchronized(lock) {
+        writableDatabase.delete(TABLE_OVERRIDES, "$COL_WORD = ?", arrayOf(word))
+        listOverrides()
+    }
+
+    // -- Saved words (M1) -------------------------------------------------
+
+    /** Saved words, most recently saved first (word ASC tie-break). */
+    fun listSavedWords(): List<String> = synchronized(lock) {
+        val words = mutableListOf<String>()
+        readableDatabase.query(
+            TABLE_SAVED_WORDS,
+            arrayOf(COL_WORD),
+            null, null, null, null,
+            "$COL_CREATED_AT DESC, $COL_WORD ASC",
+        ).use { cursor ->
+            val wordIdx = cursor.getColumnIndexOrThrow(COL_WORD)
+            while (cursor.moveToNext()) {
+                words += cursor.getString(wordIdx)
+            }
+        }
+        words
+    }
+
+    /** Number of stored saved words (for the plugin's entry cap). */
+    fun savedWordCount(): Int = synchronized(lock) { countRows(TABLE_SAVED_WORDS) }
+
+    fun hasSavedWord(word: String): Boolean = synchronized(lock) {
+        exists(TABLE_SAVED_WORDS, word)
+    }
+
+    /**
+     * Saves [word], stamping created_at with [now] (epoch ms). Re-saving
+     * an already-saved word refreshes its timestamp, moving it to the
+     * front of [listSavedWords]. Returns the full updated list.
+     */
+    fun addSavedWord(word: String, now: Long): List<String> = synchronized(lock) {
+        val values = ContentValues().apply {
+            put(COL_WORD, word)
+            put(COL_CREATED_AT, now)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_SAVED_WORDS, null, values, SQLiteDatabase.CONFLICT_REPLACE,
+        )
+        listSavedWords()
+    }
+
+    /** Removes one saved word (absent word is not an error); returns list. */
+    fun removeSavedWord(word: String): List<String> = synchronized(lock) {
+        writableDatabase.delete(TABLE_SAVED_WORDS, "$COL_WORD = ?", arrayOf(word))
+        listSavedWords()
+    }
+
+    private fun countRows(table: String): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    private fun exists(table: String, word: String): Boolean {
+        readableDatabase.query(
+            table, arrayOf(COL_WORD), "$COL_WORD = ?", arrayOf(word),
+            null, null, null, "1",
+        ).use { cursor -> return cursor.moveToFirst() }
+    }
+
     /**
      * Same as [get] but for callers already holding [lock] (synchronized is
      * reentrant on the same monitor, so this is only about clarity).
@@ -205,9 +354,13 @@ class DocumentStore(context: Context) :
 
     companion object {
         const val DB_NAME = "versopad.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
 
         private const val TABLE = "documents"
+        private const val TABLE_OVERRIDES = "overrides"
+        private const val TABLE_SAVED_WORDS = "saved_words"
+        private const val COL_WORD = "word"
+        private const val COL_PHONEMES = "phonemes"
         private const val COL_ID = "id"
         private const val COL_TITLE = "title"
         private const val COL_BODY_JSON = "body_json"

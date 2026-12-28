@@ -1,8 +1,11 @@
 // Unit tests for src/editor/text.ts (Lane 4) — Lane 7.
-// Semantics under test (from text.ts header): blocks joined by "\n",
-// hard_break -> "\n", marks add no characters, empty doc is "",
-// trailing empty paragraph -> trailing "\n", invalid JSON / non-doc
-// root -> "" (never throws).
+// Semantics under test (from text.ts header): bodyJson v2 sections wrap
+// blocks; bodyText is lyric lines only (labels excluded), blocks joined
+// by "\n", sections separated by one blank line, hard_break -> "\n",
+// marks add no characters, empty doc is "", trailing empty paragraph ->
+// trailing "\n", M0 docs migrate on read, invalid JSON / non-doc root
+// -> "" (never throws). Section-specific behavior (getSections,
+// migration shape) is covered in sections.test.ts.
 import { describe, expect, it } from 'vitest';
 import {
   docJsonToText,
@@ -12,10 +15,16 @@ import {
 } from '../src/editor/text';
 
 describe('emptyDocJson', () => {
-  it('is a serialized doc with one empty paragraph', () => {
+  it('is a serialized v2 doc: one Verse 1 section, one empty paragraph', () => {
     expect(JSON.parse(emptyDocJson())).toEqual({
       type: 'doc',
-      content: [{ type: 'paragraph' }],
+      content: [
+        {
+          type: 'section',
+          attrs: { id: 'section-1', kind: 'verse', label: 'Verse 1' },
+          content: [{ type: 'paragraph' }],
+        },
+      ],
     });
   });
 
@@ -29,12 +38,20 @@ describe('emptyDocJson', () => {
 });
 
 describe('textToDocJson structure', () => {
-  it('makes one paragraph per line', () => {
+  const verseSection = (content: unknown[]) => ({
+    type: 'section',
+    attrs: { id: 'section-1', kind: 'verse', label: 'Verse 1' },
+    content,
+  });
+
+  it('makes one paragraph per line inside one Verse 1 section', () => {
     expect(JSON.parse(textToDocJson('one\ntwo'))).toEqual({
       type: 'doc',
       content: [
-        { type: 'paragraph', content: [{ type: 'text', text: 'one' }] },
-        { type: 'paragraph', content: [{ type: 'text', text: 'two' }] },
+        verseSection([
+          { type: 'paragraph', content: [{ type: 'text', text: 'one' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'two' }] },
+        ]),
       ],
     });
   });
@@ -43,9 +60,11 @@ describe('textToDocJson structure', () => {
     expect(JSON.parse(textToDocJson('a\n\nb'))).toEqual({
       type: 'doc',
       content: [
-        { type: 'paragraph', content: [{ type: 'text', text: 'a' }] },
-        { type: 'paragraph' },
-        { type: 'paragraph', content: [{ type: 'text', text: 'b' }] },
+        verseSection([
+          { type: 'paragraph', content: [{ type: 'text', text: 'a' }] },
+          { type: 'paragraph' },
+          { type: 'paragraph', content: [{ type: 'text', text: 'b' }] },
+        ]),
       ],
     });
   });

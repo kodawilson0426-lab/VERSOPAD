@@ -31,6 +31,27 @@
   --vp-color-success: #7bc47f;
   --vp-color-shadow: rgba(0, 0, 0, 0.45);
 
+  /* Section spines (M1 identity: kind readable at a glance).
+     Amber family anchor = verse; others are muted studio hues. */
+  --vp-section-verse: #e8b34b;
+  --vp-section-hook: #f0716b;
+  --vp-section-chorus: #e88bb0;
+  --vp-section-bridge: #7bb8e8;
+  --vp-section-intro: #7bc47f;
+  --vp-section-outro: #b49ae0;
+  --vp-section-adlibs: #e89a5b;
+  --vp-section-notes: #9ba1b1;
+
+  /* Rhyme-family palette (group id mod 8), derived around the amber. */
+  --vp-rhyme-0: #e8b34b;
+  --vp-rhyme-1: #7bb8e8;
+  --vp-rhyme-2: #e88bb0;
+  --vp-rhyme-3: #7bc47f;
+  --vp-rhyme-4: #b49ae0;
+  --vp-rhyme-5: #e89a5b;
+  --vp-rhyme-6: #6fd3c9;
+  --vp-rhyme-7: #f0716b;
+
   /* Typography — Android system fonts only.
      UI: Roboto/system sans. Writing body: system serif (Noto Serif on
      Android, Georgia elsewhere) for a lyric-sheet feel. */
@@ -91,6 +112,24 @@
     --vp-color-danger-soft: rgba(179, 38, 30, 0.09);
     --vp-color-success: #2e7d32;
     --vp-color-shadow: rgba(60, 50, 20, 0.18);
+
+    --vp-section-verse: #96690e;
+    --vp-section-hook: #b3261e;
+    --vp-section-chorus: #a83a6b;
+    --vp-section-bridge: #2563a8;
+    --vp-section-intro: #2e7d32;
+    --vp-section-outro: #6a4fa3;
+    --vp-section-adlibs: #b05a14;
+    --vp-section-notes: #5c6070;
+
+    --vp-rhyme-0: #96690e;
+    --vp-rhyme-1: #2563a8;
+    --vp-rhyme-2: #a83a6b;
+    --vp-rhyme-3: #2e7d32;
+    --vp-rhyme-4: #6a4fa3;
+    --vp-rhyme-5: #b05a14;
+    --vp-rhyme-6: #14756c;
+    --vp-rhyme-7: #b3261e;
   }
 }
 

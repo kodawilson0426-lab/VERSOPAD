@@ -10,18 +10,26 @@ interface StatsBarProps {
 }
 
 /**
- * Bottom stats bar: word/line counts + estimated syllables (total),
- * with an expandable per-line syllable list. Syllable counts come from
- * analyzeText (C++ core) and are labeled "estimated" per the contract.
+ * Bottom stats bar: words / lines / syllables / rhyme groups, with an
+ * expandable per-line readout (syllables, stress, rhyme family color).
+ * Syllables are labeled "estimated" whenever the dictionary did not
+ * cover the text (contract honesty rule).
  */
 export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarProps) {
   const [linesOpen, setLinesOpen] = useState(false);
+  const anyEstimated =
+    analysis !== null &&
+    (!analysis.dictionaryLoaded || analysis.lines.some((l) => l.estimated));
 
   return (
     <div className="vp-stats">
       {linesOpen && analysis && (
         <div className="vp-lines" id="vp-lines-panel">
-          <p className="vp-lines__heading">Estimated syllables per line</p>
+          <p className="vp-lines__heading">
+              {anyEstimated ? "Estimated syllables" : "Syllables"} per line
+              {analysis.rhymeGroupCount > 0 &&
+                ` · ${analysis.rhymeGroupCount} rhyme ${pluralize(analysis.rhymeGroupCount, "family", "families")}`}
+            </p>
           {analysis.lines.length === 0 ? (
             <p className="vp-lines__empty">
               No lines yet — start writing and each line’s syllable estimate
@@ -32,6 +40,17 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
               {analysis.lines.map((line) => (
                 <li key={line.index} className="vp-lines__row">
                   <span className="vp-lines__index">{line.index + 1}</span>
+                  {line.rhymeGroup >= 0 ? (
+                    <span
+                      className="vp-lines__rhyme-dot"
+                      style={{ background: `var(--vp-rhyme-${line.rhymeGroup % 8})` }}
+                      title={`Rhyme family ${line.rhymeGroup + 1} (${line.rhymeKind})`}
+                      aria-label={`Rhyme family ${line.rhymeGroup + 1}, ${line.rhymeKind}`}
+                      role="img"
+                    />
+                  ) : (
+                    <span className="vp-lines__rhyme-dot vp-lines__rhyme-dot--none" aria-hidden={true} />
+                  )}
                   {line.text.trim() ? (
                     <span className="vp-lines__text">{line.text}</span>
                   ) : (
@@ -39,14 +58,22 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
                       empty line
                     </span>
                   )}
+                  {line.stress && (
+                    <span
+                      className="vp-lines__stress"
+                      aria-label={`Stress pattern ${line.stress.split("").join(" ")}`}
+                    >
+                      {line.stress}
+                    </span>
+                  )}
                   <span className="vp-lines__meta">
                     {line.wordCount} {pluralize(line.wordCount, "word")}
                   </span>
                   <span
                     className="vp-lines__syllables"
-                    aria-label={`${line.syllables} estimated ${pluralize(line.syllables, "syllable")}`}
+                    aria-label={`${line.syllables} ${line.estimated ? "estimated " : ""}${pluralize(line.syllables, "syllable")}`}
                   >
-                    {line.syllables} syl
+                    {line.syllables} syl{line.estimated ? " ~" : ""}
                   </span>
                 </li>
               ))}
@@ -57,7 +84,7 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
       <div className="vp-stats__bar">
         {analysisError ? (
           <span className="vp-stats__error" role="alert">
-            Syllable estimate unavailable
+            Line analysis unavailable
             <button
               type="button"
               className="vp-stats__retry"
@@ -84,8 +111,15 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
               <span className="vp-stats__value">
                 {analysis.totalSyllables.toLocaleString()}
               </span>
-              est. {pluralize(analysis.totalSyllables, "syllable")}
+              {anyEstimated ? "est. " : ""}
+              {pluralize(analysis.totalSyllables, "syllable")}
             </span>
+            {analysis.rhymeGroupCount > 0 && (
+              <span className="vp-stats__item">
+                <span className="vp-stats__value">{analysis.rhymeGroupCount}</span>
+                rhyme {pluralize(analysis.rhymeGroupCount, "family", "families")}
+              </span>
+            )}
           </>
         ) : (
           <span className="vp-stats__item">Counting…</span>

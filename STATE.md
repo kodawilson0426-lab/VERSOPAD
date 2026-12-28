@@ -1,6 +1,30 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28 (M0 integration complete, off-device verified).
+Updated: 2026-12-28 ~15:23 EST (M1 checkpoint; all-milestones night session).
+
+## Tonight (Jane, away, auto-approved checkpoints)
+ALL milestones M1-M9 together as parallel streams across 8 lanes,
+capabilities universal across document types (rap/novel/poetry/
+screenplay/journal/general), quality gate over breadth. Verified
+integration checkpoints 16:00, 17:00, 18:00, 18:45, 20:28, 22:00 EST
+(APK + GitHub push each). M9 = release prep only; signing keystore/
+password must come from Jane via secure entry.
+
+## M1 status: BUILT + VERIFIED off-device (checkpoint ~15:23 EST)
+- releases/VersoPad-0.2.0-debug.apk 7.6MB sha256
+  6393ee46c8aa7db2dea41e2f0d543238525b8baea1b7773de784548747c39aac
+  v2-signed, zipalign OK, versionCode 2/0.2.0, min26/target37, no
+  INTERNET permission.
+- Sections (8 kinds, reorder, spines, bar gutter, structure rail),
+  CMUdict rhyme engine in C++ (135,164 entries bundled, license
+  verified BSD-2-style, notice in assets/cmudict-LICENSE.txt),
+  strictness, overrides, rhyme highlights, stage-light focus,
+  Word Lab sheet + saved words, search/replace, undo/redo,
+  TXT/MD/JSON export-import via share/picker.
+- Tests: vitest 195/195, Python reference 20/20, C++ host 94/94
+  (39 v1 + 55 v2 golden), tsc+vite build PASS, Gradle assembleDebug
+  BUILD SUCCESSFUL. On-device still unverified (Jane verdict pending).
+
 
 ## M0 status: BUILT + VERIFIED (on-device acceptance pending Jane)
 
