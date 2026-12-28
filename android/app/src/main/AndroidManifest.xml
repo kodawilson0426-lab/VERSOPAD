@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Microphone for in-app voice takes (getUserMedia). RECORD_AUDIO is
+         a runtime (dangerous) permission requested only when recording
+         starts; MODIFY_AUDIO_SETTINGS is a normal permission WebView
+         audio capture expects. Deliberately NO INTERNET permission:
+         VersoPad is local-first and makes no network requests. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

@@ -7,17 +7,24 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 
 /**
- * SQLite-backed storage for VersoPad (contract v2, docs/CONTRACT.md).
+ * SQLite-backed storage for VersoPad (contract v3, docs/CONTRACT.md).
  *
  * Schema is ours:
  *   documents(id TEXT PK, title TEXT, body_json TEXT, body_text TEXT,
- *             word_count INTEGER, created_at INTEGER, updated_at INTEGER)
+ *             word_count INTEGER, created_at INTEGER, updated_at INTEGER,
+ *             doc_type TEXT, metadata_json TEXT)    -- v3 cols, DB v3
  *   overrides(word TEXT PK, phonemes TEXT)          -- M1, DB v2
  *   saved_words(word TEXT PK, created_at INTEGER)   -- M1, DB v2
  *
- * DB v1 (M0) had only `documents`. The v1 -> v2 migration is purely
- * additive (CREATE TABLE IF NOT EXISTS for the two new tables); existing
- * documents are never touched. See [onUpgrade].
+ * DB v1 (M0) had only `documents`. Migrations are purely additive:
+ * v1 -> v2 creates the two M1 tables; v2 -> v3 adds `doc_type`
+ * (DEFAULT 'song') and `metadata_json` (DEFAULT '{}') columns, so every
+ * M0/M1 document reads back as a song with empty metadata. Existing
+ * document content is never rewritten. See [onUpgrade].
+ *
+ * docType/metadataJson values stored here are already validated and
+ * normalized by the plugin (docType enum; metadata JSON object string);
+ * this class stores them verbatim.
  *
  * Words/phonemes stored here are already normalized and validated by the
  * plugin (lowercase word, uppercase ARPABET tokens); this class trusts
@@ -46,14 +53,18 @@ class DocumentStore(context: Context) :
         val wordCount: Int,
         val createdAt: Long,
         val updatedAt: Long,
+        val docType: String = DEFAULT_DOC_TYPE,
+        val metadataJson: String = DEFAULT_METADATA_JSON,
     )
 
-    /** List-view summary, mirroring the contract Summary shape. */
+    /** List-view summary, mirroring the contract v3 Summary shape. */
     data class Summary(
         val id: String,
         val title: String,
         val updatedAt: Long,
         val wordCount: Int,
+        val docType: String = DEFAULT_DOC_TYPE,
+        val metadataJson: String = DEFAULT_METADATA_JSON,
     )
 
     private val lock = Any()
@@ -68,7 +79,9 @@ class DocumentStore(context: Context) :
                 body_text TEXT NOT NULL,
                 word_count INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                doc_type TEXT NOT NULL DEFAULT 'song',
+                metadata_json TEXT NOT NULL DEFAULT '{}'
             )
             """.trimIndent(),
         )
@@ -111,12 +124,45 @@ class DocumentStore(context: Context) :
      *
      * v1 -> v2 (M1): add `overrides` + `saved_words`. An M0 database
      * upgrades in place; every document row is preserved as-is.
+     * v2 -> v3 (contract v3): add `doc_type` / `metadata_json` columns
+     * with song/{} defaults; existing rows take the defaults.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createM1Tables(db)
         }
+        if (oldVersion < 3) {
+            addV3Columns(db)
+        }
         // Future steps go here as `if (oldVersion < N) { ... }`.
+    }
+
+    /**
+     * Adds the v3 columns if absent. The existence check (rather than a
+     * bare ALTER) covers downgrade-then-upgrade: onDowngrade is a no-op,
+     * so a database that already has the columns can arrive here again
+     * with oldVersion < 3, and a duplicate-column ALTER would throw.
+     */
+    private fun addV3Columns(db: SQLiteDatabase) {
+        val existing = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info($TABLE)", null).use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIdx >= 0) cursor.getString(nameIdx)?.let { existing += it }
+            }
+        }
+        if (COL_DOC_TYPE !in existing) {
+            db.execSQL(
+                "ALTER TABLE $TABLE ADD COLUMN $COL_DOC_TYPE " +
+                    "TEXT NOT NULL DEFAULT '$DEFAULT_DOC_TYPE'",
+            )
+        }
+        if (COL_METADATA_JSON !in existing) {
+            db.execSQL(
+                "ALTER TABLE $TABLE ADD COLUMN $COL_METADATA_JSON " +
+                    "TEXT NOT NULL DEFAULT '$DEFAULT_METADATA_JSON'",
+            )
+        }
     }
 
     /**
@@ -133,7 +179,10 @@ class DocumentStore(context: Context) :
         val summaries = mutableListOf<Summary>()
         readableDatabase.query(
             TABLE,
-            arrayOf(COL_ID, COL_TITLE, COL_UPDATED_AT, COL_WORD_COUNT),
+            arrayOf(
+                COL_ID, COL_TITLE, COL_UPDATED_AT, COL_WORD_COUNT,
+                COL_DOC_TYPE, COL_METADATA_JSON,
+            ),
             null,
             null,
             null,
@@ -144,20 +193,38 @@ class DocumentStore(context: Context) :
             val titleIdx = cursor.getColumnIndexOrThrow(COL_TITLE)
             val updatedIdx = cursor.getColumnIndexOrThrow(COL_UPDATED_AT)
             val wordCountIdx = cursor.getColumnIndexOrThrow(COL_WORD_COUNT)
+            val docTypeIdx = cursor.getColumnIndexOrThrow(COL_DOC_TYPE)
+            val metadataIdx = cursor.getColumnIndexOrThrow(COL_METADATA_JSON)
             while (cursor.moveToNext()) {
                 summaries += Summary(
                     id = cursor.getString(idIdx),
                     title = cursor.getString(titleIdx),
                     updatedAt = cursor.getLong(updatedIdx),
                     wordCount = cursor.getInt(wordCountIdx),
+                    // Defensive defaults: columns are NOT NULL with
+                    // defaults, but a hand-edited DB must not crash us.
+                    docType = cursor.getString(docTypeIdx) ?: DEFAULT_DOC_TYPE,
+                    metadataJson = cursor.getString(metadataIdx)
+                        ?: DEFAULT_METADATA_JSON,
                 )
             }
         }
         summaries
     }
 
-    /** Creates a document with a fresh UUID. [now] is epoch milliseconds. */
-    fun create(title: String, bodyJson: String, bodyText: String, now: Long): StoredDocument =
+    /**
+     * Creates a document with a fresh UUID. [now] is epoch milliseconds.
+     * [docType]/[metadataJson] are plugin-validated; defaults are the
+     * M0/M1 behavior (song / {}).
+     */
+    fun create(
+        title: String,
+        bodyJson: String,
+        bodyText: String,
+        now: Long,
+        docType: String = DEFAULT_DOC_TYPE,
+        metadataJson: String = DEFAULT_METADATA_JSON,
+    ): StoredDocument =
         synchronized(lock) {
             val document = StoredDocument(
                 id = UUID.randomUUID().toString(),
@@ -167,6 +234,8 @@ class DocumentStore(context: Context) :
                 wordCount = countWords(bodyText),
                 createdAt = now,
                 updatedAt = now,
+                docType = docType,
+                metadataJson = metadataJson,
             )
             writableDatabase.insertOrThrow(TABLE, null, document.toContentValues())
             document
@@ -194,6 +263,12 @@ class DocumentStore(context: Context) :
                     wordCount = cursor.getInt(cursor.getColumnIndexOrThrow(COL_WORD_COUNT)),
                     createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
                     updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_UPDATED_AT)),
+                    docType = cursor.getString(
+                        cursor.getColumnIndexOrThrow(COL_DOC_TYPE),
+                    ) ?: DEFAULT_DOC_TYPE,
+                    metadataJson = cursor.getString(
+                        cursor.getColumnIndexOrThrow(COL_METADATA_JSON),
+                    ) ?: DEFAULT_METADATA_JSON,
                 )
             }
         }
@@ -204,6 +279,10 @@ class DocumentStore(context: Context) :
      * stamping updated_at with [now] (epoch milliseconds). Returns the full
      * updated document, or null if [id] does not exist (save is not upsert;
      * the plugin maps null to a NOT_FOUND rejection).
+     *
+     * [docType]/[metadataJson]: null preserves the stored value (autosave
+     * snapshots that omit them must never wipe metadata); non-null
+     * replaces it. Values are plugin-validated.
      */
     fun update(
         id: String,
@@ -211,6 +290,8 @@ class DocumentStore(context: Context) :
         bodyJson: String,
         bodyText: String,
         now: Long,
+        docType: String? = null,
+        metadataJson: String? = null,
     ): StoredDocument? = synchronized(lock) {
         val values = ContentValues().apply {
             put(COL_TITLE, title)
@@ -218,6 +299,8 @@ class DocumentStore(context: Context) :
             put(COL_BODY_TEXT, bodyText)
             put(COL_WORD_COUNT, countWords(bodyText))
             put(COL_UPDATED_AT, now)
+            if (docType != null) put(COL_DOC_TYPE, docType)
+            if (metadataJson != null) put(COL_METADATA_JSON, metadataJson)
         }
         val rows = writableDatabase.update(TABLE, values, "$COL_ID = ?", arrayOf(id))
         if (rows == 0) null else getLocked(id)
@@ -350,11 +433,18 @@ class DocumentStore(context: Context) :
         put(COL_WORD_COUNT, wordCount)
         put(COL_CREATED_AT, createdAt)
         put(COL_UPDATED_AT, updatedAt)
+        put(COL_DOC_TYPE, docType)
+        put(COL_METADATA_JSON, metadataJson)
     }
 
     companion object {
         const val DB_NAME = "versopad.db"
-        const val DB_VERSION = 2
+
+        /** v2 = M1 tables; v3 = doc_type/metadata_json columns. */
+        const val DB_VERSION = 3
+
+        const val DEFAULT_DOC_TYPE = "song"
+        const val DEFAULT_METADATA_JSON = "{}"
 
         private const val TABLE = "documents"
         private const val TABLE_OVERRIDES = "overrides"
@@ -368,6 +458,8 @@ class DocumentStore(context: Context) :
         private const val COL_WORD_COUNT = "word_count"
         private const val COL_CREATED_AT = "created_at"
         private const val COL_UPDATED_AT = "updated_at"
+        private const val COL_DOC_TYPE = "doc_type"
+        private const val COL_METADATA_JSON = "metadata_json"
 
         private val ALL_COLUMNS = arrayOf(
             COL_ID,
@@ -377,6 +469,8 @@ class DocumentStore(context: Context) :
             COL_WORD_COUNT,
             COL_CREATED_AT,
             COL_UPDATED_AT,
+            COL_DOC_TYPE,
+            COL_METADATA_JSON,
         )
 
         /**

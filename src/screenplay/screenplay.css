@@ -1,0 +1,119 @@
+/* VersoPad screenplay page (M5 / S4) — original CSS, system fonts only.
+   Monospace page, industry column geometry as % of the 6in text column
+   so it scales to phone width without horizontal scroll. */
+
+.vp-screenplay {
+  font-family: "Courier Prime", Courier, "Nimbus Mono PS", monospace;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--vp-color-text, #eceef4);
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: var(--vp-space-4, 16px);
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+
+.vp-screenplay__title-page {
+  text-align: center;
+  padding: 18vh 0 12vh;
+}
+.vp-screenplay__title {
+  text-transform: uppercase;
+  text-decoration: underline;
+  font-size: 1.25rem;
+  margin: 0 0 2em;
+}
+.vp-screenplay__title-entry {
+  margin: 0.25em 0;
+  color: var(--vp-color-muted, #9ba1b1);
+  white-space: pre-line;
+}
+
+.vp-screenplay__element {
+  margin: 0 0 1em;
+  white-space: pre-line;
+}
+
+.vp-screenplay__element--scene-heading {
+  text-transform: uppercase;
+  font-weight: 700;
+  margin-top: 2em;
+}
+.vp-screenplay__scene-number {
+  float: right;
+  color: var(--vp-color-muted, #9ba1b1);
+  font-weight: 400;
+}
+
+.vp-screenplay__element--character {
+  text-transform: uppercase;
+  margin: 1em 0 0 36.7%;
+}
+.vp-screenplay__element--dialogue {
+  margin: 0 0 0 16.7%;
+  width: 55%;
+}
+.vp-screenplay__element--parenthetical {
+  margin: 0 0 0 26.7%;
+  width: 33%;
+}
+.vp-screenplay__element--lyrics {
+  margin: 0 0 0 16.7%;
+  width: 55%;
+  font-style: italic;
+}
+
+.vp-screenplay__element--transition {
+  text-align: right;
+  text-transform: uppercase;
+}
+.vp-screenplay__element--centered {
+  text-align: center;
+}
+
+.vp-screenplay__element--note {
+  color: var(--vp-color-muted, #9ba1b1);
+  border-left: 3px solid var(--vp-color-accent, #e8b34b);
+  padding-left: 0.75em;
+  font-size: 0.875rem;
+}
+.vp-screenplay__element--boneyard {
+  color: var(--vp-color-faint, #6d7284);
+  text-decoration: line-through;
+  font-size: 0.875rem;
+}
+.vp-screenplay__element--section {
+  color: var(--vp-color-accent, #e8b34b);
+  font-weight: 700;
+  text-transform: uppercase;
+  margin-top: 2em;
+}
+.vp-screenplay__element--synopsis {
+  color: var(--vp-color-muted, #9ba1b1);
+  font-style: italic;
+}
+.vp-screenplay__element--page-break {
+  border: none;
+  border-top: 1px dashed var(--vp-color-border-strong, #3a3e4c);
+  margin: 2em 0;
+}
+
+@media (max-width: 30rem) {
+  .vp-screenplay {
+    font-size: 0.875rem;
+    padding: var(--vp-space-3, 12px);
+  }
+  .vp-screenplay__element--dialogue,
+  .vp-screenplay__element--lyrics {
+    width: 72%;
+    margin-left: 10%;
+  }
+  .vp-screenplay__element--character {
+    margin-left: 28%;
+  }
+  .vp-screenplay__element--parenthetical {
+    margin-left: 20%;
+    width: 50%;
+  }
+}

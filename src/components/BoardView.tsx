@@ -1,0 +1,443 @@
+/*
+ * VersoPad S3 BoardView (M4 universal board).
+ *
+ * Cards for every document type: kind spine + label, first lines,
+ * word / bar(line) counts. Reorder three ways, all reporting the same
+ * full id permutation: HTML5 drag (desktop/mouse), touch long-press
+ * drag on the grip handle (phase 2; the handle has touch-action:none so
+ * the board still scrolls from everywhere else on the card), and
+ * always-visible move buttons (keyboard / precise touch). Controlled:
+ * it never mutates sections.
+ *
+ * Props:
+ *   sections    SectionInfo[] (or any BoardSectionInput[]) in doc order.
+ *   bodyText    Plain text the section startLine/lineCount index into.
+ *   cards?      Prebuilt BoardCard[]; overrides sections+bodyText.
+ *   docType?    Specialist labels (bars vs lines, empty text, goal presets).
+ *   onReorder   (orderedSectionIds: string[]) => void — full permutation;
+ *               coordinator applies it to the editor (applyReorder guard
+ *               available in src/board). Omit / readOnly to disable moving.
+ *   onSelect?   (sectionId) => void — card tap (e.g. scroll editor there).
+ *   selectedId? Highlighted card.
+ *   goalWords?  Document word goal; shows a progress bar when > 0.
+ *   onGoalChange? (goalWords|null) => void — renders GoalEditor (presets
+ *               per doc type + custom + clear) instead of the static bar.
+ *   goalDeadlineMs?/nowMs? Pace line in GoalEditor.
+ *   readOnly?   No drag, no move buttons, no goal editing.
+ *   entityBadges? Map<sectionId, string[]> of entity names to chip on cards
+ *               (build via entitiesByCard in src/board/entities).
+ *
+ * Styling: inline styles over design tokens (var(--vp-*) with fallbacks)
+ * so the component works before/without a board stylesheet. No assets.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, DragEvent, PointerEvent } from "react";
+import type { DocumentType } from "../contract";
+import {
+  buildBoardCards, docTypeDefaults, moveId, reorderIds, totalWords,
+} from "../board/board";
+import type { BoardCard, BoardSectionInput } from "../board/board";
+import { goalPace, goalPresetsFor, goalProgress } from "../board/goals";
+import {
+  LONG_PRESS_MS, dropTargetId, parseGoalInput, pressMovedTooFar,
+} from "../board/panels";
+import type { CardRect } from "../board/panels";
+
+export interface BoardViewProps {
+  sections: readonly BoardSectionInput[];
+  bodyText: string;
+  cards?: readonly BoardCard[];
+  docType?: DocumentType | string;
+  onReorder?: (orderedSectionIds: string[]) => void;
+  onSelect?: (sectionId: string) => void;
+  selectedId?: string | null;
+  goalWords?: number | null;
+  onGoalChange?: (goalWords: number | null) => void;
+  goalDeadlineMs?: number | null;
+  nowMs?: number;
+  readOnly?: boolean;
+  entityBadges?: ReadonlyMap<string, readonly string[]>;
+}
+
+const c = {
+  surface: "var(--vp-color-surface, #17181d)",
+  raised: "var(--vp-color-surface-raised, #1f2129)",
+  border: "var(--vp-color-border, #2b2e38)",
+  text: "var(--vp-color-text, #eceef4)",
+  muted: "var(--vp-color-muted, #9ba1b1)",
+  accent: "var(--vp-color-accent, #e8b34b)",
+  accentSoft: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
+  danger: "var(--vp-color-danger, #f0716b)",
+};
+
+const styles: Record<string, CSSProperties> = {
+  root: { display: "flex", flexDirection: "column", gap: 12, color: c.text },
+  grid: {
+    display: "grid", gap: 10,
+    gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+  },
+  card: {
+    position: "relative", background: c.surface, border: `1px solid ${c.border}`,
+    borderRadius: "var(--vp-radius-md, 12px)", padding: "10px 12px 10px 16px",
+    cursor: "pointer", minHeight: 108, display: "flex", flexDirection: "column", gap: 6,
+  },
+  spine: {
+    position: "absolute", left: 0, top: 0, bottom: 0, width: 5,
+    borderRadius: "12px 0 0 12px",
+  },
+  head: { display: "flex", alignItems: "baseline", gap: 6 },
+  icon: {
+    fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.04em",
+    background: c.raised, border: `1px solid ${c.border}`,
+    borderRadius: 6, padding: "1px 5px", color: c.muted, flexShrink: 0,
+  },
+  label: { fontWeight: 600, fontSize: "0.95rem", overflowWrap: "anywhere" },
+  kind: { fontSize: "0.72rem", color: c.muted, textTransform: "uppercase", letterSpacing: "0.06em" },
+  preview: {
+    fontSize: "0.82rem", color: c.muted, lineHeight: 1.45, flex: 1,
+    display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden",
+  },
+  counts: { fontSize: "0.75rem", color: c.muted, display: "flex", gap: 8, flexWrap: "wrap" },
+  badges: { display: "flex", gap: 4, flexWrap: "wrap" },
+  badge: {
+    fontSize: "0.68rem", background: c.accentSoft, color: c.accent,
+    borderRadius: 999, padding: "1px 7px",
+  },
+  moveRow: { display: "flex", gap: 6, justifyContent: "flex-end" },
+  moveBtn: {
+    minWidth: 40, minHeight: 36, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, fontSize: "1rem", cursor: "pointer",
+  },
+  goalTrack: { height: 8, borderRadius: 999, background: c.raised, overflow: "hidden" },
+  goalFill: { height: "100%", background: c.accent, borderRadius: 999, transition: "width 200ms" },
+  goalLabel: { fontSize: "0.78rem", color: c.muted },
+  empty: { color: c.muted, fontSize: "0.9rem", padding: "16px 4px" },
+  grip: {
+    minWidth: 40, minHeight: 36, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.muted, fontSize: "1rem", cursor: "grab",
+    // Only the grip blocks scrolling; the rest of the card scrolls the board.
+    touchAction: "none", userSelect: "none", WebkitUserSelect: "none",
+  },
+  chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
+  chip: {
+    minHeight: 34, borderRadius: 999, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, padding: "4px 12px",
+    fontSize: "0.82rem", cursor: "pointer",
+  },
+  chipActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
+  goalInput: {
+    width: 120, minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "0.88rem",
+  },
+  error: { color: c.danger, fontSize: "0.82rem" },
+};
+
+/* ---------------- GoalEditor (small, universal) ---------------- */
+
+export interface GoalEditorProps {
+  currentWords: number;
+  goalWords?: number | null;
+  docType?: DocumentType | string;
+  onGoalChange: (goalWords: number | null) => void;
+  deadlineMs?: number | null;
+  nowMs?: number;
+  readOnly?: boolean;
+}
+
+/** Word-goal editor: per-doc-type preset chips (tap active chip to
+ *  clear), custom amount, progress + optional pace. Controlled. */
+export function GoalEditor(props: GoalEditorProps) {
+  const { currentWords, goalWords, docType, onGoalChange, readOnly } = props;
+  const [custom, setCustom] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const progress = goalProgress(currentWords, goalWords);
+  const pace = props.deadlineMs
+    ? goalPace(currentWords, goalWords, props.deadlineMs, props.nowMs ?? Date.now())
+    : null;
+  const presets = goalPresetsFor(docType);
+
+  const applyCustom = () => {
+    if (custom.trim() === "") {
+      setError("Enter a word count, or use Clear goal.");
+      return;
+    }
+    const result = parseGoalInput(custom);
+    if (!result.ok) { setError(result.error); return; }
+    setError(null); setCustom("");
+    onGoalChange(result.goal);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}
+      aria-label={progress ? `Word goal: ${progress.label}` : "Set a word goal"}>
+      {progress ? (
+        <>
+          <div style={styles.goalTrack}>
+            <div style={{ ...styles.goalFill, width: `${progress.percent}%` }} />
+          </div>
+          <div style={styles.goalLabel}>
+            {progress.label}
+            {progress.reached
+              ? progress.overBy > 0
+                ? ` · ${progress.overBy.toLocaleString("en-US")} over goal`
+                : " · goal reached"
+              : ` · ${progress.remaining.toLocaleString("en-US")} to go`}
+            {pace ? ` · ${pace.label}` : ""}
+          </div>
+        </>
+      ) : (
+        <div style={styles.goalLabel}>
+          No word goal set · {currentWords.toLocaleString("en-US")} words so far
+        </div>
+      )}
+      {!readOnly && (
+        <>
+          <div style={styles.chipRow} role="group" aria-label="Word goal presets">
+            {presets.map((preset) => (
+              <button key={preset} type="button" aria-pressed={goalWords === preset}
+                style={{ ...styles.chip, ...(goalWords === preset ? styles.chipActive : {}) }}
+                onClick={() => onGoalChange(goalWords === preset ? null : preset)}>
+                {preset.toLocaleString("en-US")}
+              </button>
+            ))}
+            {goalWords != null && (
+              <button type="button" style={styles.chip}
+                onClick={() => onGoalChange(null)}>Clear goal</button>
+            )}
+          </div>
+          <div style={styles.chipRow}>
+            <input style={styles.goalInput} inputMode="numeric" value={custom}
+              placeholder="Custom words" aria-label="Custom word goal"
+              onChange={(e) => setCustom(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") applyCustom(); }} />
+            <button type="button" style={styles.chip} onClick={applyCustom}>
+              Set goal
+            </button>
+            {error && <span style={styles.error} role="alert">{error}</span>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function BoardView(props: BoardViewProps) {
+  const {
+    sections, bodyText, docType, onReorder, onSelect,
+    selectedId, goalWords, onGoalChange, readOnly, entityBadges,
+  } = props;
+  const defaults = docTypeDefaults(docType);
+  const cards = useMemo(
+    () => props.cards ?? buildBoardCards(sections, bodyText),
+    [props.cards, sections, bodyText],
+  );
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const [touchDragId, setTouchDragId] = useState<string | null>(null);
+  const canMove = !readOnly && typeof onReorder === "function" && cards.length > 1;
+  const ids = cards.map((card) => card.id);
+  const words = totalWords(cards);
+  const progress = goalProgress(words, goalWords);
+  const activeDragId = dragId ?? touchDragId;
+
+  const emit = (next: string[]) => {
+    if (next.some((id, i) => id !== ids[i])) onReorder?.(next);
+  };
+
+  const onDrop = (event: DragEvent, targetId: string) => {
+    event.preventDefault();
+    const dragged = dragId ?? event.dataTransfer.getData("text/plain");
+    setDragId(null); setOverId(null);
+    if (dragged) emit(reorderIds(ids, dragged, targetId));
+  };
+
+  /* Touch long-press drag (grip handle only). Press-and-hold arms the
+   * drag; moving before it arms cancels (that was a scroll attempt);
+   * after arming, the drop target follows the finger over card rects.
+   * Release emits the same reorderIds permutation as mouse drag. */
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const pressRef = useRef<{
+    id: string; pointerId: number; startX: number; startY: number;
+    timer: ReturnType<typeof setTimeout> | null; active: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const cancelPress = () => {
+    if (pressRef.current?.timer) clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+    setTouchDragId(null);
+    setOverId(null);
+  };
+  useEffect(() => () => {
+    if (pressRef.current?.timer) clearTimeout(pressRef.current.timer);
+  }, []);
+
+  const onGripPointerDown = (event: PointerEvent, cardId: string) => {
+    if (!canMove || event.pointerType === "mouse") return; // mouse: HTML5 drag
+    event.preventDefault();
+    event.stopPropagation();
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* older WebView */ }
+    const press = {
+      id: cardId, pointerId: event.pointerId,
+      startX: event.clientX, startY: event.clientY,
+      timer: null as ReturnType<typeof setTimeout> | null, active: false,
+    };
+    press.timer = setTimeout(() => {
+      if (pressRef.current !== press) return;
+      press.active = true;
+      setTouchDragId(cardId);
+      try { navigator.vibrate?.(12); } catch { /* no haptics */ }
+    }, LONG_PRESS_MS);
+    pressRef.current = press;
+  };
+
+  const onGripPointerMove = (event: PointerEvent) => {
+    const press = pressRef.current;
+    if (!press || event.pointerId !== press.pointerId) return;
+    if (!press.active) {
+      if (pressMovedTooFar(
+        { x: press.startX, y: press.startY },
+        { x: event.clientX, y: event.clientY },
+      )) cancelPress();
+      return;
+    }
+    event.preventDefault();
+    const rects: CardRect[] = [];
+    for (const [id, element] of cardRefs.current) {
+      const rect = element.getBoundingClientRect();
+      rects.push({ id, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+    }
+    setOverId(dropTargetId(rects, { x: event.clientX, y: event.clientY }, press.id));
+  };
+
+  const onGripPointerEnd = (event: PointerEvent) => {
+    const press = pressRef.current;
+    if (!press || event.pointerId !== press.pointerId) return;
+    const wasActive = press.active;
+    const target = overId;
+    cancelPress();
+    if (wasActive) {
+      suppressClickRef.current = true;
+      if (target && target !== press.id) emit(reorderIds(ids, press.id, target));
+    }
+  };
+
+  if (cards.length === 0) {
+    return <div style={styles.empty}>No sections yet — add a {defaults.defaultKind} to start the board.</div>;
+  }
+
+  return (
+    <div style={styles.root}>
+      {onGoalChange && !readOnly ? (
+        <GoalEditor
+          currentWords={words} goalWords={goalWords} docType={docType}
+          onGoalChange={onGoalChange}
+          deadlineMs={props.goalDeadlineMs} nowMs={props.nowMs}
+        />
+      ) : progress && (
+        <div aria-label={`Word goal: ${progress.label}`}>
+          <div style={styles.goalTrack}>
+            <div style={{ ...styles.goalFill, width: `${progress.percent}%` }} />
+          </div>
+          <div style={styles.goalLabel}>
+            {progress.label}{progress.reached ? " · goal reached" : ` · ${progress.remaining.toLocaleString("en-US")} to go`}
+          </div>
+        </div>
+      )}
+      {touchDragId && (
+        <div style={styles.goalLabel} aria-live="polite">
+          Drag to reorder — release to drop.
+        </div>
+      )}
+      <div style={styles.grid} role="list" aria-label={`${defaults.label} board`}>
+        {cards.map((card, i) => {
+          const badges = entityBadges?.get(card.id) ?? [];
+          const unit = card.barCount === 1 ? defaults.lineUnitSingular : defaults.lineUnitLabel;
+          return (
+            <article
+              key={card.id}
+              ref={(element) => {
+                if (element) cardRefs.current.set(card.id, element);
+                else cardRefs.current.delete(card.id);
+              }}
+              role="listitem"
+              aria-label={`${card.label}, ${card.kindLabel}, ${card.wordCount} words`}
+              draggable={canMove}
+              onDragStart={(e) => {
+                setDragId(card.id);
+                e.dataTransfer.setData("text/plain", card.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => { if (canMove) { e.preventDefault(); setOverId(card.id); } }}
+              onDragLeave={() => setOverId((o) => (o === card.id ? null : o))}
+              onDrop={(e) => onDrop(e, card.id)}
+              onDragEnd={() => { setDragId(null); setOverId(null); }}
+              onClick={() => {
+                if (suppressClickRef.current) { suppressClickRef.current = false; return; }
+                onSelect?.(card.id);
+              }}
+              style={{
+                ...styles.card,
+                opacity: dragId === card.id ? 0.45 : 1,
+                transform: touchDragId === card.id ? "scale(1.03)" : undefined,
+                boxShadow: touchDragId === card.id
+                  ? "0 8px 24px rgba(0,0,0,0.45)" : undefined,
+                zIndex: touchDragId === card.id ? 2 : undefined,
+                outline: overId === card.id && activeDragId !== card.id
+                  ? `2px solid ${c.accent}`
+                  : selectedId === card.id ? `2px solid ${c.accent}` : "none",
+                outlineOffset: -2,
+              }}
+            >
+              <div style={{ ...styles.spine, background: card.spineColor }} aria-hidden />
+              <div style={styles.head}>
+                <span style={styles.icon} aria-hidden>{card.iconText}</span>
+                <span style={styles.label}>{card.label}</span>
+              </div>
+              <div style={styles.kind}>{card.kindLabel}</div>
+              <div style={styles.preview}>
+                {card.isEmpty ? defaults.emptyCardText : card.firstLines.join("\n")}
+              </div>
+              {badges.length > 0 && (
+                <div style={styles.badges}>
+                  {badges.map((name) => <span key={name} style={styles.badge}>{name}</span>)}
+                </div>
+              )}
+              <div style={styles.counts}>
+                <span>{`${card.wordCount.toLocaleString("en-US")} words`}</span>
+                <span>{`${card.barCount} ${unit}`}</span>
+              </div>
+              {canMove && (
+                <div style={styles.moveRow}>
+                  <button
+                    type="button" style={styles.grip}
+                    aria-label={`Press and hold, then drag to reorder ${card.label}`}
+                    onPointerDown={(e) => onGripPointerDown(e, card.id)}
+                    onPointerMove={onGripPointerMove}
+                    onPointerUp={onGripPointerEnd}
+                    onPointerCancel={onGripPointerEnd}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={(e) => e.stopPropagation()}
+                  >⠿</button>
+                  <button
+                    type="button" style={styles.moveBtn} disabled={i === 0}
+                    aria-label={`Move ${card.label} earlier`}
+                    onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, -1)); }}
+                  >←</button>
+                  <button
+                    type="button" style={styles.moveBtn} disabled={i === cards.length - 1}
+                    aria-label={`Move ${card.label} later`}
+                    onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, 1)); }}
+                  >→</button>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default BoardView;

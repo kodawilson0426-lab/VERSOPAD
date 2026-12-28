@@ -1,14 +1,61 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28 ~15:23 EST (M1 checkpoint; all-milestones night session).
+Updated: 2026-12-28 ~15:50 EST (0.3.0 integration checkpoint built;
+GitHub push in progress).
 
 ## Tonight (Jane, away, auto-approved checkpoints)
 ALL milestones M1-M9 together as parallel streams across 8 lanes,
 capabilities universal across document types (rap/novel/poetry/
-screenplay/journal/general), quality gate over breadth. Verified
-integration checkpoints 16:00, 17:00, 18:00, 18:45, 20:28, 22:00 EST
-(APK + GitHub push each). M9 = release prep only; signing keystore/
-password must come from Jane via secure entry.
+screenplay/journal/general), quality gate over breadth. Jane moved
+checkpoint times to coordinator discretion (verified APK + GitHub push
+checkpoints through the evening, final report 22:00 EST); rebalance
+toward hard/important work (rhyme, Fountain, journal encryption,
+document model), trim easy/polish, open source to save time. Working
+schedule: M1 checkpoint landed early ~15:23; stream phase 1+2 modules
+all built+unit-tested by ~15:32; integration wiring (3 lanes, spec
+docs/WIRING.md) → checkpoint ~17:00 (0.3.0); further polish/hardening
+checkpoints ~18:30, ~20:00; final 22:00. M9 = release prep only;
+signing keystore/password must come from Jane via secure entry.
+
+## 0.3.0 checkpoint (~15:50 EST)
+- releases/VersoPad-0.3.0-debug.apk 11,983,874 bytes sha256
+  483e4d943c2ea6fbdcbae314a7223730b3fb410e3634636b4a76f9ff5d8c1865
+  v2-signed, zipalign OK, versionCode 3/0.3.0, min26/target37,
+  RECORD_AUDIO+MODIFY_AUDIO_SETTINGS, NO INTERNET. WordNet+CMUdict
+  assets inside APK.
+- All stream modules wired (I1 library/App, I2 canvas, I3 native:
+  shareFile, mic grant, editor v3 kinds, contract fold-in).
+  vitest 565/565, tsc clean, Gradle assembleDebug SUCCESSFUL
+  (Gradle 9.8.2 wrapper dist; stale daemons holding journal lock
+  killed). On-device unverified.
+- Cloud: S9 encrypted bundles + WebDAV adapter built/tested (11/11),
+  NOT yet UI-wired; no INTERNET permission yet. S10 Drive/Dropbox/
+  Firebase adapters in flight (behind config, setup-needed state).
+  docs/RESEARCH-CLOUD.md + docs/REGISTRATION-CLOUD.md in repo.
+  Next phase: cloud UI (bundle export/import first), Keystore
+  credential/token store, native HTTP if WebView CORS blocks,
+  PocketBase server/ package, polish/hardening, release-prep verify.
+
+## Stream modules built (wired in 0.3.0)
+- S1 WordLab/flow + WordNet 3.1 thesaurus (license verified, notice in
+  public/wordnet-LICENSE.txt, asset public/wordnet.tsv 10.6MB/152,921
+  entries) tests 29/29.
+- S2 audio: metronome count-in/subdivisions/swing, beat player persisted
+  per doc, voice recorder pinned to sections, take export, line-follow;
+  tests 53/53. Needs RECORD_AUDIO + WebView mic grant (I3).
+- S3 board/binder/entities/goals + BinderPanel/EntityPanel/touch drag;
+  tests 39/39. Entity store plaintext — never for private docs.
+- S4 screenplay: Fountain parser/generator round-trip, SmartType, scene/
+  character/beat panels, revisions; tests 38/38.
+- S5 journal/crypto: AES-GCM-256 + PBKDF2 210k, private session
+  (in-memory unlock, auto-lock, export guards); tests 58/58.
+- S6 creative: snapshots/branching, diff, clipboard, inbox, command
+  palette, presentation + panels; tests 52/52. Plaintext — private guard.
+- S7 export DOCX/PDF(+TOC)/EPUB(per-section) original generators +
+  release prep (R8, external signing config, docs/RELEASE.md);
+  tests 44/44 with export.test. Binary share bridge = I3.
+- S8 core v3: docType+metadata end-to-end, SQLite additive migration;
+  tests core-v3 19/19. Editor v3 section kinds = I3.
 
 ## M1 status: BUILT + VERIFIED off-device (checkpoint ~15:23 EST)
 - releases/VersoPad-0.2.0-debug.apk 7.6MB sha256

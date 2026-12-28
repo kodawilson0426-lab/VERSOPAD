@@ -86,6 +86,11 @@
 .vp-section[data-kind="outro"] { --vp-section-color: #00695c; }
 .vp-section[data-kind="adlibs"] { --vp-section-color: #ef6c00; }
 .vp-section[data-kind="notes"] { --vp-section-color: #616161; }
+.vp-section[data-kind="chapter"] { --vp-section-color: #6d4c41; }
+.vp-section[data-kind="scene"] { --vp-section-color: #00838f; }
+.vp-section[data-kind="stanza"] { --vp-section-color: #558b2f; }
+.vp-section[data-kind="act"] { --vp-section-color: #4527a0; }
+.vp-section[data-kind="part"] { --vp-section-color: #ad1457; }
 
 /* Label chip: presentation only (attr), never editable text/bodyText. */
 .vp-section::before {

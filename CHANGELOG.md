@@ -3,10 +3,62 @@
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
+## [0.3.0] — All-milestones integration checkpoint — 2026-12-28 ~15:50 EST
+
+> M2–M8 stream modules wired into the shared screens (docs/WIRING.md):
+> universal docTypes, Word Lab thesaurus/flow, music tools, board/
+> binder/entities, screenplay/Fountain, journal + private encryption,
+> creative systems, DOCX/PDF/EPUB export, encrypted backup bundles +
+> WebDAV adapter (modules; cloud UI/Keystore/INTERNET next phase),
+> release prep (M9 signing still Jane's secure-entry step).
+> Verified: vitest 565/565 (16 files), tsc clean, vite build,
+> Gradle assembleDebug BUILD SUCCESSFUL, APK v2-signed/zipalign OK,
+> versionCode 3, RECORD_AUDIO added, still no INTERNET permission.
+> APK releases/VersoPad-0.3.0-debug.apk 11,983,874 bytes sha256
+> 483e4d943c2ea6fbdcbae314a7223730b3fb410e3634636b4a76f9ff5d8c1865.
+> On-device unverified.
+
+### Added
+
+- Contract v3 universal document model (stream S8 core): every
+  document carries `docType`
+  (song|novel|poem|screenplay|journal|general) + `metadata` JSON
+  (`bpm`, `key`, `timeSignature`, `goalWords`, `tags`, `folder`,
+  `private`, `crypto{salt,iv,iterations}`), end-to-end through the
+  Kotlin plugin, SQLite, the TS bridge, and the browser-dev fallback.
+  `createDocument({title, docType?, metadata?})`; `saveDocument`
+  accepts `docType`/`metadata` (omitted = preserve, present = replace
+  wholesale); list summaries include both. The M0/M1
+  `createDocument(title)` shape still works (defaults song/{}).
+- Metadata validation identical on native and fallback paths: sane
+  bpm (20–400), musical key, timeSignature, goalWords, capped/deduped
+  tags, folder, `private`, exact crypto shape; unknown extension keys
+  preserved but bounded generic JSON (≤32 keys/object, ≤2,048-char
+  strings, ≤200-entry arrays, ≤4 container levels, ≤16,384 chars
+  serialized).
+- SectionKind expansion support in the bridge: `chapter|scene|stanza|
+  act|part` join the M1 kinds, with specialist default section kind
+  per document type (song verse, novel chapter, poem stanza,
+  screenplay scene, journal notes, general part).
+- Parallel streams S1–S7 build M2–M9 capabilities on the universal
+  model (WordLab/flow, music/audio, board/binder, screenplay/Fountain,
+  journal + AES-GCM/PBKDF2 encryption, creative systems, DOCX/PDF/EPUB
+  export + release prep); their entries land here as checkpoints
+  verify. No new dependencies in the S8 core; `LICENSES.md` unchanged.
+
+### Changed
+
+- SQLite DB v2 → v3, additive only: `doc_type` (DEFAULT 'song') and
+  `metadata_json` (DEFAULT '{}') columns added with existence-checked
+  ALTERs; M0/M1 documents read back as song/{} and are never
+  rewritten. Storage `schemaVersion` stays 1. The TS fallback applies
+  the same defaults to pre-v3 localStorage records.
+
 ## [0.2.0] — M1: rap vertical slice — 2026-12-28
 
-> Status: **M1 feature set built in parallel lanes; verified
-> off-device at integration; on-device acceptance pending Jane.**
+> Status: **shipped** (GitHub checkpoint `da2b3dd`); built in parallel
+> lanes, verified off-device at integration; on-device acceptance
+> pending Jane.
 > versionName 0.2.0, versionCode 2 (`package.json` +
 > `android/app/build.gradle`). Debug signing only. Jane was away for
 > this build session; the M1 design direction (graphite/amber +

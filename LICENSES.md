@@ -113,8 +113,27 @@ reference implementation only, not shipped).
   74790861f652b15e4ac49015a90074ad62a27690. Full verbatim license text
   ships in the APK at assets/cmudict-LICENSE.txt and in the lane doc.
   135,164 entries / 126,052 unique words compiled into our TSV format.
-- **No other datasets.** WordNet likewise if/when adopted (license
-  recorded here first). Hunspell dictionaries vary by dictionary —
+- **Princeton WordNet 3.1 (Word Lab thesaurus, ships in the APK).**
+  Compiled by our `reference/wordnet_compile.py` into our own TSV format
+  (`public/wordnet.tsv`, 10,569,032 bytes, 152,921 entries; Vite copies
+  `public/` into the bundle root, so it lands at `dist/wordnet.tsv` and
+  in the APK under `assets/public/wordnet.tsv` via Capacitor `cap sync`,
+  lazy-loaded by `src/wordlab/wordnet.ts`). Source archive:
+  https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz, SHA-256
+  `3f7d8be8ef6ecc7167d39b10d66954ec734280b5bdcd57f7d9eafe429d11c22a`
+  (pinned in the compiler; compile refuses on mismatch). License
+  verified from the header embedded in the archive's data files
+  (docs/lanes/S1-wordlab.md): permission to use, copy, modify and
+  distribute for any purpose without fee or royalty, provided the
+  copyright notice and disclaimer appear on ALL copies including
+  modifications; "WordNet 3.1 Copyright 2011 by Princeton University.
+  All rights reserved."; provided "AS IS" without warranties; the name
+  of Princeton University / Princeton may not be used in advertising or
+  publicity (we do not); title to copyright remains with Princeton
+  University. Notice compliance: full notice + disclaimer reproduced
+  verbatim in `public/wordnet-LICENSE.txt` (ships alongside the TSV)
+  and as `#` header comments in `public/wordnet.tsv` itself.
+- **No other datasets.** Hunspell dictionaries vary by dictionary —
   check each before any adoption.
 - **No external assets:** no stock images, icon packs, downloaded
   fonts, sound packs, templates, or outside sample text. Icons are our

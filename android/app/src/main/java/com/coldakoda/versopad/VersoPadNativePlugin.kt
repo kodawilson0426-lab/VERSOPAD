@@ -22,6 +22,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
@@ -30,7 +31,8 @@ import org.json.JSONObject
 
 /**
  * Capacitor plugin "VersoPadNative" — implements the native plugin interface
- * in docs/CONTRACT.md (v2, M1) exactly. The TypeScript side is
+ * in docs/CONTRACT.md (v3 universal: v2 analysis + docType/metadata)
+ * exactly. The TypeScript side is
  * src/native/bridge.ts, which also provides an identical-semantics
  * localStorage implementation for browser dev; keep validation rules,
  * limits, normalization, and error codes in sync between the two.
@@ -47,6 +49,8 @@ import org.json.JSONObject
  *   listSavedWords / addSavedWord / removeSavedWord -> { words: string[] }
  *   shareText      -> { shared: boolean }  (true = handed to the system
  *                      chooser; Android reports no completion signal)
+ *   shareFile      -> { shared: boolean }  (binary twin of shareText:
+ *                      canonical base64 payload, decoded-size capped)
  *   pickTextFile   -> { cancelled: true }
  *                     | { cancelled: false, name: string, text: string }
  *
@@ -66,6 +70,14 @@ import org.json.JSONObject
  * field is omitted, the stored overrides (SQLite) are applied; when it is
  * present — even as `{}` — exactly those overrides are applied. The TS
  * fallback mirrors this with its localStorage overrides.
+ *
+ * Document type/metadata (contract v3): documents and summaries carry
+ * `docType` (song|novel|poem|screenplay|journal|general) and `metadata`
+ * (JSON object, validated/capped by [validatedMetadata]). createDocument
+ * defaults omitted values to song/{}; saveDocument preserves the stored
+ * values when the fields are omitted and replaces them when present
+ * (metadata wholesale, never merged). Pre-v3 rows read as song/{} via
+ * the SQLite column defaults.
  *
  * Dictionary: `assets/cmudict.tsv` is read once, lazily, on the first
  * analyze/rhyme call and its bytes handed to the C++ core via
@@ -98,7 +110,7 @@ class VersoPadNativePlugin : Plugin() {
         store = DocumentStore(context)
     }
 
-    // -- Documents (M0, unchanged semantics) ------------------------------
+    // -- Documents (M0 semantics + v3 docType/metadata) -------------------
 
     @PluginMethod
     fun listDocuments(call: PluginCall) = guard(call) {
@@ -110,6 +122,8 @@ class VersoPadNativePlugin : Plugin() {
                     put("title", summary.title)
                     put("updatedAt", summary.updatedAt)
                     put("wordCount", summary.wordCount)
+                    put("docType", validatedStoredDocType(summary.docType))
+                    put("metadata", storedMetadataJson(summary.metadataJson))
                 },
             )
         }
@@ -123,6 +137,8 @@ class VersoPadNativePlugin : Plugin() {
             bodyJson = EMPTY_BODY_JSON,
             bodyText = "",
             now = System.currentTimeMillis(),
+            docType = validatedDocType(call) ?: DocumentStore.DEFAULT_DOC_TYPE,
+            metadataJson = (validatedMetadata(call) ?: JSONObject()).toString(),
         )
         call.resolve(JSObject().apply { put("document", document.toJSObject()) })
     }
@@ -147,6 +163,9 @@ class VersoPadNativePlugin : Plugin() {
             bodyJson = validatedBodyJson(call),
             bodyText = validatedBodyText(call),
             now = System.currentTimeMillis(),
+            // Null = field omitted = preserve stored value.
+            docType = validatedDocType(call),
+            metadataJson = validatedMetadata(call)?.toString(),
         )
         if (document == null) {
             call.reject("Document not found: $id", CODE_NOT_FOUND)
@@ -439,15 +458,38 @@ class VersoPadNativePlugin : Plugin() {
         val filename = validatedFilename(call)
         val mimeType = validatedMimeType(call)
         val text = validatedShareText(call)
+        launchShareChooser(call, filename, mimeType, text.toByteArray(Charsets.UTF_8))
+    }
 
+    /**
+     * Binary twin of [shareText]: [base64] is strict canonical padded
+     * base64 decoding to at most [MAX_SHARE_FILE_BYTES] bytes. Same
+     * chooser semantics: {shared:true} once launched, {shared:false} if
+     * the file cannot be written or no chooser can be shown; validation
+     * failures reject INVALID_ARGUMENT.
+     */
+    @PluginMethod
+    fun shareFile(call: PluginCall) = guard(call) {
+        val filename = validatedFilename(call)
+        val mimeType = validatedMimeType(call)
+        val bytes = validatedShareFileBytes(call)
+        launchShareChooser(call, filename, mimeType, bytes)
+    }
+
+    private fun launchShareChooser(
+        call: PluginCall,
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ) {
         val uri = try {
-            writeShareFile(filename, text)
+            writeShareFile(filename, bytes)
         } catch (e: IOException) {
             call.resolve(JSObject().apply { put("shared", false) })
-            return@guard
+            return
         } catch (e: RuntimeException) {
             call.resolve(JSObject().apply { put("shared", false) })
-            return@guard
+            return
         }
 
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -465,7 +507,7 @@ class VersoPadNativePlugin : Plugin() {
         val activity = activity
         if (activity == null || activity.isFinishing) {
             call.resolve(JSObject().apply { put("shared", false) })
-            return@guard
+            return
         }
         activity.runOnUiThread {
             val shared = try {
@@ -478,7 +520,7 @@ class VersoPadNativePlugin : Plugin() {
         }
     }
 
-    private fun writeShareFile(filename: String, text: String): Uri {
+    private fun writeShareFile(filename: String, bytes: ByteArray): Uri {
         val dir = File(context.cacheDir, SHARE_DIR)
         if (!dir.exists() && !dir.mkdirs()) {
             throw IOException("Could not create share directory")
@@ -489,9 +531,7 @@ class VersoPadNativePlugin : Plugin() {
         if (file.canonicalFile.parentFile != dir.canonicalFile) {
             throw IOException("Invalid share filename")
         }
-        FileOutputStream(file).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
-        }
+        FileOutputStream(file).use { out -> out.write(bytes) }
         // Authority matches the FileProvider declared in AndroidManifest.xml
         // (${applicationId}.fileprovider, cache-path "." covers cacheDir).
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -711,6 +751,286 @@ class VersoPadNativePlugin : Plugin() {
         return text
     }
 
+    /**
+     * Document type (contract v3): null when the field is omitted
+     * (create defaults to song; save preserves). Present values are
+     * trimmed/lowercased and must be in the enum.
+     */
+    private fun validatedDocType(call: PluginCall): String? {
+        if (!fieldPresent(call, "docType")) return null
+        val raw = call.data.opt("docType")
+        if (raw !is String) throw InvalidArgument("docType must be a string")
+        val normalized = raw.trim().lowercase(Locale.ROOT)
+        if (normalized !in DOCUMENT_TYPES) {
+            throw InvalidArgument(
+                "docType must be one of: ${DOCUMENT_TYPES.joinToString(", ")}",
+            )
+        }
+        return normalized
+    }
+
+    /** Stored docType, defensively defaulted (hand-edited DBs). */
+    private fun validatedStoredDocType(docType: String): String =
+        if (docType in DOCUMENT_TYPES) docType else DocumentStore.DEFAULT_DOC_TYPE
+
+    /**
+     * Document metadata (contract v3): null when omitted. Present values
+     * are validated + normalized exactly as validateMetadata in
+     * src/native/bridge.ts: known fields strictly typed/sane (bpm
+     * 20-400, musical key, timeSignature, goalWords, capped deduped
+     * tags, folder, private, crypto exactly {salt, iv, iterations}),
+     * unknown extension keys preserved but bounded generic JSON
+     * (key/string/array/depth caps, serialized size cap).
+     */
+    private fun validatedMetadata(call: PluginCall): JSONObject? {
+        if (!fieldPresent(call, "metadata")) return null
+        val raw = call.data.opt("metadata")
+        if (raw !is JSONObject) throw InvalidArgument("metadata must be an object")
+        return normalizeMetadata(raw)
+    }
+
+    private fun normalizeMetadata(raw: JSONObject): JSONObject {
+        if (raw.length() > MAX_METADATA_KEYS) {
+            throw InvalidArgument("metadata must contain at most $MAX_METADATA_KEYS keys")
+        }
+        val normalized = JSONObject()
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            validateMetadataKey(key, "metadata")
+            val value = raw.opt(key)
+            when (key) {
+                "bpm" -> {
+                    val bpm = (value as? Number)?.toDouble()
+                    if (bpm == null || !bpm.isFinite() || bpm < MIN_BPM || bpm > MAX_BPM) {
+                        throw InvalidArgument(
+                            "metadata.bpm must be a number between $MIN_BPM and $MAX_BPM",
+                        )
+                    }
+                    normalized.put(key, value)
+                }
+                "key" -> {
+                    if (value !is String) throw InvalidArgument("metadata.key must be a string")
+                    val musicalKey = value.trim()
+                    if (musicalKey.length > MAX_MUSICAL_KEY_LENGTH ||
+                        !MUSICAL_KEY_REGEX.matches(musicalKey)
+                    ) {
+                        throw InvalidArgument(
+                            "metadata.key must be a musical key such as \"C\", " +
+                                "\"C# minor\", or \"Bb\"",
+                        )
+                    }
+                    normalized.put(key, musicalKey)
+                }
+                "timeSignature" -> {
+                    if (value !is String) {
+                        throw InvalidArgument("metadata.timeSignature must be a string")
+                    }
+                    val timeSignature = value.trim()
+                    val match = TIME_SIGNATURE_REGEX.matchEntire(timeSignature)
+                    val numerator = match?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val denominator = match?.groupValues?.get(2)?.toIntOrNull() ?: 0
+                    if (match == null || numerator !in 1..32 ||
+                        denominator !in setOf(1, 2, 4, 8, 16, 32)
+                    ) {
+                        throw InvalidArgument(
+                            "metadata.timeSignature must look like \"4/4\" or \"6/8\"",
+                        )
+                    }
+                    normalized.put(key, timeSignature)
+                }
+                "goalWords" -> {
+                    val goal = (value as? Number)?.toDouble()
+                    if (goal == null || !goal.isFinite() || goal % 1.0 != 0.0 ||
+                        goal < 0 || goal > MAX_GOAL_WORDS
+                    ) {
+                        throw InvalidArgument(
+                            "metadata.goalWords must be an integer between 0 and $MAX_GOAL_WORDS",
+                        )
+                    }
+                    normalized.put(key, goal.toLong())
+                }
+                "tags" -> {
+                    if (value !is JSONArray || value.length() > MAX_TAGS) {
+                        throw InvalidArgument(
+                            "metadata.tags must be an array of at most $MAX_TAGS strings",
+                        )
+                    }
+                    val tags = JSONArray()
+                    val seen = mutableSetOf<String>()
+                    for (i in 0 until value.length()) {
+                        val tag = value.opt(i)
+                        if (tag !is String) {
+                            throw InvalidArgument("metadata.tags must contain only strings")
+                        }
+                        val trimmed = tag.trim()
+                        if (trimmed.length > MAX_TAG_LENGTH || hasControlChars(trimmed)) {
+                            throw InvalidArgument(
+                                "metadata.tags entries must be at most $MAX_TAG_LENGTH characters",
+                            )
+                        }
+                        if (trimmed.isNotEmpty() && seen.add(trimmed)) tags.put(trimmed)
+                    }
+                    normalized.put(key, tags)
+                }
+                "folder" -> {
+                    if (value !is String) throw InvalidArgument("metadata.folder must be a string")
+                    val folder = value.trim()
+                    if (folder.length > MAX_FOLDER_LENGTH || hasControlChars(folder)) {
+                        throw InvalidArgument(
+                            "metadata.folder must be at most $MAX_FOLDER_LENGTH characters",
+                        )
+                    }
+                    if (folder.isNotEmpty()) normalized.put(key, folder)
+                }
+                "private" -> {
+                    if (value !is Boolean) {
+                        throw InvalidArgument("metadata.private must be a boolean")
+                    }
+                    normalized.put(key, value)
+                }
+                "crypto" -> normalized.put(key, normalizeCryptoMetadata(value))
+                else -> normalized.put(
+                    key,
+                    validateMetadataExtension(value, "metadata.$key", 1),
+                )
+            }
+        }
+        if (normalized.toString().length > MAX_METADATA_JSON_LENGTH) {
+            throw InvalidArgument(
+                "metadata must serialize to at most $MAX_METADATA_JSON_LENGTH characters",
+            )
+        }
+        return normalized
+    }
+
+    private fun normalizeCryptoMetadata(value: Any?): JSONObject {
+        if (value !is JSONObject) {
+            throw InvalidArgument("metadata.crypto must be an object {salt, iv, iterations}")
+        }
+        val keys = value.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key !in setOf("salt", "iv", "iterations")) {
+                throw InvalidArgument("metadata.crypto has unknown key \"$key\"")
+            }
+        }
+        val salt = value.opt("salt")
+        if (salt !is String || !CRYPTO_VALUE_REGEX.matches(salt)) {
+            throw InvalidArgument(
+                "metadata.crypto.salt must be a base64 string of 8 to 256 characters",
+            )
+        }
+        val iv = value.opt("iv")
+        if (iv !is String || !CRYPTO_VALUE_REGEX.matches(iv)) {
+            throw InvalidArgument(
+                "metadata.crypto.iv must be a base64 string of 8 to 256 characters",
+            )
+        }
+        val iterations = (value.opt("iterations") as? Number)?.toDouble()
+        if (iterations == null || !iterations.isFinite() || iterations % 1.0 != 0.0 ||
+            iterations < 1 || iterations > MAX_CRYPTO_ITERATIONS
+        ) {
+            throw InvalidArgument(
+                "metadata.crypto.iterations must be an integer between 1 and " +
+                    "$MAX_CRYPTO_ITERATIONS",
+            )
+        }
+        return JSONObject()
+            .put("salt", salt)
+            .put("iv", iv)
+            .put("iterations", iterations.toLong())
+    }
+
+    /**
+     * Bounded generic JSON for unknown metadata keys: scalars, arrays,
+     * and objects up to MAX_METADATA_DEPTH container levels, each level
+     * capped. Returns a normalized copy. Mirrors the TS bridge.
+     */
+    private fun validateMetadataExtension(value: Any?, field: String, depth: Int): Any {
+        return when (value) {
+            null, JSONObject.NULL -> JSONObject.NULL
+            is Boolean -> value
+            is Number -> {
+                if (!value.toDouble().isFinite()) {
+                    throw InvalidArgument("$field must be a finite number")
+                }
+                value
+            }
+            is String -> {
+                if (value.length > MAX_METADATA_STRING_LENGTH) {
+                    throw InvalidArgument(
+                        "$field must be at most $MAX_METADATA_STRING_LENGTH characters",
+                    )
+                }
+                value
+            }
+            is JSONArray -> {
+                if (depth > MAX_METADATA_DEPTH) {
+                    throw InvalidArgument("$field is nested too deeply")
+                }
+                if (value.length() > MAX_METADATA_ARRAY_LENGTH) {
+                    throw InvalidArgument(
+                        "$field must contain at most $MAX_METADATA_ARRAY_LENGTH entries",
+                    )
+                }
+                val copy = JSONArray()
+                for (i in 0 until value.length()) {
+                    copy.put(
+                        validateMetadataExtension(value.opt(i), "$field[$i]", depth + 1),
+                    )
+                }
+                copy
+            }
+            is JSONObject -> {
+                if (depth > MAX_METADATA_DEPTH) {
+                    throw InvalidArgument("$field is nested too deeply")
+                }
+                if (value.length() > MAX_METADATA_KEYS) {
+                    throw InvalidArgument("$field must contain at most $MAX_METADATA_KEYS keys")
+                }
+                val copy = JSONObject()
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    validateMetadataKey(key, field)
+                    copy.put(
+                        key,
+                        validateMetadataExtension(value.opt(key), "$field.$key", depth + 1),
+                    )
+                }
+                copy
+            }
+            else -> throw InvalidArgument(
+                "$field must be a string, number, boolean, null, array, or object",
+            )
+        }
+    }
+
+    private fun validateMetadataKey(key: String, field: String) {
+        if (key.isEmpty() || key.length > MAX_METADATA_KEY_LENGTH || hasControlChars(key)) {
+            throw InvalidArgument(
+                "$field keys must be 1 to $MAX_METADATA_KEY_LENGTH characters " +
+                    "without control characters",
+            )
+        }
+    }
+
+    private fun hasControlChars(value: String): Boolean =
+        value.any { it.code < 0x20 || it.code == 0x7F }
+
+    /**
+     * Stored metadata_json -> object for JS. Values were validated on
+     * write; a corrupt/hand-edited row degrades to {} rather than
+     * failing the whole document read (never lose the writing).
+     */
+    private fun storedMetadataJson(metadataJson: String): JSONObject =
+        try {
+            normalizeMetadata(JSONObject(metadataJson))
+        } catch (e: Exception) {
+            JSONObject()
+        }
+
     private fun validatedStrictness(call: PluginCall): Double {
         if (!fieldPresent(call, "strictness")) return DEFAULT_STRICTNESS
         val value = call.data.opt("strictness")
@@ -864,6 +1184,43 @@ class VersoPadNativePlugin : Plugin() {
         return text
     }
 
+    /**
+     * Strict canonical-base64 decode mirroring bridge.ts: length a
+     * multiple of 4, standard alphabet, final "=" / "==" padding only,
+     * decoded size capped before allocating the full payload.
+     */
+    private fun validatedShareFileBytes(call: PluginCall): ByteArray {
+        val base64 = requiredString(call, "base64")
+        if (base64.length > MAX_SHARE_FILE_BASE64_LENGTH) {
+            throw InvalidArgument(
+                "base64 must decode to at most $MAX_SHARE_FILE_BYTES bytes",
+            )
+        }
+        if (base64.length % 4 != 0 || !BASE64_REGEX.matches(base64)) {
+            throw InvalidArgument("base64 must be canonical padded base64")
+        }
+        val padding = when {
+            base64.endsWith("==") -> 2
+            base64.endsWith("=") -> 1
+            else -> 0
+        }
+        val decodedLength = (base64.length / 4) * 3 - padding
+        if (decodedLength < 0 || decodedLength > MAX_SHARE_FILE_BYTES) {
+            throw InvalidArgument(
+                "base64 must decode to at most $MAX_SHARE_FILE_BYTES bytes",
+            )
+        }
+        val bytes = try {
+            Base64.getDecoder().decode(base64)
+        } catch (e: IllegalArgumentException) {
+            throw InvalidArgument("base64 must be canonical padded base64")
+        }
+        if (bytes.size != decodedLength) {
+            throw InvalidArgument("base64 must be canonical padded base64")
+        }
+        return bytes
+    }
+
     private fun DocumentStore.StoredDocument.toJSObject(): JSObject = JSObject().apply {
         put("schemaVersion", SCHEMA_VERSION)
         put("id", id)
@@ -872,6 +1229,8 @@ class VersoPadNativePlugin : Plugin() {
         put("bodyText", bodyText)
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
+        put("docType", validatedStoredDocType(docType))
+        put("metadata", storedMetadataJson(metadataJson))
     }
 
     companion object {
@@ -897,8 +1256,31 @@ class VersoPadNativePlugin : Plugin() {
         const val MAX_PHONEME_TOKENS = 64
         const val MAX_OVERRIDES = 10_000
         const val MAX_SAVED_WORDS = 10_000
+        // Contract v3 document type/metadata caps (mirror bridge.ts).
+        val DOCUMENT_TYPES = listOf(
+            "song", "novel", "poem", "screenplay", "journal", "general",
+        )
+        const val MAX_METADATA_JSON_LENGTH = 16_384
+        const val MAX_METADATA_KEYS = 32
+        const val MAX_METADATA_KEY_LENGTH = 64
+        const val MAX_METADATA_STRING_LENGTH = 2048
+        const val MAX_METADATA_ARRAY_LENGTH = 200
+        const val MAX_METADATA_DEPTH = 4
+        const val MAX_TAGS = 50
+        const val MAX_TAG_LENGTH = 64
+        const val MAX_FOLDER_LENGTH = 200
+        const val MAX_MUSICAL_KEY_LENGTH = 32
+        const val MIN_BPM = 20
+        const val MAX_BPM = 400
+        const val MAX_GOAL_WORDS = 10_000_000
+        const val MAX_CRYPTO_ITERATIONS = 5_000_000
+
         const val MAX_FILENAME_LENGTH = 255
         const val MAX_SHARE_TEXT_LENGTH = 16_000_000
+        const val MAX_SHARE_FILE_BYTES = 64 * 1024 * 1024
+        // Longest canonical base64 string within the decoded cap.
+        const val MAX_SHARE_FILE_BASE64_LENGTH =
+            ((MAX_SHARE_FILE_BYTES + 2) / 3) * 4
         const val MAX_PICK_BYTES = 10L * 1024 * 1024
 
         const val DICTIONARY_ASSET = "cmudict.tsv"
@@ -927,8 +1309,16 @@ class VersoPadNativePlugin : Plugin() {
         const val CODE_READ_ERROR = "READ_ERROR"
         const val CODE_PICK_UNAVAILABLE = "PICK_UNAVAILABLE"
 
+        private val MUSICAL_KEY_REGEX = Regex(
+            "^[A-Ga-g][#b\u266F\u266D]?\\s?(major|minor|maj|min|m|dorian|" +
+                "phrygian|lydian|mixolydian|aeolian|ionian|locrian)?$",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TIME_SIGNATURE_REGEX = Regex("^(\\d{1,2})/(\\d{1,2})$")
+        private val CRYPTO_VALUE_REGEX = Regex("^[A-Za-z0-9+/=_-]{8,256}$")
         private val WORD_REGEX = Regex("^[a-z]+('[a-z]+)*$")
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val BASE64_REGEX = Regex("^[A-Za-z0-9+/]*={0,2}$")
         private val MIME_REGEX = Regex(
             "^[a-z0-9!#$&^_.+\\-]+/[a-z0-9!#$&^_.+\\-]+" +
                 "(\\s*;\\s*[a-z0-9!#$&^_.+\\-]+=[a-z0-9!#$&^_.+\\-]+)*$",

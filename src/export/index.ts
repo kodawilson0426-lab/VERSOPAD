@@ -33,7 +33,7 @@
 // one verse section rather than losing the words; JSON import is stricter
 // (a backup with an unparseable bodyJson is rejected, see below).
 
-import type { SectionKind, VersoDocument } from "../contract";
+import type { DocumentType, SectionKind, VersoDocument } from "../contract";
 
 export type ImportKind = "txt" | "markdown" | "json";
 
@@ -62,6 +62,7 @@ const MAX_TEXT_CHARS = 2_000_000; // contract: text max 2,000,000 chars
 
 const SECTION_KINDS: readonly SectionKind[] = [
   "verse", "hook", "chorus", "bridge", "intro", "outro", "adlibs", "notes",
+  "chapter", "scene", "stanza", "act", "part",
 ];
 
 const KIND_DISPLAY: Record<SectionKind, string> = {
@@ -73,10 +74,24 @@ const KIND_DISPLAY: Record<SectionKind, string> = {
   outro: "Outro",
   adlibs: "Adlibs",
   notes: "Notes",
+  chapter: "Chapter",
+  scene: "Scene",
+  stanza: "Stanza",
+  act: "Act",
+  part: "Part",
 };
 
 function defaultLabel(kind: SectionKind): string {
   return kind === "verse" ? "Verse 1" : KIND_DISPLAY[kind];
+}
+
+const DOCUMENT_TYPES: readonly DocumentType[] = [
+  "song", "novel", "poem", "screenplay", "journal", "general",
+];
+
+function isDocumentType(value: unknown): value is DocumentType {
+  return typeof value === "string" &&
+    (DOCUMENT_TYPES as readonly string[]).includes(value);
 }
 
 function isSectionKind(value: unknown): value is SectionKind {
@@ -790,6 +805,8 @@ function parseJsonImport(text: string): ImportedDocument[] {
       bodyText: typeof entry.bodyText === "string" ? entry.bodyText : "",
       createdAt: typeof entry.createdAt === "number" ? entry.createdAt : 0,
       updatedAt: typeof entry.updatedAt === "number" ? entry.updatedAt : 0,
+      docType: isDocumentType(entry.docType) ? entry.docType : "song",
+      metadata: isRecord(entry.metadata) ? entry.metadata : {},
     };
     return {
       id: newId(),

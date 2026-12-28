@@ -23,6 +23,12 @@ export const SECTION_KINDS: readonly SectionKind[] = [
   "outro",
   "adlibs",
   "notes",
+  // v3 universal kinds (novel/poem/screenplay/general).
+  "chapter",
+  "scene",
+  "stanza",
+  "act",
+  "part",
 ];
 
 export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
@@ -34,6 +40,11 @@ export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
   outro: "Outro",
   adlibs: "Ad-libs",
   notes: "Notes",
+  chapter: "Chapter",
+  scene: "Scene",
+  stanza: "Stanza",
+  act: "Act",
+  part: "Part",
 };
 
 export function isSectionKind(value: unknown): value is SectionKind {

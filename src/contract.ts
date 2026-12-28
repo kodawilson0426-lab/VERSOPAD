@@ -1,7 +1,24 @@
-// VersoPad shared contract v2 (M1) — coordinator-owned. See docs/CONTRACT.md.
+// VersoPad shared contract v3 (universal, additive over v2/M1).
 // Storage schemaVersion stays 1; bodyJson internal doc is v2 (sections),
-// migrated additively by the editor so M0 documents still open.
+// migrated additively by the editor so M0 documents still open. v3 adds
+// document docType/metadata and widens SectionKind (chapter/scene/stanza/
+// act/part) without changing any M1 kind or behavior.
 export const SCHEMA_VERSION = 1;
+
+export type DocumentType =
+  | "song" | "novel" | "poem" | "screenplay" | "journal" | "general";
+
+/**
+ * Known metadata fields. The bridge additionally preserves bounded
+ * extension keys (see validateMetadata in src/native/bridge.ts), so
+ * stored metadata may carry more than these fields.
+ */
+export interface DocumentMetadata {
+  bpm?: number; key?: string; timeSignature?: string;
+  goalWords?: number; tags?: string[]; folder?: string;
+  private?: boolean;
+  crypto?: { salt: string; iv: string; iterations: number };
+}
 
 export interface VersoDocument {
   schemaVersion: 1;
@@ -11,6 +28,10 @@ export interface VersoDocument {
   bodyText: string;
   createdAt: number;
   updatedAt: number;
+  /** v3: defaults to "song" for pre-v3 documents. */
+  docType: DocumentType;
+  /** v3: defaults to {} for pre-v3 documents. */
+  metadata: DocumentMetadata;
 }
 
 export interface DocumentSummary {
@@ -18,11 +39,14 @@ export interface DocumentSummary {
   title: string;
   updatedAt: number;
   wordCount: number;
+  docType: DocumentType;
+  metadata: DocumentMetadata;
 }
 
 export type SectionKind =
   | "verse" | "hook" | "chorus" | "bridge"
-  | "intro" | "outro" | "adlibs" | "notes";
+  | "intro" | "outro" | "adlibs" | "notes"
+  | "chapter" | "scene" | "stanza" | "act" | "part";
 
 export interface SectionInfo {
   id: string;
@@ -69,10 +93,14 @@ export type PronunciationOverrides = Record<string, string>;
 
 export interface VersoPadNativePlugin {
   listDocuments(): Promise<{ documents: DocumentSummary[] }>;
-  createDocument(options: { title: string }): Promise<{ document: VersoDocument }>;
+  createDocument(options: {
+    title: string; docType?: DocumentType; metadata?: DocumentMetadata;
+  }): Promise<{ document: VersoDocument }>;
   loadDocument(options: { id: string }): Promise<{ document: VersoDocument }>;
   saveDocument(options: {
     id: string; title: string; bodyJson: string; bodyText: string;
+    /** Omitted = preserve stored value; present = replace (metadata wholesale). */
+    docType?: DocumentType; metadata?: DocumentMetadata;
   }): Promise<{ document: VersoDocument }>;
   deleteDocument(options: { id: string }): Promise<{ deleted: boolean }>;
   analyzeText(options: {
@@ -91,8 +119,15 @@ export interface VersoPadNativePlugin {
   addSavedWord(options: { word: string }): Promise<{ words: string[] }>;
   removeSavedWord(options: { word: string }): Promise<{ words: string[] }>;
   shareText(options: { filename: string; mimeType: string; text: string }): Promise<{ shared: boolean }>;
+  /** Binary share: base64 payload, decoded-size capped (see bridge). */
+  shareFile(options: {
+    filename: string; mimeType: string; base64: string;
+  }): Promise<{ shared: boolean }>;
   pickTextFile(): Promise<
     | { cancelled: true }
     | { cancelled: false; name: string; text: string }
   >;
 }
+
+/** Back-compat alias: SectionKind itself is the v3 (widened) union now. */
+export type SectionKindV3 = SectionKind;

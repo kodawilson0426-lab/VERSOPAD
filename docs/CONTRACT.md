@@ -182,3 +182,48 @@ scripts/verify-apk.sh, version bump files (package.json,
 android/app/build.gradle versionName 0.2.0/versionCode 2),
 docs/lanes/L8-docs-m1.md. STATE.md coordinator at integration.
 Coordinator: CONTRACT.md, src/contract.ts, integration, build, push.
+
+## Tonight addendum — Contract v3 universal (coordinator, 2026-12-28 ~15:25 EST)
+Jane: ALL milestones M1-M9 together, capabilities universal across
+document types, quality gate over breadth. Checkpoints 16:00, 17:00,
+18:00, 18:45, 20:28, 22:00 EST (APK+push each, auto-approved).
+M9 release prep only (keystore/password from Jane via secure entry).
+
+Universal model: DocumentType = song|novel|poem|screenplay|journal|
+general. Every document has docType + metadata JSON {bpm?,key?,
+timeSignature?,goalWords?,tags?:string[],folder?,private?:boolean,
+crypto?:{salt,iv,iterations}} stored additively (SQLite columns
+doc_type/metadata, defaults song/{}; M0/M1 docs keep opening).
+SectionKind expands additively: + chapter|scene|stanza|act|part.
+Specialist defaults per type (song: verse/hook; novel: chapter/scene;
+poem: stanza; screenplay: scene/act; journal: entry=notes section;
+general: part) — same section engine everywhere.
+Private/journal encryption: bodyJson/bodyText encrypted in TS via
+WebCrypto AES-GCM, key from passphrase PBKDF2-SHA256 210k iterations,
+salt/iv in metadata, stored title "Private entry", unlock in-memory
+only, wrong passphrase = clean error, never plaintext fallback.
+
+Streams (disjoint files; coordinator wires shared screens):
+S1 WordLab/flow M2: src/wordlab/**, src/components/FlowView.tsx,
+  WordNet asset+compiler if license verified (else original
+  alliteration/phrase modes only), tests/wordlab.test.ts.
+S2 Music/audio M3: src/audio/**, src/components/PerformanceStrip.tsx,
+  tests/audio.test.ts. Metronome/beat loop/waveform/recorder pinned
+  to section id; audio blobs IndexedDB (native files later).
+S3 Board/binder M4: src/board/**, src/components/BoardView.tsx,
+  tests/board.test.ts. Universal board/binder/tags/goals/characters.
+S4 Screenplay M5: src/screenplay/**, tests/screenplay.test.ts.
+  Fountain parse/generate round-trip, element detection, scene list.
+S5 Journal/crypto M6: src/journal/**, src/components/JournalHome.tsx,
+  tests/journal.test.ts. Calendar/tags/prompts/encryption.
+S6 Creative M7: src/creative/**, src/components/CommandPalette.tsx,
+  tests/creative.test.ts. Snapshots/branching model, idea inbox,
+  creative clipboard, presentation mode data.
+S7 Export/release M8/M9: src/export/docx.ts,pdf.ts,epub.ts (original
+  generators), tests/export-formats.test.ts, docs/RELEASE.md,
+  android release config (R8, external signing props, NO keystore).
+S8 Core/QA/docs: src/contract.ts support, src/native/bridge.ts,
+  native/kotlin/**, android java copies, docs (README/ARCH/CONTEXT/
+  CHANGELOG/LICENSES), version bumps, tests/core-v3.test.ts.
+Coordinator: CONTRACT, shared screen wiring at checkpoints, builds,
+STATE, commits, pushes. Streams must not edit shared screens/bridge.

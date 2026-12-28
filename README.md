@@ -2,9 +2,11 @@
 
 VersoPad is a local-first creative writing studio for Android, built as a
 real APK. The flagship workspace is rap/lyric writing (sections, bars,
-rhyme and flow analysis); novel, screenwriting, and journal workspaces
-follow in later milestones. Everything runs on-device: no account, no
-cloud, no network calls in the writing path, $0 stack.
+rhyme and flow analysis); the document model is universal — song, novel,
+poem, screenplay, journal, and general documents share one section
+engine, one library, and one set of tools (contract v3, below).
+Everything runs on-device: no account, no cloud, no network calls in
+the writing path, $0 stack.
 
 Package: `com.coldakoda.versopad` · Version: 0.2.0 (versionCode 2) ·
 minSdk 26 (Android 8+) · target/compile SDK 37 · Reference device:
@@ -12,11 +14,52 @@ Galaxy Note10+ (Android 12).
 
 Governing documents: `docs/REVISED-PLAN-2026-12-28.md` (plan and
 milestones M0–M9), `docs/CONTRACT.md` (shared hybrid contract; M1
-addendum = contract v2),
+addendum = contract v2, tonight addendum = contract v3 universal),
 `STATE.md` (current status), `ARCHITECTURE.md`, `CONTEXT.md` (decisions),
 `LICENSES.md` (dependency licenses and attribution).
 
-## M1 scope — rap vertical slice (0.2.0)
+## Tonight: all milestones, universal documents (contract v3)
+
+Jane's direction for the 2026-12-28 night session (away, auto-approved
+checkpoints at 16:00 / 17:00 / 18:00 / 18:45 / 20:28 / 22:00 EST, APK +
+GitHub push each): **all milestones M1–M9 together** as parallel
+streams, capabilities universal across document types, quality gate
+over breadth. M9 is release prep only — the signing keystore/password
+must come from Jane via secure entry, so no signed release tonight.
+
+Contract v3 (additive; storage `schemaVersion` stays 1):
+
+- **DocumentType** `song|novel|poem|screenplay|journal|general` +
+  **metadata** JSON (`bpm`, `key`, `timeSignature`, `goalWords`,
+  `tags`, `folder`, `private`, `crypto{salt,iv,iterations}`) on every
+  document, stored in SQLite columns `doc_type` / `metadata_json`
+  (DB v3 additive migration; M0/M1 documents default to `song` / `{}`).
+  Bridge: `createDocument({title, docType?, metadata?})`,
+  `saveDocument` accepts `docType`/`metadata` (omitted = preserve,
+  present = replace), summaries include both. Metadata is validated
+  and capped on both the Kotlin and TS-fallback paths (sane bpm/key/
+  tags, bounded extension keys, 16 KB serialized cap).
+- **SectionKind** expands additively: `chapter|scene|stanza|act|part`
+  join the M1 kinds. Specialist defaults per type (song: verse/hook;
+  novel: chapter/scene; poem: stanza; screenplay: scene/act; journal:
+  entry = notes section; general: part) — same section engine
+  everywhere.
+- **Private/journal encryption** (journal stream): body encrypted in
+  TS via WebCrypto AES-GCM, key from passphrase (PBKDF2-SHA256, 210k
+  iterations), salt/iv in metadata, stored title "Private entry",
+  unlock in-memory only, wrong passphrase = clean error, never a
+  plaintext fallback.
+- Streams (disjoint ownership, coordinator wires shared screens):
+  S1 WordLab/flow (M2), S2 music/audio (M3), S3 board/binder (M4),
+  S4 screenplay/Fountain (M5), S5 journal/crypto (M6), S6 creative
+  systems (M7), S7 export formats + release prep (M8/M9), S8 core/QA/
+  docs (this contract-v3 core). Per-stream reports in `docs/lanes/`.
+
+## M1 scope — rap vertical slice (0.2.0, shipped)
+
+M1 shipped as 0.2.0 (GitHub checkpoint `da2b3dd`): built and verified
+off-device (tests, C++/Python golden vectors, Gradle APK, signature/
+alignment/badging checks); on-device acceptance is Jane's.
 
 M1 builds the rap/lyric slice on the M0 hybrid foundation:
 
@@ -53,9 +96,11 @@ M1 builds the rap/lyric slice on the M0 hybrid foundation:
   (`VersoPadNative`), autosave, no account/cloud/network in the writing
   path. Debug signing only; no release keystore yet.
 
-Not in M1: music tools / performance strip (M3), novel (M4),
+Not in M1 itself: music tools / performance strip (M3), novel (M4),
 screenwriting (M5), journal + encryption (M6), DOCX/PDF export (M8),
-signed release (M9). See the plan for the full milestone map.
+signed release (M9) — all pulled into tonight's parallel streams
+above, on the universal document model. See the plan for the full
+milestone map.
 
 ### M0 (0.1.0) — what it proved
 

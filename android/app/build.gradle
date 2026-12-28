@@ -7,6 +7,38 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// --- Release signing (S7 / M9 prep) -------------------------------------
+// Credentials are NEVER stored in this repo and NEVER invented here.
+// Jane supplies them later via secure entry, in one of two ways:
+//   1. android/keystore.properties (gitignored, like *.jks/*.keystore):
+//        storeFile=/absolute/path/to/versopad-release.jks
+//        storePassword=...
+//        keyAlias=...
+//        keyPassword=...
+//      A relative storeFile is resolved against the android/ directory.
+//   2. Environment variables: VERSOPAD_RELEASE_STORE_FILE,
+//      VERSOPAD_RELEASE_STORE_PASSWORD, VERSOPAD_RELEASE_KEY_ALIAS,
+//      VERSOPAD_RELEASE_KEY_PASSWORD (env wins over the properties file).
+// If any value is missing, no signing config is created and the release
+// build is unsigned (assembleRelease still works; the APK/AAB simply
+// cannot be installed/published until Jane provides the keystore).
+// Passwords are never logged.
+def releaseSigningProps = new Properties()
+def releaseSigningPropsFile = rootProject.file('keystore.properties')
+if (releaseSigningPropsFile.exists()) {
+    releaseSigningPropsFile.withInputStream { releaseSigningProps.load(it) }
+}
+def releaseStoreFilePath = System.getenv('VERSOPAD_RELEASE_STORE_FILE') ?: releaseSigningProps.getProperty('storeFile')
+def releaseStorePassword = System.getenv('VERSOPAD_RELEASE_STORE_PASSWORD') ?: releaseSigningProps.getProperty('storePassword')
+def releaseKeyAlias = System.getenv('VERSOPAD_RELEASE_KEY_ALIAS') ?: releaseSigningProps.getProperty('keyAlias')
+def releaseKeyPassword = System.getenv('VERSOPAD_RELEASE_KEY_PASSWORD') ?: releaseSigningProps.getProperty('keyPassword')
+def releaseSigningConfigured = [releaseStoreFilePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it != null && !it.trim().isEmpty() }
+if (releaseSigningConfigured) {
+    logger.lifecycle('VersoPad release signing: configured (external credentials found).')
+} else {
+    logger.lifecycle('VersoPad release signing: not configured — release builds will be UNSIGNED until Jane provides keystore credentials (see docs/RELEASE.md).')
+}
+
 android {
     namespace = "com.coldakoda.versopad"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -24,8 +56,8 @@ android {
     defaultConfig {
         applicationId "com.coldakoda.versopad"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 2
-        versionName "0.2.0"
+        versionCode 3
+        versionName "0.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
@@ -41,10 +73,30 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile rootProject.file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                // Signature schemes left at AGP defaults (v2/v3 on;
+                // v1 JAR signing is unnecessary at minSdk 26).
+            }
+        }
+    }
     buildTypes {
         release {
+            // R8 code shrinking + obfuscation, and resource shrinking
+            // (requires minify). Keep rules: proguard-rules.pro.
             minifyEnabled true
+            shrinkResources true
+            debuggable false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
+            // else: unsigned release build (see signing note above).
         }
     }
 }

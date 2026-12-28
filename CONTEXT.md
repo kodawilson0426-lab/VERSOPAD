@@ -188,9 +188,49 @@ performance budgets still hold (cold start, typing, rhyme-query
 latency) — big is fine, slow is not. M1 consequence: the full CMUdict
 asset ships untrimmed.
 
+## Tonight: all milestones together, universal documents (contract v3)
+
+Jane, 2026-12-28 (~15:25 EST), away with auto-approved checkpoints
+(16:00–22:00 EST, APK + GitHub push each): **all milestones M1–M9
+together** as parallel streams across 8 lanes, capabilities universal
+across document types, quality gate over breadth. This supersedes the
+one-milestone-at-a-time sequencing, not the milestone definitions.
+M1 (0.2.0) shipped first (GitHub checkpoint `da2b3dd`, verified
+off-device; on-device verdict still Jane's). M9 tonight is release
+prep only: the signing keystore/password must come from Jane via
+secure entry — no keystore is created by an agent, ever.
+
+Why universal: a song, a novel chapter, a screenplay scene, and a
+journal entry are the same object — titled sections with metadata —
+so board/binder, tags, goals, snapshots, search, and export are built
+once and work everywhere, with specialist defaults per type instead
+of per-workspace silos. Contract v3 is additive: `docType`
+(song|novel|poem|screenplay|journal|general) + `metadata` JSON in new
+SQLite columns (`doc_type`, `metadata_json`, DB v3), M0/M1 documents
+defaulting to song/{}; SectionKind grows by chapter/scene/stanza/act/
+part. Old documents still open is a hard regression gate at every
+checkpoint.
+
+Two semantics decisions worth recording:
+
+- **Omitted = preserve on save.** Autosave snapshots that know nothing
+  about docType/metadata must never wipe them, so `saveDocument`
+  preserves omitted fields and replaces present ones (metadata
+  wholesale, not merged — merge semantics would make deleting a tag
+  or clearing crypto parameters impossible to express).
+- **Metadata is validated and capped, extension keys bounded.**
+  Known fields are strictly sane (bpm/key/timeSignature/tags/crypto
+  shape) identically in Kotlin and the TS fallback; unknown keys are
+  allowed for stream features (characters, board state) but size/
+  shape-capped (16 KB serialized) so metadata never becomes a second,
+  unvalidated document body. Private/journal encryption parameters
+  live in metadata (`crypto{salt,iv,iterations}`); the passphrase and
+  derived key never touch storage.
+
 ## Deferred on purpose
 
 No collaboration, no cloud, no AI rewriting. Journal passphrase
-encryption is designed into the schema now, shipped with the journal
-milestone (M6). DOCX/PDF/EPUB/FDX export is evaluated at its milestone,
-not promised. Microphone permission only when recording ships.
+encryption ships with the journal stream tonight (M6/S5) on the
+contract-v3 metadata design. DOCX/PDF/EPUB export is tonight's S7
+stream (original generators); FDX remains evaluated, not promised.
+Microphone permission only when recording ships.

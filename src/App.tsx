@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { LibraryScreen } from "./screens/LibraryScreen";
 import { CanvasScreen } from "./screens/CanvasScreen";
+import { PrivateDocumentSession } from "./journal/session";
 
 /*
  * VersoPad root (lane 3). State-based navigation, no router library:
@@ -10,6 +11,10 @@ import { CanvasScreen } from "./screens/CanvasScreen";
  * (./design/global.css).
  *
  * Responsibilities kept here:
+ * - One PrivateDocumentSession for the whole app (WIRING.md contract
+ *   1), passed to both screens; every private document locks when the
+ *   app is backgrounded (visibilitychange hidden + Capacitor
+ *   appStateChange inactive). The session's idle auto-lock composes.
  * - Android hardware back button: canvas flushes its save then returns
  *   to the library; in the library the app exits.
  * - Keyboard-aware height: --app-height tracks visualViewport so the
@@ -24,6 +29,13 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ kind: "library" });
   const routeRef = useRef<Route>(route);
   const canvasBackRef = useRef<(() => Promise<void>) | null>(null);
+  // Exactly one session per app lifetime; plaintext/passphrases live
+  // only inside it, in memory, while a private document is unlocked.
+  const privateSessionRef = useRef<PrivateDocumentSession | null>(null);
+  if (privateSessionRef.current === null) {
+    privateSessionRef.current = new PrivateDocumentSession();
+  }
+  const privateSession = privateSessionRef.current;
 
   useEffect(() => {
     routeRef.current = route;
@@ -35,6 +47,38 @@ export default function App() {
     },
     [],
   );
+
+  // Lock every private document when the app leaves the foreground.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        privateSession.lockAll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    let cancelled = false;
+    let handle: Awaited<ReturnType<typeof CapacitorApp.addListener>> | undefined;
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+        if (!isActive) privateSession.lockAll();
+      })
+        .then((listener) => {
+          if (cancelled) {
+            void listener.remove();
+          } else {
+            handle = listener;
+          }
+        })
+        .catch(() => {
+          // App plugin unavailable; visibilitychange still locks.
+        });
+    }
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      void handle?.remove();
+    };
+  }, [privateSession]);
 
   // Keyboard-aware layout height.
   useEffect(() => {
@@ -89,6 +133,7 @@ export default function App() {
       {route.kind === "library" ? (
         <LibraryScreen
           onOpen={(documentId) => setRoute({ kind: "canvas", documentId })}
+          privateSession={privateSession}
         />
       ) : (
         <CanvasScreen
@@ -96,6 +141,7 @@ export default function App() {
           documentId={route.documentId}
           onBack={() => setRoute({ kind: "library" })}
           registerBackHandler={registerCanvasBack}
+          privateSession={privateSession}
         />
       )}
     </div>

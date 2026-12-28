@@ -1,9 +1,12 @@
-import type { DocumentSummary } from "../contract";
+import type { CSSProperties } from "react";
+import { docTypeDefaults } from "../board";
+import type { LibraryDocumentSummary } from "../screens/libraryWiring";
+import { isPrivateSummary } from "../screens/libraryWiring";
 import { TrashIcon } from "../icons";
 import { formatUpdatedAt, pluralize } from "./format";
 
 interface DocumentCardProps {
-  document: DocumentSummary;
+  document: LibraryDocumentSummary;
   confirmingDelete: boolean;
   deleteBusy: boolean;
   onOpen: (id: string) => void;
@@ -23,6 +26,13 @@ export function DocumentCard({
 }: DocumentCardProps) {
   const title = doc.title.trim();
   const displayTitle = title || "Untitled";
+  const typeLabel = docTypeDefaults(doc.docType).label;
+  const isPrivate = isPrivateSummary(doc);
+  // Folder/tags only ever come from stored metadata; a private
+  // document's real folder/tags are inside its ciphertext and are
+  // never shown here.
+  const folder = isPrivate ? undefined : doc.metadata.folder;
+  const tags = isPrivate ? [] : (doc.metadata.tags ?? []);
   return (
     <li className="vp-doc-card">
       <div className="vp-doc-card__row">
@@ -42,12 +52,36 @@ export function DocumentCard({
             {displayTitle}
           </span>
           <span className="vp-doc-card__meta">
-            <span>{formatUpdatedAt(doc.updatedAt)}</span>
+            <span>{typeLabel}</span>
+            {isPrivate && (
+              <>
+                <span aria-hidden={true}>·</span>
+                <span style={privateBadgeStyle}>Private</span>
+              </>
+            )}
             <span aria-hidden={true}>·</span>
-            <span>
-              {doc.wordCount.toLocaleString()}{" "}
-              {pluralize(doc.wordCount, "word")}
-            </span>
+            <span>{formatUpdatedAt(doc.updatedAt)}</span>
+            {!isPrivate && (
+              <>
+                <span aria-hidden={true}>·</span>
+                <span>
+                  {doc.wordCount.toLocaleString()}{" "}
+                  {pluralize(doc.wordCount, "word")}
+                </span>
+              </>
+            )}
+            {folder && (
+              <>
+                <span aria-hidden={true}>·</span>
+                <span>{folder}</span>
+              </>
+            )}
+            {tags.length > 0 && (
+              <>
+                <span aria-hidden={true}>·</span>
+                <span>{tags.map((tag) => `#${tag}`).join(" ")}</span>
+              </>
+            )}
           </span>
         </button>
         <button
@@ -88,3 +122,8 @@ export function DocumentCard({
     </li>
   );
 }
+
+const privateBadgeStyle: CSSProperties = {
+  color: "var(--vp-color-accent, #e8b34b)",
+  fontWeight: 600,
+};

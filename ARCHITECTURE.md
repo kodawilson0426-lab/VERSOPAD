@@ -1,7 +1,8 @@
 # VersoPad Architecture
 
 VersoPad is a hybrid Android app: four layers, one shared versioned JSON
-contract (`docs/CONTRACT.md`; v1 at M0, M1 addendum = contract v2),
+contract (`docs/CONTRACT.md`; v1 at M0, M1 addendum = contract v2,
+tonight addendum = contract v3 universal),
 wrapped with Capacitor 9.2.1
 into a real APK (`com.coldakoda.versopad`, minSdk 26, target SDK 37).
 The hybrid seam is proven in M0, not bolted on later. Plan:
@@ -133,6 +134,67 @@ stays 1; the changes are additive.
   txt/markdown/json. Round-trip tested; import always creates new
   documents, never overwrites.
 
+## Contract v3 universal (tonight: all milestones M1–M9, parallel streams)
+
+Full text: `docs/CONTRACT.md` tonight addendum. Jane's direction:
+every milestone together as disjoint streams, capabilities universal
+across document types, quality gate over breadth, verified checkpoints
+(APK + GitHub push) through the night; M9 is release prep only
+(keystore/password from Jane via secure entry). M1 (0.2.0) shipped at
+GitHub checkpoint `da2b3dd` before the streams started.
+
+- **Universal document model:** `DocumentType =
+  song|novel|poem|screenplay|journal|general`; every document carries
+  `docType` + `metadata` JSON `{bpm?, key?, timeSignature?,
+  goalWords?, tags?, folder?, private?, crypto?:{salt,iv,iterations}}`.
+  Storage is additive: SQLite DB v3 adds `doc_type TEXT NOT NULL
+  DEFAULT 'song'` and `metadata_json TEXT NOT NULL DEFAULT '{}'`
+  (column-existence-checked ALTERs, so downgrade→upgrade re-entry is
+  safe); M0/M1 rows read back as `song`/`{}` and are never rewritten.
+  Storage `schemaVersion` stays 1.
+- **Bridge semantics (Kotlin plugin + TS fallback, identical):**
+  `createDocument({title, docType?, metadata?})` (the M0/M1
+  `createDocument(title)` shape still works, defaulting song/{}),
+  `saveDocument({..., docType?, metadata?})` where an omitted field
+  **preserves** the stored value — autosave snapshots must never wipe
+  metadata — and a present field replaces it (metadata wholesale,
+  never merged). `listDocuments` summaries and full documents include
+  `docType` + `metadata`. Pre-v3 stored records/payloads default to
+  song/{} on read; present-but-invalid values are rejected, never
+  silently defaulted (except a corrupt stored metadata row, which
+  degrades to {} so the writing itself always loads).
+- **Metadata validation (both paths, mirrored):** known fields strictly
+  typed and sane — bpm 20–400, musical key (`C# minor`, `Bb`, `Am`),
+  timeSignature `n/d` with power-of-two denominator, goalWords int
+  0–10,000,000, tags ≤50 × ≤64 chars (trimmed/deduped), folder ≤200
+  chars, `private` boolean, `crypto` exactly `{salt, iv, iterations}`
+  (base64-ish salt/iv, iterations ≤5,000,000). Unknown extension keys
+  are preserved but bounded generic JSON (≤32 keys per object,
+  ≤2,048-char strings, ≤200-entry arrays, ≤4 container levels,
+  ≤16,384 chars serialized) so metadata can
+  never become a second document body.
+- **Sections everywhere:** SectionKind expands additively with
+  `chapter|scene|stanza|act|part`. Specialist defaults per type
+  (song: verse/hook; novel: chapter/scene; poem: stanza; screenplay:
+  scene/act; journal: entry = notes; general: part) over the same
+  section engine — board/binder, goals, tags, snapshots, and export
+  operate on every type, not per-workspace silos.
+- **Private/journal encryption:** bodyJson/bodyText encrypted in TS
+  via WebCrypto AES-GCM; key from passphrase via PBKDF2-SHA256 (210k
+  iterations); salt/iv in metadata; stored title "Private entry";
+  unlock in-memory only; wrong passphrase is a clean error, never a
+  plaintext fallback. Platform crypto only (Tier B rule).
+- **Streams (disjoint files; coordinator wires shared screens at
+  checkpoints):** S1 WordLab/flow M2 (`src/wordlab/**`), S2
+  music/audio M3 (`src/audio/**`), S3 board/binder M4 (`src/board/**`),
+  S4 screenplay M5 (`src/screenplay/**`, Fountain round-trip), S5
+  journal/crypto M6 (`src/journal/**`), S6 creative M7
+  (`src/creative/**`), S7 export/release M8/M9 (DOCX/PDF/EPUB original
+  generators, release config, no keystore), S8 core/QA/docs (bridge,
+  Kotlin, docs, `tests/core-v3.test.ts`). Streams never edit shared
+  screens or the bridge; the coordinator owns contract, integration,
+  version bumps, builds, and pushes.
+
 ## Data flow
 
 **Editing → autosave → SQLite**
@@ -141,7 +203,8 @@ stays 1; the changes are additive.
 ProseMirror editor (src/editor/)
   -> autosave hook (debounced, off the typing path)
   -> derive bodyText from bodyJson (TS)
-  -> bridge.saveDocument({id, title, bodyJson, bodyText})
+  -> bridge.saveDocument({id, title, bodyJson, bodyText, docType?, metadata?})
+       (omitted docType/metadata preserve the stored values)
   -> VersoPadNative plugin (Kotlin)
   -> SQLite (our schema)
 Library screen <- bridge.listDocuments() <- Kotlin summaries

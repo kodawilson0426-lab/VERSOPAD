@@ -50,6 +50,8 @@ const song: VersoDocument = {
   bodyText: "stale, must be re-derived",
   createdAt: 1000,
   updatedAt: 2000,
+  docType: "song",
+  metadata: {},
 };
 
 const expectedBodyText = [

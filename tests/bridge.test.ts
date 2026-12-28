@@ -30,8 +30,12 @@ import {
   listDocuments,
   loadDocument,
   LOCAL_STORAGE_KEY,
+  decodeShareFileBase64,
+  MAX_SHARE_FILE_BYTES,
   normalizeWord,
   saveDocument,
+  shareFile,
+  validateShareFileOptions,
 } from '../src/native/bridge';
 
 class LocalStorageStub {
@@ -136,7 +140,14 @@ describe('localStorage fallback CRUD', () => {
 
     const summaries = await listDocuments();
     expect(summaries).toEqual([
-      { id: created.id, title: 'Final Title', updatedAt: saved.updatedAt, wordCount: 3 },
+      {
+        id: created.id,
+        title: 'Final Title',
+        updatedAt: saved.updatedAt,
+        wordCount: 3,
+        docType: 'song',
+        metadata: {},
+      },
     ]);
     await expect(loadDocument(created.id)).resolves.toEqual(saved);
   });
@@ -341,5 +352,133 @@ describe('word extraction (contract definition)', () => {
   it('empty text has no words', () => {
     expect(extractWords('')).toEqual([]);
     expect(countWords('')).toBe(0);
+  });
+});
+
+
+describe('shareFile validation + web fallback (I3)', () => {
+  it('decodes canonical base64, including empty and padded payloads', () => {
+    expect([...decodeShareFileBase64('')]).toEqual([]);
+    expect([...decodeShareFileBase64('aGk=')]).toEqual([104, 105]); // "hi"
+    expect([...decodeShareFileBase64('aA==')]).toEqual([104]); // "h"
+    expect([...decodeShareFileBase64('AAEC')]).toEqual([0, 1, 2]);
+  });
+
+  it('rejects non-canonical base64', () => {
+    for (const bad of ['aGk', 'aGk===', 'aG*= ', 'data:text/plain;base64,aGk=', 'aG k=', '====', 'AB=C']) {
+      expect(() => decodeShareFileBase64(bad), bad).toThrowError(
+        /canonical padded base64/,
+      );
+    }
+    expect(() => decodeShareFileBase64(42 as unknown as string)).toThrowError(
+      /base64 must be a string/,
+    );
+  });
+
+  it('rejects payloads over the decoded-size cap before decoding', () => {
+    const tooBig = 'A'.repeat(Math.ceil((MAX_SHARE_FILE_BYTES + 3) / 3) * 4);
+    expect(() => decodeShareFileBase64(tooBig)).toThrowError(/at most/);
+  });
+
+  it('validates filename (no traversal) and mime type', () => {
+    const ok = { filename: 'song.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', base64: 'aGk=' };
+    expect(validateShareFileOptions(ok).bytes).toEqual(new Uint8Array([104, 105]));
+    for (const filename of ['../evil.docx', 'a/b.docx', 'a\\b.docx', '..', '', 'x'.repeat(256)]) {
+      expect(() => validateShareFileOptions({ ...ok, filename }), filename).toThrowError(
+        /plain file name/,
+      );
+    }
+    expect(() => validateShareFileOptions({ ...ok, mimeType: 'not a mime' })).toThrowError(
+      /valid MIME type/,
+    );
+    // Mime parameters are validated then stripped, like shareText.
+    expect(
+      validateShareFileOptions({ ...ok, mimeType: 'Audio/WAV; codecs=1' }).mimeType,
+    ).toBe('audio/wav');
+  });
+
+  it('shareFile rejects invalid input with INVALID_ARGUMENT', async () => {
+    await expect(
+      shareFile({ filename: '../x.pdf', mimeType: 'application/pdf', base64: 'aGk=' }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      shareFile(null as unknown as Parameters<typeof shareFile>[0]),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('web fallback downloads a Blob via an anchor', async () => {
+    const clicks: { href: string; download: string }[] = [];
+    const anchor = {
+      href: '',
+      download: '',
+      style: {} as Record<string, string>,
+      click() {
+        clicks.push({ href: this.href, download: this.download });
+      },
+      remove() {},
+    };
+    const body = { appendChild() {} };
+    const g = globalThis as Record<string, unknown>;
+    const prevDocument = g.document;
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    g.document = { body, createElement: () => anchor };
+    URL.createObjectURL = () => 'blob:versopad-test';
+    URL.revokeObjectURL = () => {};
+    try {
+      await expect(
+        shareFile({ filename: 'take.wav', mimeType: 'audio/wav', base64: 'AAEC' }),
+      ).resolves.toEqual({ shared: true });
+      expect(clicks).toEqual([{ href: 'blob:versopad-test', download: 'take.wav' }]);
+    } finally {
+      g.document = prevDocument;
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
+  });
+
+  it('web fallback resolves shared:false with no DOM', async () => {
+    await expect(
+      shareFile({ filename: 'take.wav', mimeType: 'audio/wav', base64: 'AAEC' }),
+    ).resolves.toEqual({ shared: false });
+  });
+});
+
+describe('editor section kinds v3 (I3)', () => {
+  it('accepts chapter/scene/stanza/act/part with labels, M1 kinds unchanged', async () => {
+    const { SECTION_KINDS, SECTION_KIND_LABELS, isSectionKind, getSections } =
+      await import('../src/editor/sections');
+    expect(SECTION_KINDS).toEqual([
+      'verse', 'hook', 'chorus', 'bridge', 'intro', 'outro', 'adlibs', 'notes',
+      'chapter', 'scene', 'stanza', 'act', 'part',
+    ]);
+    for (const kind of ['chapter', 'scene', 'stanza', 'act', 'part'] as const) {
+      expect(isSectionKind(kind)).toBe(true);
+      expect(SECTION_KIND_LABELS[kind]).toBe(
+        kind[0].toUpperCase() + kind.slice(1),
+      );
+    }
+    const bodyJson = JSON.stringify({
+      type: 'doc',
+      content: ['chapter', 'scene', 'stanza', 'act', 'part', 'verse'].map(
+        (kind, i) => ({
+          type: 'section',
+          attrs: { id: `s${i}`, kind },
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: kind }] }],
+        }),
+      ),
+    });
+    expect(getSections(bodyJson).map((s) => [s.kind, s.label])).toEqual([
+      ['chapter', 'Chapter 1'],
+      ['scene', 'Scene 1'],
+      ['stanza', 'Stanza 1'],
+      ['act', 'Act 1'],
+      ['part', 'Part 1'],
+      ['verse', 'Verse 1'],
+    ]);
+    // Unknown kinds still repair to verse; M0 migration unchanged.
+    expect(
+      getSections('{"type":"doc","content":[{"type":"paragraph"}]}')[0],
+    ).toMatchObject({ kind: 'verse', label: 'Verse 1' });
   });
 });

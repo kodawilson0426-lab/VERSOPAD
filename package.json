@@ -1,6 +1,6 @@
 {
   "name": "versopad",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "VersoPad \u2014 local-first writing studio (Android APK via Capacitor)",

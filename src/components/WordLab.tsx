@@ -2,16 +2,21 @@
  * Word Lab bottom sheet (lane 3, M1): rhyme search over the native
  * dictionary engine, saved words, and pronunciation overrides.
  *
+ * Modes: M1 rhymes plus S1 thesaurus (synonym/antonym/related over the
+ * lazily loaded bundled WordNet lexicon), alliteration, pattern, and
+ * saved-word search. Thesaurus loading/failure/unknown-word states are
+ * shown honestly; results are never invented.
+ *
  * Honesty rules baked into the UI:
- * - Tap a result copies it (the editor handle has no insert-at-cursor
- *   yet) and the sheet says so.
+ * - Tap a result inserts it at the cursor when the canvas offers
+ *   onInsertWord, otherwise copies it — and the sheet says which.
  * - When the dictionary isn't loaded, results/empty states say the
  *   native engine is required instead of guessing.
  * - Unknown query words return no results; the override editor is
  *   offered as the fix.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   PronunciationOverrides,
   RhymeCandidate,
@@ -26,6 +31,35 @@ import {
 } from "./m1Bridge";
 import { errorMessage, pluralize } from "./format";
 import { AlertIcon, CheckIcon, CloseIcon, CopyIcon, StarIcon } from "../icons";
+import {
+  WORD_LAB_MODES,
+  findAlliterations,
+  harvestVocabulary,
+  isThesaurusMode,
+  lexiconWords,
+  loadWordNetLexicon,
+  lookupThesaurusMode,
+  searchByPattern,
+  searchSavedWords,
+  thesaurusSummary,
+} from "../wordlab";
+import type { LexiconIndex, WordLabMode } from "../wordlab";
+
+/** Sheet modes: M1 rhymes plus the S1 word modes. */
+export type WordLabSheetMode = "rhyme" | WordLabMode;
+
+const MODE_LABELS: Record<WordLabSheetMode, string> = {
+  rhyme: "Rhymes",
+  synonym: "Synonyms",
+  antonym: "Antonyms",
+  related: "Related",
+  alliteration: "Alliteration",
+  pattern: "Pattern",
+  saved: "Saved",
+};
+
+/** Related-word lists run past the lexicon default of 50 (WIRING §6). */
+const THESAURUS_LIMIT = 120;
 
 interface WordLabProps {
   open: boolean;
@@ -36,6 +70,16 @@ interface WordLabProps {
   overrides: PronunciationOverrides;
   onOverridesChange: (overrides: PronunciationOverrides) => void;
   onClose: () => void;
+  /**
+   * Insert a chosen word at the editor cursor. When omitted, tapping a
+   * result copies it instead (the M1 behavior).
+   */
+  onInsertWord?: (word: string) => void;
+  /**
+   * Open document text for harvested-vocabulary modes. Omit for private
+   * documents — their plaintext stays out of word harvesting.
+   */
+  documentText?: string;
 }
 
 const ARPABET_VOWELS = new Set([
@@ -108,7 +152,17 @@ export function WordLab({
   overrides,
   onOverridesChange,
   onClose,
+  onInsertWord,
+  documentText,
 }: WordLabProps) {
+  const [mode, setMode] = useState<WordLabSheetMode>("rhyme");
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [lexiconState, setLexiconState] = useState<
+    "idle" | "loading" | "loaded" | "failed"
+  >("idle");
+  const [lexiconIndex, setLexiconIndex] = useState<LexiconIndex | null>(null);
+  const [lexiconEntryCount, setLexiconEntryCount] = useState(0);
+  const lexiconLoadRef = useRef<Promise<void> | null>(null);
   const [query, setQuery] = useState("");
   const [minSyllables, setMinSyllables] = useState("");
   const [maxSyllables, setMaxSyllables] = useState("");
@@ -196,11 +250,100 @@ export function WordLab({
     [maxLength, maxSyllables, minLength, minSyllables, overrides, strictness],
   );
 
+  /* ---------- Thesaurus / word modes (S1, lazy WordNet) ---------- */
+
+  const ensureLexicon = useCallback(() => {
+    if (lexiconLoadRef.current) return;
+    setLexiconState("loading");
+    lexiconLoadRef.current = loadWordNetLexicon()
+      .then((result) => {
+        if (result.loaded) {
+          setLexiconIndex(result.index);
+          setLexiconEntryCount(result.entryCount);
+          setLexiconState("loaded");
+        } else {
+          // Honest failure, no fake results; a retry re-calls the loader
+          // (failures are not cached in wordnet.ts).
+          lexiconLoadRef.current = null;
+          setLexiconState("failed");
+        }
+      })
+      .catch(() => {
+        lexiconLoadRef.current = null;
+        setLexiconState("failed");
+      });
+  }, []);
+
+  const switchMode = useCallback(
+    (next: WordLabSheetMode) => {
+      setMode(next);
+      setSubmittedQuery(query.trim().toLowerCase());
+      if (next !== "rhyme" && next !== "saved") ensureLexicon();
+    },
+    [ensureLexicon, query],
+  );
+
+  const harvestedWords = useMemo(
+    () =>
+      documentText
+        ? harvestVocabulary(documentText, { limit: 500 }).map((entry) => entry.word)
+        : [],
+    [documentText],
+  );
+
+  const lexiconWordList = useMemo(
+    () => (lexiconIndex ? lexiconWords(lexiconIndex) : null),
+    [lexiconIndex],
+  );
+
+  const modeResults = useMemo((): { word: string; meta: string }[] => {
+    const q = submittedQuery.trim().toLowerCase();
+    if (mode === "rhyme" || (!q && mode !== "saved")) return [];
+    if (isThesaurusMode(mode)) {
+      if (!lexiconIndex) return [];
+      return lookupThesaurusMode(lexiconIndex, mode, q, {
+        limit: THESAURUS_LIMIT,
+      }).map((result) => ({
+        word: result.word,
+        meta: result.pos.join(" · "),
+      }));
+    }
+    if (mode === "alliteration") {
+      const words = lexiconWordList ?? [...savedWords, ...harvestedWords];
+      return findAlliterations(q, words, { limit: THESAURUS_LIMIT }).map(
+        (result) => ({
+          word: result.word,
+          meta: result.score >= 1 ? `onset ${result.onset}` : "same first letter",
+        }),
+      );
+    }
+    if (mode === "pattern") {
+      const words = lexiconWordList ?? [...savedWords, ...harvestedWords];
+      return searchByPattern(q, words, { limit: THESAURUS_LIMIT }).map(
+        (word) => ({ word, meta: `${word.length} letters` }),
+      );
+    }
+    // saved
+    return searchSavedWords(q, savedWords, { limit: THESAURUS_LIMIT }).map(
+      (word) => ({ word, meta: "saved" }),
+    );
+  }, [harvestedWords, lexiconIndex, lexiconWordList, mode, savedWords, submittedQuery]);
+
+  const thesaurusKnown = useMemo(() => {
+    if (!lexiconIndex || mode === "rhyme" || !isThesaurusMode(mode)) {
+      return null;
+    }
+    const q = submittedQuery.trim().toLowerCase();
+    if (!q) return null;
+    return thesaurusSummary(lexiconIndex, q, { limit: 1 }).known;
+  }, [lexiconIndex, mode, submittedQuery]);
+
   // On open: seed from the suggested word, load saved words, search.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       const seed = suggestedWord.trim().toLowerCase();
       setQuery(seed);
+      setSubmittedQuery(seed);
       setOverrideWord(seed);
       setOverridePhonemes(seed ? (overrides[seed] ?? "") : "");
       setOverrideError(null);
@@ -275,6 +418,16 @@ export function WordLab({
     }
   };
 
+  /** Tap a result: insert at cursor when the canvas offers it, else copy. */
+  const handlePick = (word: string) => {
+    if (onInsertWord) {
+      onInsertWord(word);
+      onClose();
+    } else {
+      void handleCopy(word);
+    }
+  };
+
   const handleSaveOverride = async () => {
     const word = overrideWord.trim().toLowerCase();
     if (!/^[a-z]+('[a-z]+)*$/.test(word)) {
@@ -334,7 +487,7 @@ export function WordLab({
         <div className="vp-sheet__grab" aria-hidden={true} />
         <header className="vp-sheet__header">
           <h2 className="vp-sheet__title">Word Lab</h2>
-          <span className="vp-sheet__subtitle">Rhymes for your line endings</span>
+          <span className="vp-sheet__subtitle">Rhymes, thesaurus, and word play</span>
           <button
             type="button"
             className="vp-icon-btn"
@@ -346,21 +499,67 @@ export function WordLab({
         </header>
 
         <div className="vp-sheet__scroll">
+          <div
+            role="tablist"
+            aria-label="Word Lab mode"
+            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}
+          >
+            {(["rhyme", ...WORD_LAB_MODES] as WordLabSheetMode[]).map((entry) => (
+              <button
+                key={entry}
+                type="button"
+                role="tab"
+                aria-selected={mode === entry}
+                onClick={() => switchMode(entry)}
+                style={{
+                  minHeight: 38,
+                  padding: "0 14px",
+                  borderRadius: 999,
+                  border: `1px solid ${mode === entry ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border, #2b2e38)"}`,
+                  background:
+                    mode === entry
+                      ? "var(--vp-color-accent-soft, rgba(232,179,75,.14))"
+                      : "var(--vp-color-surface-raised, #1f2129)",
+                  color:
+                    mode === entry
+                      ? "var(--vp-color-accent, #e8b34b)"
+                      : "var(--vp-color-text, #eceef4)",
+                  font: "inherit",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {MODE_LABELS[entry]}
+              </button>
+            ))}
+          </div>
           <form
             className="vp-wordlab__search"
             onSubmit={(event) => {
               event.preventDefault();
-              void runSearch(query);
+              if (mode === "rhyme") void runSearch(query);
+              else {
+                setSubmittedQuery(query.trim().toLowerCase());
+                if (mode !== "saved") ensureLexicon();
+              }
             }}
           >
             <label className="vp-field">
-              <span className="vp-field__label">Rhyme with</span>
+              <span className="vp-field__label">
+                {mode === "rhyme"
+                  ? "Rhyme with"
+                  : mode === "pattern"
+                    ? "Pattern (* any run, ? one letter, _ one word)"
+                    : mode === "saved"
+                      ? "Search saved words"
+                      : `${MODE_LABELS[mode]} for`}
+              </span>
               <input
                 ref={queryInputRef}
                 className="vp-input"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="e.g. night"
+                placeholder={mode === "pattern" ? "e.g. br*ken or _ of _" : "e.g. night"}
                 autoComplete="off"
                 autoCapitalize="none"
                 enterKeyHint="search"
@@ -380,13 +579,16 @@ export function WordLab({
               className="vp-wordlab__suggested"
               onClick={() => {
                 setQuery(suggestedWord);
-                void runSearch(suggestedWord);
+                setSubmittedQuery(suggestedWord.trim().toLowerCase());
+                if (mode === "rhyme") void runSearch(suggestedWord);
               }}
             >
               Use “{suggestedWord}” from your last line
             </button>
           )}
 
+          {mode === "rhyme" && (
+          <>
           <div className="vp-wordlab__controls">
             <label className="vp-field vp-field--slider">
               <span className="vp-field__label">
@@ -487,8 +689,9 @@ export function WordLab({
               <>
                 <p className="vp-wordlab__status">
                   {results.length} {pluralize(results.length, "rhyme")} for “
-                  {searchedWord}” — tap a word to copy it, star to save it.
-                  Insert-at-cursor isn’t available yet.
+                  {searchedWord}” — tap a word to{" "}
+                  {onInsertWord ? "insert it at the cursor" : "copy it"}, star
+                  to save it.
                 </p>
                 <ul className="vp-wordlab__results">
                   {results.map((result) => {
@@ -498,8 +701,12 @@ export function WordLab({
                         <button
                           type="button"
                           className="vp-wordlab__result-main"
-                          onClick={() => void handleCopy(result.word)}
-                          aria-label={`Copy ${result.word}`}
+                          onClick={() => handlePick(result.word)}
+                          aria-label={
+                            onInsertWord
+                              ? `Insert ${result.word}`
+                              : `Copy ${result.word}`
+                          }
                         >
                           <span className="vp-wordlab__word">{result.word}</span>
                           <span className="vp-wordlab__meta">
@@ -546,6 +753,132 @@ export function WordLab({
             )}
           </div>
 
+          </>
+          )}
+
+          {mode !== "rhyme" && (
+            <div aria-live="polite">
+              {(isThesaurusMode(mode) || mode === "alliteration" || mode === "pattern") &&
+                lexiconState === "loading" && (
+                  <p className="vp-wordlab__status">
+                    Loading the thesaurus (WordNet, bundled with the app)…
+                  </p>
+                )}
+              {(isThesaurusMode(mode) || mode === "alliteration" || mode === "pattern") &&
+                lexiconState === "failed" && (
+                  <div className="vp-banner" role="alert">
+                    <span className="vp-banner__icon">
+                      <AlertIcon />
+                    </span>
+                    <span className="vp-banner__text">
+                      The thesaurus couldn’t be loaded, so{" "}
+                      {isThesaurusMode(mode)
+                        ? "this mode has no results to show"
+                        : "this mode is searching only your saved and document words"}
+                      . Nothing is guessed.
+                    </span>
+                    <button
+                      type="button"
+                      className="vp-btn vp-btn--ghost"
+                      onClick={ensureLexicon}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+              {lexiconState === "loaded" && isThesaurusMode(mode) && (
+                <p className="vp-wordlab__status">
+                  Thesaurus ready — {lexiconEntryCount.toLocaleString()} words
+                  (Princeton WordNet 3.1).
+                </p>
+              )}
+              {!submittedQuery.trim() && mode !== "saved" && (
+                <p className="vp-wordlab__status">
+                  {mode === "pattern"
+                    ? "Type a pattern like br*ken, h??rt, or _ of _."
+                    : "Type a word to look up."}
+                </p>
+              )}
+              {submittedQuery.trim() &&
+                thesaurusKnown === false &&
+                lexiconState === "loaded" && (
+                  <p className="vp-wordlab__status">
+                    “{submittedQuery.trim()}” isn’t in the thesaurus — no
+                    results are invented for unknown words.
+                  </p>
+                )}
+              {submittedQuery.trim() &&
+                thesaurusKnown !== false &&
+                modeResults.length === 0 &&
+                lexiconState !== "loading" &&
+                !(isThesaurusMode(mode) && lexiconState === "failed") && (
+                  <p className="vp-wordlab__status">
+                    No {MODE_LABELS[mode].toLowerCase()} found for “
+                    {submittedQuery.trim()}”.
+                  </p>
+                )}
+              {modeResults.length > 0 && (
+                <>
+                  <p className="vp-wordlab__status">
+                    {modeResults.length}{" "}
+                    {pluralize(modeResults.length, "word")} — tap a word to{" "}
+                    {onInsertWord ? "insert it at the cursor" : "copy it"},
+                    star to save it.
+                  </p>
+                  <ul className="vp-wordlab__results">
+                    {modeResults.map((result) => {
+                      const isSaved = savedSet.has(result.word.toLowerCase());
+                      return (
+                        <li key={result.word} className="vp-wordlab__result">
+                          <button
+                            type="button"
+                            className="vp-wordlab__result-main"
+                            onClick={() => handlePick(result.word)}
+                            aria-label={
+                              onInsertWord
+                                ? `Insert ${result.word}`
+                                : `Copy ${result.word}`
+                            }
+                          >
+                            <span className="vp-wordlab__word">{result.word}</span>
+                            {result.meta && (
+                              <span className="vp-wordlab__meta">{result.meta}</span>
+                            )}
+                            {copiedWord === result.word ? (
+                              <span className="vp-wordlab__copied">
+                                <CheckIcon size={15} /> Copied
+                              </span>
+                            ) : (
+                              <span className="vp-wordlab__copy-hint">
+                                <CopyIcon size={15} />
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className={
+                              "vp-icon-btn vp-wordlab__star" +
+                              (isSaved ? " vp-wordlab__star--saved" : "")
+                            }
+                            onClick={() => void toggleSaved(result.word)}
+                            aria-pressed={isSaved}
+                            aria-label={
+                              isSaved
+                                ? `Remove ${result.word} from saved words`
+                                : `Save ${result.word}`
+                            }
+                          >
+                            <StarIcon size={20} filled={isSaved} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+
           <section className="vp-wordlab__section" aria-label="Saved words">
             <h3 className="vp-wordlab__heading">Saved words</h3>
             {savedError && (
@@ -568,7 +901,8 @@ export function WordLab({
                       className="vp-wordlab__saved-word"
                       onClick={() => {
                         setQuery(word);
-                        void runSearch(word);
+                        setSubmittedQuery(word);
+                        if (mode === "rhyme") void runSearch(word);
                       }}
                       aria-label={`Find rhymes for ${word}`}
                     >

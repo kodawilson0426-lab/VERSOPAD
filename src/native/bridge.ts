@@ -1,5 +1,6 @@
-// VersoPad native bridge (lane 5) — typed front door to the "VersoPadNative"
-// Capacitor plugin, per docs/CONTRACT.md (v2, M1).
+// VersoPad native bridge (lane 5 / stream S8) — typed front door to the
+// "VersoPadNative" Capacitor plugin, per docs/CONTRACT.md (v3 universal:
+// v2 analysis + document docType/metadata; storage schemaVersion stays 1).
 //
 // On a native platform every call goes to the Kotlin plugin
 // (native/kotlin/com/coldakoda/versopad/VersoPadNativePlugin.kt) backed by
@@ -16,22 +17,104 @@
 // analyzeText/rhymeSearch, the stored overrides are applied; when it is
 // present — even as {} — exactly those overrides are applied.
 //
+// Document type/metadata semantics (contract v3, both paths): every
+// document carries `docType` (song|novel|poem|screenplay|journal|general)
+// and a `metadata` object. createDocument defaults omitted values to
+// "song"/{} (so M0/M1 callers and documents behave exactly as before).
+// saveDocument: an omitted docType/metadata PRESERVES the stored value
+// (autosave snapshots that know nothing about metadata must never wipe
+// it); a present value replaces it wholesale (metadata is not merged).
+// Documents stored before v3 (no docType/metadata) read back as
+// song/{} in list/load/save results.
+//
 // Keep validation rules/limits in sync with VersoPadNativePlugin.kt.
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type {
+  DocumentMetadata,
   DocumentSummary,
+  DocumentType,
   LineAnalysis,
   PronunciationOverrides,
   RhymeCandidate,
   RhymeKind,
+  SectionKindV3,
   TextAnalysis,
   VersoDocument,
   VersoPadNativePlugin,
 } from '../contract';
 import { SCHEMA_VERSION } from '../contract';
 
-export type { PronunciationOverrides, RhymeCandidate, RhymeKind };
+export type {
+  DocumentMetadata,
+  DocumentType,
+  PronunciationOverrides,
+  RhymeCandidate,
+  RhymeKind,
+  SectionKindV3,
+};
+
+/**
+ * Metadata as stored/returned: the contract fields plus bounded
+ * extension keys (validated by validateMetadata; see caps below).
+ */
+export type DocumentMetadataV3 = DocumentMetadata & Record<string, unknown>;
+
+/**
+ * Contract v3 document as returned by the bridge: like VersoDocument
+ * (which now carries docType/metadata) but metadata may also hold the
+ * bounded extension keys validateMetadata preserves.
+ */
+export interface VersoDocumentV3 extends VersoDocument {
+  docType: DocumentType;
+  metadata: DocumentMetadataV3;
+}
+
+/** Contract v3 list summary: DocumentSummary + docType/metadata. */
+export interface DocumentSummaryV3 extends DocumentSummary {
+  docType: DocumentType;
+  metadata: DocumentMetadataV3;
+}
+
+export interface CreateDocumentOptions {
+  title: string;
+  docType?: DocumentType;
+  metadata?: DocumentMetadata;
+}
+
+export interface SaveDocumentOptions {
+  id: string;
+  title: string;
+  bodyJson: string;
+  bodyText: string;
+  /** Omitted = preserve stored docType; present = replace. */
+  docType?: DocumentType;
+  /** Omitted = preserve stored metadata; present = replace wholesale. */
+  metadata?: DocumentMetadata;
+}
+
+/** Plugin surface as implemented natively (v3 document methods). */
+interface VersoPadNativePluginV3
+  extends Omit<
+    VersoPadNativePlugin,
+    'listDocuments' | 'createDocument' | 'loadDocument' | 'saveDocument'
+  > {
+  listDocuments(): Promise<{ documents: DocumentSummaryV3[] }>;
+  createDocument(options: {
+    title: string;
+    docType: DocumentType;
+    metadata: DocumentMetadataV3;
+  }): Promise<{ document: VersoDocumentV3 }>;
+  loadDocument(options: { id: string }): Promise<{ document: VersoDocumentV3 }>;
+  saveDocument(options: {
+    id: string;
+    title: string;
+    bodyJson: string;
+    bodyText: string;
+    docType?: DocumentType;
+    metadata?: DocumentMetadataV3;
+  }): Promise<{ document: VersoDocumentV3 }>;
+}
 
 /** Analysis/rhyme schema (contract v2). Storage schema stays 1. */
 export const ANALYSIS_SCHEMA_VERSION = 2;
@@ -53,7 +136,56 @@ export const MAX_OVERRIDES = 10_000;
 export const MAX_SAVED_WORDS = 10_000;
 export const MAX_FILENAME_LENGTH = 255;
 export const MAX_SHARE_TEXT_LENGTH = 16_000_000;
+/** Decoded-size cap for shareFile binary payloads (mirrors Kotlin). */
+export const MAX_SHARE_FILE_BYTES = 64 * 1024 * 1024;
+/** Longest canonical base64 string that can decode within the cap. */
+export const MAX_SHARE_FILE_BASE64_LENGTH =
+  Math.ceil(MAX_SHARE_FILE_BYTES / 3) * 4;
 export const MAX_PICK_BYTES = 10 * 1024 * 1024;
+
+// Contract v3 document type/metadata caps (mirrored in the Kotlin plugin).
+export const DOCUMENT_TYPES: readonly DocumentType[] = [
+  'song', 'novel', 'poem', 'screenplay', 'journal', 'general',
+];
+export const DEFAULT_DOC_TYPE: DocumentType = 'song';
+export const MAX_METADATA_JSON_LENGTH = 16_384;
+export const MAX_METADATA_KEYS = 32;
+export const MAX_METADATA_KEY_LENGTH = 64;
+export const MAX_METADATA_STRING_LENGTH = 2048;
+export const MAX_METADATA_ARRAY_LENGTH = 200;
+export const MAX_METADATA_DEPTH = 4;
+export const MAX_TAGS = 50;
+export const MAX_TAG_LENGTH = 64;
+export const MAX_FOLDER_LENGTH = 200;
+export const MAX_MUSICAL_KEY_LENGTH = 32;
+export const MIN_BPM = 20;
+export const MAX_BPM = 400;
+export const MAX_GOAL_WORDS = 10_000_000;
+export const MAX_CRYPTO_ITERATIONS = 5_000_000;
+
+/** Section kinds, contract v3 (v2 kinds + chapter/scene/stanza/act/part). */
+export const SECTION_KINDS_V3: readonly SectionKindV3[] = [
+  'verse', 'hook', 'chorus', 'bridge', 'intro', 'outro', 'adlibs', 'notes',
+  'chapter', 'scene', 'stanza', 'act', 'part',
+];
+
+/** Specialist default section kind per document type (contract v3). */
+export const DEFAULT_SECTION_KIND_BY_DOC_TYPE: Record<DocumentType, SectionKindV3> = {
+  song: 'verse',
+  novel: 'chapter',
+  poem: 'stanza',
+  screenplay: 'scene',
+  journal: 'notes',
+  general: 'part',
+};
+
+export function isDocumentType(value: unknown): value is DocumentType {
+  return typeof value === 'string' && (DOCUMENT_TYPES as readonly string[]).includes(value);
+}
+
+export function isSectionKindV3(value: unknown): value is SectionKindV3 {
+  return typeof value === 'string' && (SECTION_KINDS_V3 as readonly string[]).includes(value);
+}
 
 /**
  * Body of a freshly created document: an empty ProseMirror doc with one
@@ -77,7 +209,7 @@ export class VersoPadBridgeError extends Error {
   }
 }
 
-const NativePlugin = registerPlugin<VersoPadNativePlugin>('VersoPadNative');
+const NativePlugin = registerPlugin<VersoPadNativePluginV3>('VersoPadNative');
 
 function isNative(): boolean {
   return Capacitor.isNativePlatform();
@@ -110,6 +242,13 @@ export interface ShareTextOptions {
   text: string;
 }
 
+export interface ShareFileOptions {
+  filename: string;
+  mimeType: string;
+  /** Canonical padded base64 (no data: prefix, no whitespace). */
+  base64: string;
+}
+
 export type PickTextFileResult =
   | { cancelled: true }
   | { cancelled: false; name: string; text: string };
@@ -118,7 +257,7 @@ export type PickTextFileResult =
 // Public API (envelopes unwrapped)
 // ---------------------------------------------------------------------------
 
-export async function listDocuments(): Promise<DocumentSummary[]> {
+export async function listDocuments(): Promise<DocumentSummaryV3[]> {
   if (isNative()) {
     const { documents } = await NativePlugin.listDocuments();
     return documents.map(assertSummary);
@@ -126,16 +265,42 @@ export async function listDocuments(): Promise<DocumentSummary[]> {
   return localListDocuments();
 }
 
-export async function createDocument(title: string): Promise<VersoDocument> {
-  const validTitle = validateTitle(title);
+/**
+ * Creates a document. Accepts the M0/M1 shape `createDocument(title)`
+ * (defaults docType "song", metadata {}) or the v3 shape
+ * `createDocument({title, docType?, metadata?})`; a second options
+ * argument `{docType?, metadata?}` is also accepted with a string title.
+ */
+export async function createDocument(
+  title: string,
+  options?: { docType?: DocumentType; metadata?: DocumentMetadata },
+): Promise<VersoDocumentV3>;
+export async function createDocument(
+  options: CreateDocumentOptions,
+): Promise<VersoDocumentV3>;
+export async function createDocument(
+  titleOrOptions: string | CreateDocumentOptions,
+  maybeOptions?: { docType?: DocumentType; metadata?: DocumentMetadata },
+): Promise<VersoDocumentV3> {
+  const options: CreateDocumentOptions =
+    typeof titleOrOptions === 'string'
+      ? { title: titleOrOptions, ...(maybeOptions ?? {}) }
+      : titleOrOptions;
+  assertOptionsObject(options, 'createDocument');
+  const valid = {
+    title: validateTitle(options.title),
+    docType:
+      options.docType === undefined ? DEFAULT_DOC_TYPE : validateDocumentType(options.docType),
+    metadata: validateMetadata(options.metadata),
+  };
   if (isNative()) {
-    const { document } = await NativePlugin.createDocument({ title: validTitle });
+    const { document } = await NativePlugin.createDocument(valid);
     return assertDocument(document);
   }
-  return localCreateDocument(validTitle);
+  return localCreateDocument(valid.title, valid.docType, valid.metadata);
 }
 
-export async function loadDocument(id: string): Promise<VersoDocument> {
+export async function loadDocument(id: string): Promise<VersoDocumentV3> {
   const validId = validateId(id);
   if (isNative()) {
     const { document } = await NativePlugin.loadDocument({ id: validId });
@@ -144,19 +309,27 @@ export async function loadDocument(id: string): Promise<VersoDocument> {
   return localLoadDocument(validId);
 }
 
-export async function saveDocument(options: {
-  id: string;
-  title: string;
-  bodyJson: string;
-  bodyText: string;
-}): Promise<VersoDocument> {
+export async function saveDocument(
+  options: SaveDocumentOptions,
+): Promise<VersoDocumentV3> {
   assertOptionsObject(options, 'saveDocument');
-  const valid = {
+  const valid: {
+    id: string;
+    title: string;
+    bodyJson: string;
+    bodyText: string;
+    docType?: DocumentType;
+    metadata?: DocumentMetadataV3;
+  } = {
     id: validateId(options.id),
     title: validateTitle(options.title),
     bodyJson: validateBodyJson(options.bodyJson),
     bodyText: validateBodyText(options.bodyText),
   };
+  // Omitted docType/metadata are left out entirely so the store
+  // preserves the existing values; present values replace them.
+  if (options.docType !== undefined) valid.docType = validateDocumentType(options.docType);
+  if (options.metadata !== undefined) valid.metadata = validateMetadata(options.metadata);
   if (isNative()) {
     const { document } = await NativePlugin.saveDocument(valid);
     return assertDocument(document);
@@ -397,6 +570,38 @@ export async function shareText(options: ShareTextOptions): Promise<boolean> {
   return shareTextLocal(valid);
 }
 
+/**
+ * Share a binary file (DOCX/PDF/EPUB/audio take/…). Native: bytes are
+ * written to cacheDir/shared/ and handed to the ACTION_SEND chooser via a
+ * FileProvider URI; resolves {shared:true} once the chooser is launched
+ * (Android reports no completion), {shared:false} if it cannot be shown.
+ * Browser: Blob download via a temporary anchor; {shared:true} once the
+ * download is triggered, {shared:false} when no DOM/download exists.
+ * Validation failures (bad filename/mime, non-canonical base64, decoded
+ * size over MAX_SHARE_FILE_BYTES) reject INVALID_ARGUMENT.
+ */
+export async function shareFile(
+  input: ShareFileOptions,
+): Promise<{ shared: boolean }> {
+  assertOptionsObject(input, 'shareFile');
+  const valid = validateShareFileOptions(input);
+  if (isNative()) {
+    const { shared } = await NativePlugin.shareFile({
+      filename: valid.filename,
+      mimeType: valid.mimeType,
+      base64: valid.base64,
+    });
+    if (typeof shared !== 'boolean') {
+      throw new VersoPadBridgeError(
+        'Native plugin returned a malformed shareFile result',
+        'INVALID_RESPONSE',
+      );
+    }
+    return { shared };
+  }
+  return { shared: shareFileLocal(valid) };
+}
+
 let pickInProgress = false;
 
 /**
@@ -559,6 +764,227 @@ function validateText(text: unknown): string {
     throw invalid(`text must be at most ${MAX_TEXT_LENGTH} characters`);
   }
   return text;
+}
+
+/** Normalizes (trim + lowercase) and validates a document type. */
+export function validateDocumentType(docType: unknown): DocumentType {
+  if (typeof docType !== 'string') {
+    throw invalid('docType must be a string');
+  }
+  const normalized = docType.trim().toLowerCase();
+  if (!isDocumentType(normalized)) {
+    throw invalid(`docType must be one of: ${DOCUMENT_TYPES.join(', ')}`);
+  }
+  return normalized;
+}
+
+const MUSICAL_KEY_PATTERN =
+  /^[A-Ga-g][#b\u266F\u266D]?\s?(major|minor|maj|min|m|dorian|phrygian|lydian|mixolydian|aeolian|ionian|locrian)?$/i;
+const TIME_SIGNATURE_PATTERN = /^(\d{1,2})\/(\d{1,2})$/;
+const CRYPTO_VALUE_PATTERN = /^[A-Za-z0-9+/=_-]{8,256}$/;
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Validates + normalizes document metadata (contract v3). `undefined`
+ * means {} (create default). Known fields are strictly typed and sane:
+ * bpm 20-400, musical key ("C# minor", "Bb", "Am"), timeSignature
+ * "n/d" (d a power of two), goalWords int, tags (trimmed, empties
+ * dropped, deduped, capped), folder (trimmed; empty drops the field),
+ * private boolean, crypto exactly {salt, iv, iterations} with
+ * base64-ish salt/iv and a capped iteration count. Unknown extension
+ * keys are preserved but bounded generic JSON (e.g. screenplay
+ * title-page entries): at most MAX_METADATA_KEYS keys per object,
+ * strings/arrays/depth capped, and the whole serialized metadata at
+ * most MAX_METADATA_JSON_LENGTH chars — metadata can never become a
+ * second document body.
+ * Mirrors validatedMetadata in VersoPadNativePlugin.kt.
+ */
+export function validateMetadata(metadata: unknown): DocumentMetadataV3 {
+  if (metadata === undefined) return {};
+  if (!isPlainObject(metadata)) {
+    throw invalid('metadata must be an object');
+  }
+  const entries = Object.entries(metadata);
+  if (entries.length > MAX_METADATA_KEYS) {
+    throw invalid(`metadata must contain at most ${MAX_METADATA_KEYS} keys`);
+  }
+  const normalized: DocumentMetadataV3 = {};
+  for (const [key, value] of entries) {
+    if (key.length === 0 || key.length > MAX_METADATA_KEY_LENGTH || CONTROL_CHARS.test(key)) {
+      throw invalid(
+        `metadata keys must be 1 to ${MAX_METADATA_KEY_LENGTH} characters without control characters`,
+      );
+    }
+    switch (key) {
+      case 'bpm': {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < MIN_BPM || value > MAX_BPM) {
+          throw invalid(`metadata.bpm must be a number between ${MIN_BPM} and ${MAX_BPM}`);
+        }
+        normalized.bpm = value;
+        break;
+      }
+      case 'key': {
+        if (typeof value !== 'string') throw invalid('metadata.key must be a string');
+        const musicalKey = value.trim();
+        if (musicalKey.length > MAX_MUSICAL_KEY_LENGTH || !MUSICAL_KEY_PATTERN.test(musicalKey)) {
+          throw invalid('metadata.key must be a musical key such as "C", "C# minor", or "Bb"');
+        }
+        normalized.key = musicalKey;
+        break;
+      }
+      case 'timeSignature': {
+        if (typeof value !== 'string') throw invalid('metadata.timeSignature must be a string');
+        const timeSignature = value.trim();
+        const match = TIME_SIGNATURE_PATTERN.exec(timeSignature);
+        const numerator = match === null ? 0 : Number(match[1]);
+        const denominator = match === null ? 0 : Number(match[2]);
+        if (
+          match === null ||
+          numerator < 1 ||
+          numerator > 32 ||
+          ![1, 2, 4, 8, 16, 32].includes(denominator)
+        ) {
+          throw invalid('metadata.timeSignature must look like "4/4" or "6/8"');
+        }
+        normalized.timeSignature = timeSignature;
+        break;
+      }
+      case 'goalWords': {
+        if (
+          typeof value !== 'number' ||
+          !Number.isInteger(value) ||
+          value < 0 ||
+          value > MAX_GOAL_WORDS
+        ) {
+          throw invalid(`metadata.goalWords must be an integer between 0 and ${MAX_GOAL_WORDS}`);
+        }
+        normalized.goalWords = value;
+        break;
+      }
+      case 'tags': {
+        if (!Array.isArray(value) || value.length > MAX_TAGS) {
+          throw invalid(`metadata.tags must be an array of at most ${MAX_TAGS} strings`);
+        }
+        const tags: string[] = [];
+        for (const tag of value) {
+          if (typeof tag !== 'string') throw invalid('metadata.tags must contain only strings');
+          const trimmed = tag.trim();
+          if (trimmed.length > MAX_TAG_LENGTH || CONTROL_CHARS.test(trimmed)) {
+            throw invalid(`metadata.tags entries must be at most ${MAX_TAG_LENGTH} characters`);
+          }
+          if (trimmed.length > 0 && !tags.includes(trimmed)) tags.push(trimmed);
+        }
+        normalized.tags = tags;
+        break;
+      }
+      case 'folder': {
+        if (typeof value !== 'string') throw invalid('metadata.folder must be a string');
+        const folder = value.trim();
+        if (folder.length > MAX_FOLDER_LENGTH || CONTROL_CHARS.test(folder)) {
+          throw invalid(`metadata.folder must be at most ${MAX_FOLDER_LENGTH} characters`);
+        }
+        if (folder.length > 0) normalized.folder = folder;
+        break;
+      }
+      case 'private': {
+        if (typeof value !== 'boolean') throw invalid('metadata.private must be a boolean');
+        normalized.private = value;
+        break;
+      }
+      case 'crypto': {
+        normalized.crypto = validateCryptoMetadata(value);
+        break;
+      }
+      default: {
+        normalized[key] = validateMetadataExtension(value, `metadata.${key}`, 1);
+      }
+    }
+  }
+  if (JSON.stringify(normalized).length > MAX_METADATA_JSON_LENGTH) {
+    throw invalid(`metadata must serialize to at most ${MAX_METADATA_JSON_LENGTH} characters`);
+  }
+  return normalized;
+}
+
+function validateCryptoMetadata(
+  value: unknown,
+): { salt: string; iv: string; iterations: number } {
+  if (!isPlainObject(value)) {
+    throw invalid('metadata.crypto must be an object {salt, iv, iterations}');
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'salt' && key !== 'iv' && key !== 'iterations') {
+      throw invalid(`metadata.crypto has unknown key "${key}"`);
+    }
+  }
+  const { salt, iv, iterations } = value;
+  if (typeof salt !== 'string' || !CRYPTO_VALUE_PATTERN.test(salt)) {
+    throw invalid('metadata.crypto.salt must be a base64 string of 8 to 256 characters');
+  }
+  if (typeof iv !== 'string' || !CRYPTO_VALUE_PATTERN.test(iv)) {
+    throw invalid('metadata.crypto.iv must be a base64 string of 8 to 256 characters');
+  }
+  if (
+    typeof iterations !== 'number' ||
+    !Number.isInteger(iterations) ||
+    iterations < 1 ||
+    iterations > MAX_CRYPTO_ITERATIONS
+  ) {
+    throw invalid(
+      `metadata.crypto.iterations must be an integer between 1 and ${MAX_CRYPTO_ITERATIONS}`,
+    );
+  }
+  return { salt, iv, iterations };
+}
+
+/**
+ * Bounded generic JSON for unknown metadata keys: scalars, arrays, and
+ * objects up to MAX_METADATA_DEPTH container levels, each level capped.
+ * Returns a deep copy so callers cannot mutate stored metadata.
+ */
+function validateMetadataExtension(value: unknown, field: string, depth: number): unknown {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw invalid(`${field} must be a finite number`);
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (value.length > MAX_METADATA_STRING_LENGTH) {
+      throw invalid(`${field} must be at most ${MAX_METADATA_STRING_LENGTH} characters`);
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (depth > MAX_METADATA_DEPTH) throw invalid(`${field} is nested too deeply`);
+    if (value.length > MAX_METADATA_ARRAY_LENGTH) {
+      throw invalid(`${field} must contain at most ${MAX_METADATA_ARRAY_LENGTH} entries`);
+    }
+    return value.map((item, index) =>
+      validateMetadataExtension(item, `${field}[${index}]`, depth + 1),
+    );
+  }
+  if (isPlainObject(value)) {
+    if (depth > MAX_METADATA_DEPTH) throw invalid(`${field} is nested too deeply`);
+    const entries = Object.entries(value);
+    if (entries.length > MAX_METADATA_KEYS) {
+      throw invalid(`${field} must contain at most ${MAX_METADATA_KEYS} keys`);
+    }
+    const copy: Record<string, unknown> = {};
+    for (const [key, nested] of entries) {
+      if (key.length === 0 || key.length > MAX_METADATA_KEY_LENGTH || CONTROL_CHARS.test(key)) {
+        throw invalid(`${field} keys must be 1 to ${MAX_METADATA_KEY_LENGTH} characters`);
+      }
+      copy[key] = validateMetadataExtension(nested, `${field}.${key}`, depth + 1);
+    }
+    return copy;
+  }
+  throw invalid(`${field} must be a string, number, boolean, null, array, or object`);
 }
 
 function validateStrictness(strictness: unknown): number {
@@ -737,6 +1163,74 @@ function validateShareText(text: unknown): string {
   return text;
 }
 
+export interface ValidatedShareFile {
+  filename: string;
+  mimeType: string;
+  base64: string;
+  bytes: Uint8Array;
+}
+
+/** Validates shareFile input and decodes the payload (exported for tests). */
+export function validateShareFileOptions(
+  input: ShareFileOptions,
+): ValidatedShareFile {
+  return {
+    filename: validateFilename(input.filename),
+    mimeType: validateMimeType(input.mimeType),
+    base64: typeof input.base64 === 'string' ? input.base64 : '',
+    bytes: decodeShareFileBase64(input.base64),
+  };
+}
+
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * Strict canonical-base64 decode: length a multiple of 4, standard
+ * alphabet, padding only as a final "=" or "==", decoded size capped at
+ * MAX_SHARE_FILE_BYTES. Empty string decodes to an empty file. Mirrors
+ * the Kotlin plugin (java.util.Base64 strict decoder + same cap).
+ */
+export function decodeShareFileBase64(base64: unknown): Uint8Array {
+  if (typeof base64 !== 'string') {
+    throw invalid('base64 must be a string');
+  }
+  if (base64.length > MAX_SHARE_FILE_BASE64_LENGTH) {
+    throw invalid(
+      `base64 must decode to at most ${MAX_SHARE_FILE_BYTES} bytes`,
+    );
+  }
+  if (base64.length % 4 !== 0 || !BASE64_PATTERN.test(base64)) {
+    throw invalid('base64 must be canonical padded base64');
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  // A lone "=" group like "AB=C" is already excluded by the pattern; also
+  // reject padding that would imply a negative/oversized payload.
+  const decodedLength = (base64.length / 4) * 3 - padding;
+  if (decodedLength < 0 || decodedLength > MAX_SHARE_FILE_BYTES) {
+    throw invalid(
+      `base64 must decode to at most ${MAX_SHARE_FILE_BYTES} bytes`,
+    );
+  }
+  const bytes = new Uint8Array(decodedLength);
+  const alphabet =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = 0;
+  for (let i = 0; i < base64.length; i += 4) {
+    const a = alphabet.indexOf(base64[i]);
+    const b = alphabet.indexOf(base64[i + 1]);
+    const c = base64[i + 2] === '=' ? 0 : alphabet.indexOf(base64[i + 2]);
+    const d = base64[i + 3] === '=' ? 0 : alphabet.indexOf(base64[i + 3]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) {
+      throw invalid('base64 must be canonical padded base64');
+    }
+    const triple = (a << 18) | (b << 12) | (c << 6) | d;
+    if (out < decodedLength) bytes[out++] = (triple >> 16) & 0xff;
+    if (out < decodedLength) bytes[out++] = (triple >> 8) & 0xff;
+    if (out < decodedLength) bytes[out++] = triple & 0xff;
+  }
+  return bytes;
+}
+
 // ---------------------------------------------------------------------------
 // Native response shape checks (trust nothing across the bridge)
 // ---------------------------------------------------------------------------
@@ -748,8 +1242,8 @@ function malformed(what: string): VersoPadBridgeError {
   );
 }
 
-function assertDocument(value: unknown): VersoDocument {
-  const doc = value as Partial<VersoDocument> | null;
+function assertDocument(value: unknown): VersoDocumentV3 {
+  const doc = value as Partial<VersoDocumentV3> | null;
   if (
     doc === null ||
     typeof doc !== 'object' ||
@@ -763,11 +1257,31 @@ function assertDocument(value: unknown): VersoDocument {
   ) {
     throw malformed('document');
   }
-  return doc as VersoDocument;
+  // Pre-v3 payloads (no docType/metadata) default to song/{}; present
+  // values must validate or the whole response is malformed.
+  let docType: DocumentType;
+  let metadata: DocumentMetadataV3;
+  try {
+    docType = doc.docType === undefined ? DEFAULT_DOC_TYPE : validateDocumentType(doc.docType);
+    metadata = validateMetadata(doc.metadata);
+  } catch {
+    throw malformed('document');
+  }
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    id: doc.id,
+    title: doc.title,
+    bodyJson: doc.bodyJson,
+    bodyText: doc.bodyText,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    docType,
+    metadata,
+  };
 }
 
-function assertSummary(value: unknown): DocumentSummary {
-  const summary = value as Partial<DocumentSummary> | null;
+function assertSummary(value: unknown): DocumentSummaryV3 {
+  const summary = value as Partial<DocumentSummaryV3> | null;
   if (
     summary === null ||
     typeof summary !== 'object' ||
@@ -778,7 +1292,23 @@ function assertSummary(value: unknown): DocumentSummary {
   ) {
     throw malformed('document summary');
   }
-  return summary as DocumentSummary;
+  let docType: DocumentType;
+  let metadata: DocumentMetadataV3;
+  try {
+    docType =
+      summary.docType === undefined ? DEFAULT_DOC_TYPE : validateDocumentType(summary.docType);
+    metadata = validateMetadata(summary.metadata);
+  } catch {
+    throw malformed('document summary');
+  }
+  return {
+    id: summary.id,
+    title: summary.title,
+    updatedAt: summary.updatedAt,
+    wordCount: summary.wordCount,
+    docType,
+    metadata,
+  };
 }
 
 const RHYME_KINDS: readonly string[] = [
@@ -1093,6 +1623,51 @@ async function shareTextLocal(options: ShareTextOptions): Promise<boolean> {
   return false;
 }
 
+/**
+ * Browser fallback: Blob download through a temporary anchor. Returns
+ * true once the download click is dispatched; false when there is no
+ * DOM, no Blob/object-URL support, or the click throws.
+ */
+function shareFileLocal(options: ValidatedShareFile): boolean {
+  if (
+    typeof document === 'undefined' ||
+    document.body === null ||
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false;
+  }
+  let url: string | null = null;
+  try {
+    // Copy into a fresh ArrayBuffer-backed view for BlobPart typing.
+    const blob = new Blob([new Uint8Array(options.bytes)], {
+      type: options.mimeType,
+    });
+    url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = options.filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (url !== null && typeof URL.revokeObjectURL === 'function') {
+      const toRevoke = url;
+      // Revoke after the click has been processed by the browser.
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => URL.revokeObjectURL(toRevoke), 0);
+      } else {
+        URL.revokeObjectURL(toRevoke);
+      }
+    }
+  }
+}
+
 function pickTextFileLocal(): Promise<PickTextFileResult> {
   if (typeof document === 'undefined' || document.body === null) {
     return Promise.resolve({ cancelled: true });
@@ -1183,7 +1758,7 @@ function pickTextFileLocal(): Promise<PickTextFileResult> {
 // localStorage-backed stores (browser dev; identical semantics to SQLite)
 // ---------------------------------------------------------------------------
 
-interface StoredRecord extends VersoDocument {
+interface StoredRecord extends VersoDocumentV3 {
   wordCount: number;
 }
 
@@ -1250,7 +1825,20 @@ function readRecords(): StoredRecord[] {
     // The corrupt payload is left untouched for possible recovery.
     throw corrupt(LOCAL_STORAGE_KEY);
   }
-  return parsed as StoredRecord[];
+  // Normalize: pre-v3 records (no docType/metadata) read as song/{};
+  // present-but-invalid docType/metadata is corruption, not a default.
+  return (parsed as Array<Partial<StoredRecord>>).map((record) => {
+    let docType: DocumentType;
+    let metadata: DocumentMetadataV3;
+    try {
+      docType =
+        record.docType === undefined ? DEFAULT_DOC_TYPE : validateDocumentType(record.docType);
+      metadata = validateMetadata(record.metadata);
+    } catch {
+      throw corrupt(LOCAL_STORAGE_KEY);
+    }
+    return { ...(record as StoredRecord), docType, metadata };
+  });
 }
 
 function writeRecords(records: StoredRecord[]): void {
@@ -1273,7 +1861,12 @@ function isStoredRecord(value: unknown): value is StoredRecord {
     typeof record.bodyText === 'string' &&
     typeof record.createdAt === 'number' &&
     typeof record.updatedAt === 'number' &&
-    typeof record.wordCount === 'number'
+    typeof record.wordCount === 'number' &&
+    // docType/metadata are optional in storage (pre-v3 records); when
+    // present they are validated during readRecords normalization.
+    (record.docType === undefined || typeof record.docType === 'string') &&
+    (record.metadata === undefined ||
+      (record.metadata !== null && typeof record.metadata === 'object'))
   );
 }
 
@@ -1290,7 +1883,7 @@ function newId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function toDocument(record: StoredRecord): VersoDocument {
+function toDocument(record: StoredRecord): VersoDocumentV3 {
   return {
     schemaVersion: SCHEMA_VERSION,
     id: record.id,
@@ -1299,10 +1892,13 @@ function toDocument(record: StoredRecord): VersoDocument {
     bodyText: record.bodyText,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    docType: record.docType,
+    // Copy so callers cannot mutate the store's metadata object.
+    metadata: validateMetadata(record.metadata),
   };
 }
 
-function localListDocuments(): DocumentSummary[] {
+function localListDocuments(): DocumentSummaryV3[] {
   // Same ordering as the SQLite query: updatedAt DESC, createdAt DESC, id ASC.
   return readRecords()
     .sort(
@@ -1316,10 +1912,16 @@ function localListDocuments(): DocumentSummary[] {
       title: record.title,
       updatedAt: record.updatedAt,
       wordCount: record.wordCount,
+      docType: record.docType,
+      metadata: validateMetadata(record.metadata),
     }));
 }
 
-function localCreateDocument(title: string): VersoDocument {
+function localCreateDocument(
+  title: string,
+  docType: DocumentType,
+  metadata: DocumentMetadataV3,
+): VersoDocumentV3 {
   const now = Date.now();
   const record: StoredRecord = {
     schemaVersion: SCHEMA_VERSION,
@@ -1329,6 +1931,8 @@ function localCreateDocument(title: string): VersoDocument {
     bodyText: '',
     createdAt: now,
     updatedAt: now,
+    docType,
+    metadata,
     wordCount: 0,
   };
   const records = readRecords();
@@ -1337,7 +1941,7 @@ function localCreateDocument(title: string): VersoDocument {
   return toDocument(record);
 }
 
-function localLoadDocument(id: string): VersoDocument {
+function localLoadDocument(id: string): VersoDocumentV3 {
   const record = readRecords().find((candidate) => candidate.id === id);
   if (record === undefined) {
     throw new VersoPadBridgeError(`Document not found: ${id}`, 'NOT_FOUND');
@@ -1350,7 +1954,9 @@ function localSaveDocument(options: {
   title: string;
   bodyJson: string;
   bodyText: string;
-}): VersoDocument {
+  docType?: DocumentType;
+  metadata?: DocumentMetadataV3;
+}): VersoDocumentV3 {
   const records = readRecords();
   const index = records.findIndex((candidate) => candidate.id === options.id);
   if (index === -1) {
@@ -1361,6 +1967,10 @@ function localSaveDocument(options: {
     title: options.title,
     bodyJson: options.bodyJson,
     bodyText: options.bodyText,
+    // Omitted docType/metadata preserve the stored values (spread above);
+    // present values replace them.
+    ...(options.docType !== undefined ? { docType: options.docType } : {}),
+    ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
     updatedAt: Date.now(),
     wordCount: countWords(options.bodyText),
   };
