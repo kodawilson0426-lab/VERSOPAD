@@ -137,7 +137,7 @@ describe("static guards on audited surfaces (regression tripwires)", () => {
     expect(files.palette).not.toContain('"70vh"');
     expect(files.palette).toContain("--app-height");
     expect(files.palette).toContain("safe-area-inset-bottom");
-    expect(files.palette).toContain("minHeight: 44");
+    expect(files.palette).toContain("minHeight: 48");
   });
   it("presentation is safe-area + dvh + vmin type", () => {
     expect(files.presentation).toContain("100dvh");

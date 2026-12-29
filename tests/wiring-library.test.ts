@@ -6,7 +6,6 @@ import {
   DOC_TYPE_ORDER,
   DOC_TYPE_SPINE,
   LIBRARY_INBOX_PRIVATE_WARNING,
-  LIBRARY_RESPONSIVE_CSS,
   buildLibrarySearchIndex,
   cardEntranceDelayMs,
   libraryGridColumns,
@@ -19,7 +18,6 @@ import {
   defaultSectionsFor,
   defaultTitleFor,
   detectLibraryImportKind,
-  fountainImportDocument,
   helpModeOnMount,
   journalEntriesFromDocuments,
   journalTitleForDateKey,
@@ -55,11 +53,18 @@ import {
   type LibraryDocumentSummary,
   type LibraryStoredDocument,
 } from "../src/screens/libraryWiring";
+import { fountainImportDocument } from "../src/screens/fountainImport";
 import { layoutFor, libraryColumnsFor } from "../src/responsive";
 import {
   compileOrderAnnouncement,
   moveCompileDocument,
 } from "../src/screens/LibraryScreen";
+
+// Wave 15: library sheet ships as CSS; read it for the pins below.
+const LIBRARY_RESPONSIVE_CSS = readFileSync(
+  join(process.cwd(), "src/screens/library.css"),
+  "utf8",
+);
 
 let counter = 0;
 const ids = () => `section-${++counter}`;
@@ -720,8 +725,8 @@ describe("G6 responsive library layout", () => {
     expect(css).toContain("@media (min-width:840px)");
     expect(css).toContain("repeat(2,minmax(0,1fr))");
     expect(css).toContain("repeat(3,minmax(0,1fr))");
-    expect(css).toContain("min-height:44px"); // tabs
-    expect(css).toContain("width:44px;height:44px"); // icon/clear
+    expect(css).toContain("min-height:48px"); // tabs (readability standard)
+    expect(css).toContain("min-width:48px;min-height:48px"); // icon/clear
     expect(css).toContain("min-height:48px"); // search field
     expect(css).toContain("env(safe-area-inset-bottom");
     expect(css).toContain("@media (orientation:landscape) and (max-height:500px)");
@@ -939,13 +944,13 @@ describe("IA shell wiring (G-S1 / G-Pr2 / G-T1)", () => {
     const tab = LIBRARY_RESPONSIVE_CSS.slice(
       LIBRARY_RESPONSIVE_CSS.indexOf(".vp-g6-tab{"),
     ).slice(0, 400);
-    expect(tab).toContain("min-width:44px");
-    expect(tab).toContain("min-height:44px");
+    expect(tab).toContain("min-width:48px");
+    expect(tab).toContain("min-height:48px");
     const readBtn = LIBRARY_RESPONSIVE_CSS.slice(
       LIBRARY_RESPONSIVE_CSS.indexOf(".vp-ia-read-btn{"),
     ).slice(0, 600);
-    expect(readBtn).toContain("min-width:44px");
-    expect(readBtn).toContain("min-height:44px");
+    expect(readBtn).toContain("min-width:48px");
+    expect(readBtn).toContain("min-height:48px");
     // --vp-spine adoption + shared stagger replaces local card anim.
     expect(LIBRARY_RESPONSIVE_CSS).toContain(
       ".vp-ia-card-wrap .vp-g6-card{flex:1 1 auto;animation:none}",
@@ -980,8 +985,8 @@ describe("IA shell wiring (G-S1 / G-Pr2 / G-T1)", () => {
     expect(screen).toContain("onboardingDismissed: true");
     expect(screen).toContain('import("../components/ReaderMode")');
     expect(screen).toContain("settings={settings}");
-    expect(screen).toContain('aria-label="Open settings"');
-    expect(screen).toContain('aria-label="Open help"');
+    expect(screen).toContain('registryName("settings"');
+    expect(screen).toContain('registryName("help"');
     // Reader is lazy, not a static entry-chunk import.
     expect(screen).not.toMatch(
       /import \{ ReaderMode \} from "\.\.\/components\/ReaderMode"/,
@@ -1360,11 +1365,14 @@ describe("I5 wave-4 compile sheet wiring (K2 surface)", () => {
     expect(screen).toContain('import type {\n  CompileFormat,');
   });
 
-  it("libraryWiring imports fountain/verso directly, never the barrel", () => {
-    const wiring = read("src/screens/libraryWiring.ts");
+  it("fountainImport imports fountain/verso directly, never the barrel; library lazy-loads it", () => {
+    const wiring = read("src/screens/fountainImport.ts");
     expect(wiring).toContain('from "../screenplay/fountain"');
     expect(wiring).toContain('from "../screenplay/verso"');
     expect(wiring).not.toContain('from "../screenplay"');
+    // Wave 11: parser stays out of initial JS until a file is picked.
+    expect(read("src/screens/libraryWiring.ts")).not.toContain("screenplay/fountain");
+    expect(read("src/screens/LibraryScreen.tsx")).toContain('import("./fountainImport")');
   });
 
   it("CSS: compile sheet phone-fit, >=44px targets, reduced motion", () => {
@@ -1442,8 +1450,8 @@ describe("L3 compile-order reorder (library sheet)", () => {
       "api.planCompiledExport(compileSheet.docs, {",
       "compileSheet.docs,",
       // 44px targets, phone-fit title shrink.
-      "minWidth: 44",
-      "minHeight: 44",
+      "minWidth: 48",
+      "minHeight: 48",
       "overflowWrap: \"anywhere\"",
       // Focus trap preserved around the sheet.
       "useDialogFocusTrap({",

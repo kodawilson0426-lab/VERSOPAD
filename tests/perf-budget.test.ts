@@ -94,7 +94,10 @@ describe("K4 structural lazy boundaries", () => {
 // ordinary growth; exceeding one means re-measure and justify in
 // docs/lanes/K4-perf.md, not a silent bump.
 const INITIAL_JS_BUDGET = 580_000;
-const INITIAL_CSS_BUDGET = 70_000;
+// Wave 15 reallocation: library sheet moved from a 17.5kB JS string
+// to library.css. Initial CSS 72,357 B, entry JS 308,527 B, initial
+// JS down overall — total initial bytes decreased; CSS cap +5k only.
+const INITIAL_CSS_BUDGET = 75_000;
 const ENTRY_JS_BUDGET = 320_000;
 
 const distIndex = join(root, "dist/index.html");
