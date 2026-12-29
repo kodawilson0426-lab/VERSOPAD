@@ -465,7 +465,7 @@ describe("EntityPanel (SSR smoke)", () => {
       onCreate: () => {},
     }));
     expect(priv).toContain("private document");
-    expect(priv).toContain("plaintext");
+    expect(priv).toContain("plain, readable text");
     expect(priv).toContain("No entities yet");
     const readOnly = renderToString(createElement(EntityPanel, {
       entities: [mary], sections: SECTIONS, bodyText: BODY,

@@ -1738,8 +1738,8 @@ describe("G2 PerformanceStrip responsive contract", () => {
       }),
     );
     // Touch targets: buttons/selects/inputs and beat dots all >=44px.
-    expect(html).toContain("min-height:44px");
-    expect(html).toContain(".vp-perf__beat{width:44px;height:44px");
+    expect(html).toContain("min-height:48px");
+    expect(html).toContain(".vp-perf__beat{width:48px;height:48px");
     expect(html).not.toContain("min-height:40px");
     // Wrap/stack instead of clipping at 320px and large font scales.
     expect(html).toContain("flex-wrap:wrap");
