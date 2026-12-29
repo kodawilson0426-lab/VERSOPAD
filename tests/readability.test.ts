@@ -226,13 +226,13 @@ describe("minimum type scale", () => {
     expect(Number(SHIPPED_BASE["--vp-editor-line-height"])).toBeGreaterThanOrEqual(1.45);
   });
 
-  it("touch-target gap is pinned: token floors at 44dp, standard 48dp", () => {
+  it("touch target meets the standard: token floors at 48dp", () => {
     const touch = auditTypeScale(SHIPPED_BASE).find(
       (f) => f.id === "touch:--vp-touch-target",
     )!;
-    expect(touch.value).toBe(44);
+    expect(touch.value).toBe(48);
     expect(touch.required).toBe(48);
-    expect(touch.severity).toBe("warn");
+    expect(touch.severity).toBe("pass");
     expect(minLengthPx("max(48px, 3rem)")).toBe(48);
   });
 
@@ -337,9 +337,9 @@ describe("whole-standard audit", () => {
     const warnCategories = new Set(
       audit.findings.filter((f) => f.severity === "warn").map((f) => f.category),
     );
-    // Only contrast hairlines/marks and the 44dp touch floor warn;
-    // type and labels are fully clean.
-    expect(warnCategories).toEqual(new Set(["contrast", "touch"]));
+    // Only contrast hairlines/marks warn; touch (48dp), type and
+    // labels are fully clean.
+    expect(warnCategories).toEqual(new Set(["contrast"]));
     for (const finding of audit.findings) {
       expect(finding.message, finding.id).not.toContain("\n");
     }

@@ -86,11 +86,12 @@ describe("panel height: keyboard/landscape clamp", () => {
   });
 });
 
-describe("touch targets >= 44px", () => {
+describe("touch targets >= 48px", () => {
   it("helper", () => {
-    expect(meetsTouchTarget(44, 44)).toBe(true);
-    expect(meetsTouchTarget(43, 44)).toBe(false);
-    expect(meetsTouchTarget(44, 36)).toBe(false);
+    expect(TOUCH_TARGET_PX).toBe(48);
+    expect(meetsTouchTarget(48, 48)).toBe(true);
+    expect(meetsTouchTarget(47, 48)).toBe(false);
+    expect(meetsTouchTarget(48, 36)).toBe(false);
   });
   it("shared panel button + chip styles meet it (were 40 / 36)", () => {
     for (const variant of ["primary", "secondary", "danger", "ghost"] as const) {
@@ -126,6 +127,7 @@ describe("presentation font clamp mirror", () => {
 describe("static guards on audited surfaces (regression tripwires)", () => {
   const files: Record<string, string> = {
     palette: read("src/components/CommandPalette.tsx"),
+    panelsCss: read("src/components/panels.css"),
     presentation: read("src/creative/PresentationView.tsx"),
     journal: read("src/components/JournalHome.tsx"),
     stats: read("src/components/StatsBar.tsx"),
@@ -135,26 +137,29 @@ describe("static guards on audited surfaces (regression tripwires)", () => {
   };
   it("no vh-only panel heights remain in palette (keyboard-unsafe)", () => {
     expect(files.palette).not.toContain('"70vh"');
-    expect(files.palette).toContain("--app-height");
-    expect(files.palette).toContain("safe-area-inset-bottom");
-    expect(files.palette).toContain("minHeight: 48");
+    // Palette layout migrated to panels.css .vp-pad-dialog--palette:
+    // keyboard-aware height + safe-area live there, rows are 48dp.
+    expect(files.panelsCss).toContain("--app-height");
+    expect(files.panelsCss).toContain("safe-area-inset-bottom");
+    expect(files.panelsCss).toMatch(/\.vp-pad-dialog__row \{[^}]*min-height: var\(--vp-pad-target\)/);
+    expect(files.palette).toContain("vp-pad-dialog--palette");
   });
   it("presentation is safe-area + dvh + vmin type", () => {
     expect(files.presentation).toContain("100dvh");
     expect(files.presentation).toContain("safe-area-inset-bottom");
     expect(files.presentation).toContain("4.5vmin");
-    expect(files.presentation).toContain("minHeight: 44");
+    expect(files.presentation).toContain("minHeight: 48");
   });
   it("reduced-motion respected in animated surfaces", () => {
-    expect(files.palette).toContain("prefers-reduced-motion");
+    expect(files.panelsCss).toContain("prefers-reduced-motion");
     expect(files.presentation).toContain("prefers-reduced-motion");
-    expect(files.palette).toContain('data-vp-motion="reduced"');
+    expect(files.panelsCss).toContain('data-vp-motion="reduced"');
     expect(files.presentation).toContain('data-vp-motion="reduced"');
   });
-  it("no sub-44 interactive heights left in audited files", () => {
+  it("no sub-48 interactive heights left in audited files", () => {
     for (const [name, src] of Object.entries(files)) {
-      expect(src, name).not.toMatch(/minHeight:\s*"(3[0-9]|4[0-3])px"/);
-      expect(src, name).not.toMatch(/minHeight:\s*(3[0-9]|4[0-3])[,}]/);
+      expect(src, name).not.toMatch(/minHeight:\s*"(3[0-9]|4[0-7])px"/);
+      expect(src, name).not.toMatch(/minHeight:\s*(3[0-9]|4[0-7])[,}]/);
     }
   });
   it("search/rail wrap instead of horizontal-scroll traps", () => {

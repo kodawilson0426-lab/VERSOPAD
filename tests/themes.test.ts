@@ -171,9 +171,11 @@ describe("behavioral variants", () => {
     expect(studio["--vp-editor-font-size"]).toBe(SHIPPED.graphite["--vp-editor-font-size"]);
     expect(studio["--vp-editor-line-height"]).toBe(SHIPPED.graphite["--vp-editor-line-height"]);
     expect(studio["--vp-editor-max-width"]).toBe(SHIPPED.graphite["--vp-editor-max-width"]);
-    // Ambient pool from global.css body gradient: 120% 55%, accent 9%.
-    expect(globalCss).toContain("120% 55% at 50% -12%");
-    expect(globalCss).toContain("color-mix(in srgb, var(--vp-color-accent) 9%, transparent)");
+    // Identity overhaul removed the ambient gradient pool (§2.6: no
+    // glow; flat ground + seams). The variant token values remain as
+    // the calibrated model, but global.css must not paint the pool.
+    expect(globalCss).not.toContain("120% 55% at 50% -12%");
+    expect(globalCss).toContain("background: var(--vp-pad-surface-ground)");
     expect(studio["--vp-ambient-pool-width"]).toBe("120%");
     expect(studio["--vp-ambient-pool-height"]).toBe("55%");
     expect(studio["--vp-ambient-accent-mix"]).toBe("9%");
@@ -181,8 +183,8 @@ describe("behavioral variants", () => {
     expect(editorCss).toContain("26%, transparent); box-shadow: inset 0 -2px 0");
     expect(studio["--vp-rhyme-tint-mix"]).toBe("26%");
     expect(studio["--vp-rhyme-mark-width"]).toBe("2px");
-    expect(editorCss).toContain("border-left: 3px solid var(--vp-section-color)");
-    expect(studio["--vp-section-spine-width"]).toBe("3px");
+    expect(editorCss).toContain("border-left: 2px solid var(--vp-section-color)");
+    expect(studio["--vp-section-spine-width"]).toBe("2px");
     // Focus-mode rail/stats opacity from global.css.
     expect(globalCss).toContain(".vp-canvas--focus .vp-stats {\n  opacity: 0.55;");
     expect(studio["--vp-focus-chrome-opacity"]).toBe("0.55");

@@ -603,16 +603,25 @@ describe("reader.css stays one system with the design tokens", () => {
     "utf8",
   );
 
-  it("local theme palettes copy the token colors", () => {
-    // bg / text / accent for each theme, as declared in tokens.css.
+  it("reader is un-forked: no hex in reader.css, palette injected from THEME_TOKENS", () => {
+    // bg / text / accent for each theme live only in tokens.css;
+    // ReaderMode injects THEME_TOKENS (pinned against tokens.css)
+    // as scoped --vp-* vars and reader.css aliases onto them.
     for (const hex of [
       "#101114", "#eceef4", "#e8b34b", // graphite
       "#ece8df", "#1d1f26", "#855c0c", // paper
       "#000000", "#ffffff", "#ffd23f", // contrast
     ]) {
       expect(tokensCss.toLowerCase()).toContain(hex);
-      expect(readerCss.toLowerCase()).toContain(hex);
+      expect(readerCss.toLowerCase()).not.toContain(hex);
     }
+    expect(readerCss).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
+    expect(readerCss).toContain("--reader-bg: var(--vp-color-bg)");
+    const readerMode = readFileSync(
+      new URL("../src/components/ReaderMode.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(readerMode).toContain("THEME_TOKENS[typography.theme]");
   });
 
   it("uses shared motion/spacing/safe-area tokens, transform+opacity only", () => {

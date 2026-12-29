@@ -15,8 +15,9 @@
 //    dist failing here is the signal to rebuild, not to raise caps
 //    without re-measuring (see K4-perf.md for the before/after).
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -75,6 +76,41 @@ describe("K4 structural lazy boundaries", () => {
     expect(html).not.toContain("wordnet");
     expect(html).not.toContain("cmudict");
     expect(html).not.toContain("preload");
+  });
+
+  // Identity overhaul (docs/BUILD-PAPER-IDENTITY.md §8): ToolsHub is
+  // a thin binder shell behind a lazy boundary with an instant
+  // skeleton — never a blank fallback, never a static import that
+  // drags 19 tabs into the canvas chunk.
+  it("canvas lazy-loads ToolsHub with a non-blank skeleton fallback", () => {
+    const screen = read("src/screens/CanvasScreen.tsx");
+    expect(screen).toContain('import("../components/ToolsHub")');
+    expect(screen).not.toMatch(
+      /import \{ ToolsHub \} from "\.\.\/components\/ToolsHub"/,
+    );
+    // §8.1.5: fallback={null} made the tap feel dead, then everything
+    // arrived at once. The Suspense boundary wrapping ToolsHub must
+    // paint binder chrome / a skeleton page in the tap's frame.
+    const hubAt = screen.indexOf("<ToolsHub");
+    expect(hubAt).toBeGreaterThanOrEqual(0);
+    const boundary = screen.slice(Math.max(0, hubAt - 400), hubAt);
+    expect(boundary).toContain("<Suspense");
+    expect(boundary).not.toContain("fallback={null}");
+    expect(boundary).toMatch(/fallback=\{</);
+  });
+
+  it("ToolsHub preloads on intent/idle, not only on tap (§8.2)", () => {
+    const screen = read("src/screens/CanvasScreen.tsx");
+    const shell = read("src/components/ToolsHub.tsx");
+    const dynamicLoads =
+      screen.match(/import\("\.\.\/components\/ToolsHub"\)/g)?.length ?? 0;
+    const intentPreload =
+      /onPointerDown|onFocus|requestIdleCallback/.test(screen) &&
+      /preload/i.test(screen + shell);
+    // Either a second dynamic import (preload separate from the
+    // lazy() loader, same discipline as CanvasScreen in App) or an
+    // explicit preload-on-intent hook.
+    expect(dynamicLoads >= 2 || intentPreload).toBe(true);
   });
 
   it("vite config groups vendor only, no directory feature groups", () => {
@@ -139,6 +175,7 @@ describe.skipIf(!hasBuild)("K4 build-output budgets (dist/)", () => {
       "BoardView",
       "EntityPanel",
       "HistoryPanel",
+      "ToolsHub",
       "takes",
       "beatStore",
     ]) {
@@ -159,5 +196,54 @@ describe.skipIf(!hasBuild)("K4 build-output budgets (dist/)", () => {
     );
     expect(withReactCore).toHaveLength(1);
     expect(withReactCore[0]).toContain("vendor-react");
+  });
+});
+
+// Identity overhaul chunk caps (docs/BUILD-PAPER-IDENTITY.md §8.2):
+// the ToolsHub binder shell chunk is ≤60KB gz and no tab chunk is
+// >250KB gz without a written exception. The 250KB cap is applied
+// to every JS chunk in dist (vendor chunks measure ~65-67KB gz, so
+// it binds only feature/tab chunks in practice) — that keeps the
+// audit honest whatever the split lanes name their tab chunks.
+// Baseline at 4.5.0: ToolsHub chunk 7,519,938 B raw / ~2.25MB gz,
+// which is the defect these caps exist to kill; they fail until
+// the split lands AND dist is rebuilt. A stale dist failing here
+// is the signal to rebuild, not to raise the caps.
+const TOOLSHUB_SHELL_GZ_BUDGET = 60_000;
+const ANY_CHUNK_GZ_BUDGET = 250_000;
+
+describe.skipIf(!hasBuild)("identity ToolsHub chunk caps (dist/)", () => {
+  const assetsDir = join(root, "dist/assets");
+  const jsChunks = existsSync(assetsDir)
+    ? readdirSync(assetsDir).filter((name) => name.endsWith(".js"))
+    : [];
+  const gzOf = (name: string) =>
+    gzipSync(readFileSync(join(assetsDir, name))).length;
+
+  it("ToolsHub shell chunk stays ≤60KB gz", () => {
+    const shellChunks = jsChunks.filter((name) =>
+      /^ToolsHub-/.test(name),
+    );
+    expect(
+      shellChunks.length,
+      "a ToolsHub shell chunk exists in dist (rebuild if stale)",
+    ).toBeGreaterThanOrEqual(1);
+    for (const name of shellChunks) {
+      expect(gzOf(name), `${name} gz bytes`).toBeLessThanOrEqual(
+        TOOLSHUB_SHELL_GZ_BUDGET,
+      );
+    }
+  });
+
+  it("no JS chunk exceeds the 250KB gz tab cap", () => {
+    const over = jsChunks
+      .map((name) => ({ name, gz: gzOf(name) }))
+      .filter(({ gz }) => gz > ANY_CHUNK_GZ_BUDGET);
+    expect(
+      over,
+      `chunks over ${ANY_CHUNK_GZ_BUDGET} gz: ${over
+        .map(({ name, gz }) => `${name}=${gz}`)
+        .join(", ")}`,
+    ).toEqual([]);
   });
 });
