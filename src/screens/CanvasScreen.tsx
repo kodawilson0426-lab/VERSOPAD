@@ -151,7 +151,6 @@ import {
   runRemovePrivacyTakeDecryption,
   recordWritingGoalsDelta,
   saveWritingGoals,
-  toolbarScrollAffordance,
   beatsPerBarFromMetadata,
   cancelDeferredLock,
   blobToBase64,
@@ -204,7 +203,6 @@ import {
   CheckIcon,
   ClipIcon,
   CloseIcon,
-  CommandIcon,
   EntityIcon,
   FlowIcon,
   FocusIcon,
@@ -222,9 +220,15 @@ import {
   ShareIcon,
   TagIcon,
   ToolsIcon,
+  VoiceNotesIcon,
+  IdeasIcon,
+  CommandsIcon,
+  MoreIcon,
   UndoIcon,
   WordLabIcon,
 } from "../icons";
+import { pdfPreflight } from "../export/pdf";
+import { PdfPreflightNote } from "../components/PdfPreflightNote";
 
 /*
  * Heavy tool panels are code-split (E1): they load on first open of
@@ -265,9 +269,29 @@ const InboxPanel = lazy(() =>
     default: m.InboxPanel,
   })),
 );
-const ToolsHub = lazy(() =>
-  import("../components/ToolsHub").then((m) => ({ default: m.ToolsHub })),
-);
+/* ToolsHub preload (identity lane 3, BUILD-PAPER §8.2): one shared
+ * loader so intent (pointer-down/focus on the Tools act) and idle
+ * time warm the exact chunk React.lazy will mount. The promise is
+ * cached; a failed preload clears the cache so the real open can
+ * retry honestly instead of reusing a rejected promise forever. */
+let toolsHubChunk: Promise<{ default: typeof import("../components/ToolsHub").ToolsHub }> | null =
+  null;
+function loadToolsHub() {
+  if (!toolsHubChunk) {
+    toolsHubChunk = import("../components/ToolsHub")
+      .then((m) => ({ default: m.ToolsHub }))
+      .catch((error: unknown) => {
+        toolsHubChunk = null;
+        throw error;
+      });
+  }
+  return toolsHubChunk;
+}
+function preloadToolsHub() {
+  // Fire-and-forget warm-up: failures surface on the real open.
+  void loadToolsHub().catch(() => undefined);
+}
+const ToolsHub = lazy(loadToolsHub);
 const ScreenplayView = lazy(() =>
   import("../screenplay/ScreenplayView").then((m) => ({
     default: m.ScreenplayView,
@@ -281,15 +305,39 @@ const ReaderMode = lazy(() =>
   })),
 );
 
-function PanelLoading({ label }: { label: string }) {
+/**
+ * Instant sheet skeleton (identity lane 3, BUILD-PAPER §8.2/§8.3):
+ * binder chrome + ruled skeleton rows paint in the same frame as
+ * the tap that opened a lazy sheet — never a blank/null fallback.
+ * The visible label stays for honesty; the rows are aria-hidden
+ * decoration shaped like the content that replaces them, so there
+ * is no layout jump when the chunk lands.
+ */
+function SheetSkeleton({ label }: { label: string }) {
   return (
-    <div
-      role="status"
-      style={{ padding: "18px 4px", color: "var(--vp-color-muted, #9ba1b1)" }}
-    >
-      Loading {label}…
+    <div className="vp-sheet-skeleton" role="status" aria-label={`Loading ${label}`}>
+      <span className="vp-sheet-skeleton__label">Loading {label}…</span>
+      <span className="vp-sheet-skeleton__tabs" aria-hidden={true}>
+        <span />
+        <span />
+        <span />
+        <span />
+        <span />
+      </span>
+      <span className="vp-sheet-skeleton__rows" aria-hidden={true}>
+        <span />
+        <span />
+        <span />
+        <span />
+        <span />
+        <span />
+      </span>
     </div>
   );
+}
+
+function PanelLoading({ label }: { label: string }) {
+  return <SheetSkeleton label={label} />;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
@@ -325,11 +373,11 @@ type ToolTab =
 const TOOL_TABS: { id: ToolTab; label: string; Icon: typeof FlowIcon }[] = [
   { id: "flow", label: "Flow", Icon: FlowIcon },
   { id: "perform", label: "Perform", Icon: PerformIcon },
-  { id: "voice", label: "Voice notes", Icon: PerformIcon },
+  { id: "voice", label: "Voice notes", Icon: VoiceNotesIcon },
   { id: "board", label: "Board", Icon: BoardIcon },
   { id: "entities", label: "People & places", Icon: EntityIcon },
   { id: "history", label: "History", Icon: HistoryIcon },
-  { id: "inbox", label: "Ideas", Icon: LinesIcon },
+  { id: "inbox", label: "Ideas", Icon: IdeasIcon },
   { id: "clips", label: "Clipboard", Icon: ClipIcon },
   { id: "screenplay", label: "Screenplay", Icon: ScreenplayIcon },
   { id: "details", label: "Details", Icon: TagIcon },
@@ -449,10 +497,15 @@ export function CanvasScreen({
   const [presenting, setPresenting] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [micState, setMicState] = useState<MicPermissionResult | null>(null);
-  const [toolbarAffordance, setToolbarAffordance] = useState({
-    canScrollLeft: false,
-    canScrollRight: false,
-  });
+  /* Overflow ("More") sheet: every act that is not a primary
+   * toolbar act lives here, labelled, instead of clipping off a
+   * scrolling toolbar (identity lane 3, BUILD-PAPER §5.3/§7.3). */
+  const [moreOpen, setMoreOpen] = useState(false);
+  /* Tool sheet detent: peek (~28%) / dock (~55%, default) / full
+   * (~92%, explicit only). The pad stays visible above peek/dock. */
+  const [sheetDetent, setSheetDetent] = useState<"peek" | "dock" | "full">(
+    "dock",
+  );
   /* Daily/session goals (G-D3): device-local per document, never in
    * metadata, never persisted for private documents (canvasWiring). */
   const [writingGoals, setWritingGoals] =
@@ -567,7 +620,6 @@ export function CanvasScreen({
   const toolsOpenRef = useRef(false);
   const readerOpenRef = useRef(false);
   const readerReturnFocusRef = useRef<HTMLElement | null>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const writingGoalsRef = useRef<WritingGoals>(EMPTY_WRITING_GOALS);
   const writingGoalsLoadedRef = useRef(false);
   const goalPersistTimerRef = useRef<number | null>(null);
@@ -643,9 +695,59 @@ export function CanvasScreen({
       toolsHubOpen ||
       paletteOpen ||
       presenting ||
+      moreOpen ||
       readerOpen;
     if (toolsOpenRef.current) setChromeHidden(false);
-  }, [compileSheet, exportMenuOpen, paletteOpen, presenting, readerOpen, searchOpen, toolTab, toolsHubOpen, wordLabOpen]);
+  }, [compileSheet, exportMenuOpen, moreOpen, paletteOpen, presenting, readerOpen, searchOpen, toolTab, toolsHubOpen, wordLabOpen]);
+
+  /* ToolsHub idle preload (BUILD-PAPER §8.2): after the pad is
+   * open and the main thread is idle, warm the ToolsHub chunk so
+   * the first Tools tap rarely waits on fetch/parse. Skipped on
+   * Save-Data connections; intent preload on the Tools act itself
+   * covers the tap-first path. Chunk carries no document data. */
+  useEffect(() => {
+    if (loadState !== "ready" || lockedPrivate) return;
+    const connection = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection;
+    if (connection?.saveData) return;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    if (typeof window.requestIdleCallback === "function") {
+      idleId = window.requestIdleCallback(() => preloadToolsHub(), {
+        timeout: 4000,
+      });
+    } else {
+      timerId = window.setTimeout(preloadToolsHub, 2500);
+    }
+    return () => {
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [loadState, lockedPrivate]);
+
+  /* Sheet caret rule (BUILD-PAPER §3.4): a sheet may not cover the
+   * caret line. When a dock/peek sheet opens, glide the caret line
+   * into the visible band above the sheet (top ~30% of the editor
+   * pane) before the sheet settles. Pure Focus never opens sheets,
+   * and closing a sheet never scrolls. */
+  const sheetOpenForCaret =
+    toolTab !== null || moreOpen || wordLabOpen || toolsHubOpen;
+  const sheetWasOpenRef = useRef(false);
+  useEffect(() => {
+    const wasOpen = sheetWasOpenRef.current;
+    sheetWasOpenRef.current = sheetOpenForCaret;
+    if (!sheetOpenForCaret || wasOpen || pureFocusRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      editorRef.current?.scrollCursorToFraction(
+        0.3,
+        reducedMotionRef.current ? "auto" : "smooth",
+      );
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [sheetOpenForCaret]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1180,6 +1282,7 @@ export function CanvasScreen({
       // Tools hub holds documentText: close it so no plaintext
       // surface survives the lock.
       setToolsHubOpen(false);
+      setMoreOpen(false);
       pureFocusRef.current = false;
       setPureFocus(false);
       setWordLabOpen(false);
@@ -1558,6 +1661,7 @@ export function CanvasScreen({
     // Close every sheet/menu first: Pure Focus is only the page.
     setToolTab(null);
     setToolsHubOpen(false);
+    setMoreOpen(false);
     setPaletteOpen(false);
     setSearchOpen(false);
     setExportMenuOpen(false);
@@ -1662,6 +1766,8 @@ export function CanvasScreen({
     (tab: ToolTab) => {
       captureEditorSelection();
       setExportMenuOpen(false);
+      // Every open starts docked; full is an explicit resize only.
+      setSheetDetent("dock");
       setToolTab(tab);
       if (tab === "history") refreshSnapshots();
       if (tab === "inbox") refreshIdeas();
@@ -1767,32 +1873,6 @@ export function CanvasScreen({
       );
     }
   }, [showToast]);
-
-  /* Toolbar scroll affordance (G-P1): measure the real scroll box so
-   * the fade/chevron shows exactly when tools hide off an edge
-   * (small phones, split-screen, large font), not by breakpoint
-   * guesswork. */
-  const measureToolbar = useCallback(() => {
-    const el = toolbarRef.current;
-    if (!el) return;
-    const next = toolbarScrollAffordance({
-      scrollLeft: el.scrollLeft,
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    });
-    setToolbarAffordance((prev) =>
-      prev.canScrollLeft === next.canScrollLeft &&
-      prev.canScrollRight === next.canScrollRight
-        ? prev
-        : next,
-    );
-  }, []);
-
-  useEffect(() => {
-    measureToolbar();
-    window.addEventListener("resize", measureToolbar);
-    return () => window.removeEventListener("resize", measureToolbar);
-  }, [docType, loadState, lockedPrivate, measureToolbar]);
 
   /* ---------- Word Lab / search ---------- */
 
@@ -2519,6 +2599,7 @@ export function CanvasScreen({
         // handle it themselves; the tool sheet and export menu
         // close here.
         setToolTab(null);
+        setMoreOpen(false);
         setExportMenuOpen(false);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -3406,19 +3487,8 @@ export function CanvasScreen({
   const readerOverlay = readerOpen ? (
     <Suspense
       fallback={
-        <div
-          role="status"
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 45,
-            display: "grid",
-            placeItems: "center",
-            background: "var(--vp-color-bg, #101114)",
-            color: "var(--vp-color-muted, #9ba1b1)",
-          }}
-        >
-          Loading reader…
+        <div className="vp-reader-skeleton">
+          <SheetSkeleton label="reader" />
         </div>
       }
     >
@@ -3576,25 +3646,48 @@ export function CanvasScreen({
     ? sections.findIndex((section) => section.id === railSelected.id)
     : -1;
 
-  const tabButtonStyle = (active: boolean): React.CSSProperties => ({
+  /* Page-tools binder tabs (plan §1.1, BUILD-PAPER §3.1): the last
+   * pill wall, retired. Rectangular tabs with a 6px top radius
+   * sitting on the strip's hairline seam, mono-caps labels, amber
+   * ink line on the active tab — same language as the ToolsHub
+   * spine tabs. The strip wraps (never scrolls sideways): flex-basis
+   * 84px + min-width 48 + wrapping labels mean every tab stays
+   * visible and unclipped at 320/360/412px, even at 1.3x font. */
+  const binderTabStyle = (active: boolean): React.CSSProperties => ({
     display: "inline-flex",
+    flexWrap: "wrap",
     alignItems: "center",
+    justifyContent: "center",
     gap: 6,
-    minHeight: 44,
-    minWidth: 44,
-    padding: "0 12px",
-    borderRadius: 999,
-    border: `1px solid ${active ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border, #2b2e38)"}`,
+    flex: "1 1 84px",
+    minHeight: 48,
+    minWidth: 48,
+    maxWidth: "100%",
+    boxSizing: "border-box",
+    padding: "8px 10px",
+    marginBottom: -1,
+    borderRadius:
+      "var(--vp-pad-radius-tab, 6px) var(--vp-pad-radius-tab, 6px) 0 0",
+    border: "1px solid var(--vp-pad-seam, var(--vp-color-border, #2b2e38))",
+    borderBottom: "none",
     background: active
-      ? "var(--vp-color-accent-soft, rgba(232,179,75,.14))"
-      : "var(--vp-color-surface-raised, #1f2129)",
+      ? "var(--vp-pad-surface-raised, var(--vp-color-surface-raised, #1f2129))"
+      : "var(--vp-pad-surface-page, var(--vp-color-surface, #17181d))",
     color: active
-      ? "var(--vp-color-accent, #e8b34b)"
-      : "var(--vp-color-text, #eceef4)",
-    font: "inherit",
-    fontWeight: 600,
+      ? "var(--vp-color-text, #eceef4)"
+      : "var(--vp-color-muted, #9ba1b1)",
+    boxShadow: active
+      ? "inset 0 -3px 0 var(--vp-pad-ink-active, var(--vp-color-accent, #e8b34b))"
+      : "none",
+    fontFamily: "var(--vp-font-mono, ui-monospace, monospace)",
+    fontSize: "var(--vp-pad-text-instrument, 0.75rem)",
+    fontWeight: 700,
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+    lineHeight: 1.3,
+    textAlign: "center",
+    overflowWrap: "anywhere",
     cursor: "pointer",
-    whiteSpace: "nowrap",
   });
 
   /* Compile sheet (L3) phone-fit styles, mirroring the library
@@ -3714,258 +3807,90 @@ export function CanvasScreen({
           />
         </header>
 
-        <div style={{ position: "relative" }}>
+        {/* Two-zone toolbar (identity lane 3, BUILD-PAPER §5.3/§7.3):
+            Zone 1 = the four primary acts, always labelled and always
+            fully visible (flex-basis 0 + wrapping mono labels — the
+            >700px-in-412px clipping failure is impossible by
+            construction at 320-430px and 1.3x font scale). Zone 2 =
+            one labelled "More" act opening the overflow sheet with
+            every remaining act (undo/redo/search/focus/palette/
+            page tools/export). No horizontal scrolling. */}
         <div
-          className="vp-toolbar"
+          className="vp-toolbar vp-toolbar--two-zone"
           role="toolbar"
           aria-label="Writing tools"
-          ref={toolbarRef}
-          onScroll={measureToolbar}
         >
           <button
             type="button"
-            className="vp-icon-btn"
-            onClick={() => editorRef.current?.undo()}
-            aria-label="Undo"
-          >
-            <UndoIcon />
-          </button>
-          <button
-            type="button"
-            className="vp-icon-btn"
-            onClick={() => editorRef.current?.redo()}
-            aria-label="Redo"
-          >
-            <RedoIcon />
-          </button>
-          <button
-            type="button"
-            className={"vp-icon-btn" + (searchOpen ? " vp-icon-btn--active" : "")}
-            onClick={() => setSearchOpen((open) => !open)}
-            aria-label="Search and replace"
-            aria-expanded={searchOpen}
-          >
-            <SearchIcon />
-          </button>
-          <button
-            type="button"
-            className={"vp-icon-btn" + (focusMode ? " vp-icon-btn--active" : "")}
-            onClick={() => setFocusMode((on) => !on)}
-            aria-label="Focus mode"
-            aria-pressed={focusMode}
-          >
-            <FocusIcon />
-          </button>
-          <button
-            type="button"
-            className="vp-icon-btn"
-            onClick={() => {
-              captureEditorSelection();
-              setPaletteOpen(true);
-            }}
-            aria-label="Command palette"
-          >
-            <CommandIcon />
-          </button>
-          <span className="vp-toolbar__spacer" />
-          <button
-            type="button"
-            className="vp-toolbar__wordlab"
+            className="vp-toolbar__act"
             onClick={enterPureFocus}
             aria-label="Pure focus mode"
           >
             <FocusIcon size={19} />
-            Pure focus
+            <span className="vp-toolbar__act-label">Pure Focus</span>
           </button>
           <button
             type="button"
-            className="vp-toolbar__wordlab"
+            className="vp-toolbar__act"
             onClick={openWordLab}
+            aria-label="Word Lab"
           >
             <WordLabIcon size={19} />
-            Word Lab
+            <span className="vp-toolbar__act-label">Word Lab</span>
           </button>
           <button
             type="button"
-            className="vp-toolbar__wordlab"
+            className="vp-toolbar__act"
             onClick={openReader}
             aria-label="Reader mode"
           >
             <LinesIcon size={19} />
-            Read
+            <span className="vp-toolbar__act-label">Read</span>
           </button>
-          {/* Tools hub entry (W2): visible text label, 48dp target.
-              Hidden in Pure Focus (chrome is display:none there too);
-              opening it must not force focus/pure-focus mode (1.2.1). */}
+          {/* Binder (tools hub) entry: labelled primary act, named
+              Binder so it cannot be confused with Page tools below.
+              Hidden in Pure
+              Focus (chrome is display:none there too); opening it
+              must not force focus/pure-focus mode (1.2.1). Intent
+              preload warms the chunk on pointer-down/focus. */}
           {!pureFocus && (
             <button
               type="button"
-              className="vp-toolbar__wordlab"
-              style={{ minHeight: 48, minWidth: 48 }}
+              className="vp-toolbar__act"
+              onPointerDown={preloadToolsHub}
+              onFocus={preloadToolsHub}
               onClick={() => {
                 setExportMenuOpen(false);
+                setMoreOpen(false);
                 setToolsHubOpen(true);
               }}
-              aria-label="Open tools hub"
+              aria-label="Open binder"
               aria-expanded={toolsHubOpen}
             >
               <ToolsIcon size={19} />
-              Tools
+              <span className="vp-toolbar__act-label">Binder</span>
             </button>
           )}
           <button
             type="button"
-            className={"vp-icon-btn" + (toolTab ? " vp-icon-btn--active" : "")}
-            onClick={openTools}
-            aria-label="Open tools"
-            aria-expanded={toolTab !== null}
+            className={
+              "vp-toolbar__act vp-toolbar__act--more" +
+              (moreOpen ? " vp-toolbar__act--active" : "")
+            }
+            onClick={() => setMoreOpen((open) => !open)}
+            aria-label="More writing acts"
+            aria-expanded={moreOpen}
+            aria-haspopup="dialog"
           >
-            <ToolsIcon />
+            <MoreIcon size={19} />
+            <span className="vp-toolbar__act-label">More</span>
           </button>
-          <div className="vp-toolbar__export" ref={exportMenuRef}>
-            <button
-              type="button"
-              className="vp-icon-btn"
-              onClick={() => setExportMenuOpen((open) => !open)}
-              aria-label="Export or import"
-              aria-expanded={exportMenuOpen}
-              aria-haspopup="menu"
-              disabled={exportBusy || compileOpening || compileBusy}
-            >
-              <ShareIcon />
-            </button>
-            {exportMenuOpen && (
-              <div className="vp-menu" role="menu" aria-label="Export or import">
-                {exportFormatsFor(docType).map((info) =>
-                  isPrivate && info.format === "json" ? (
-                    <span key={info.format} style={{ display: "contents" }}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="vp-menu__item"
-                        onClick={() => {
-                          setExportMenuOpen(false);
-                          void runExport("json", "ciphertext");
-                        }}
-                      >
-                        Export JSON ciphertext backup (passphrase required)
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="vp-menu__item"
-                        onClick={() => requestExport("json")}
-                      >
-                        Export JSON plaintext (readable by anyone)…
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      key={info.format}
-                      type="button"
-                      role="menuitem"
-                      className="vp-menu__item"
-                      onClick={() => requestExport(info.format)}
-                    >
-                      Export {info.label} (.{info.extension})
-                      {isPrivate ? " — plaintext…" : ""}
-                    </button>
-                  ),
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vp-menu__item"
-                  disabled={compileOpening}
-                  aria-busy={compileOpening}
-                  onClick={() => void openCompile()}
-                >
-                  {compileOpening
-                    ? "Opening compile…"
-                    : `${canvasCompileLabel(docType)}${isPrivate ? " — plaintext file" : ""}…`}
-                </button>
-                <div className="vp-menu__divider" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vp-menu__item"
-                  onClick={() => void handleImport()}
-                >
-                  <ImportIcon size={17} />
-                  Import a file…
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-        {/* Scroll affordance (G-P1): fade + chevron on whichever edge
-            hides more tools. Pointer-transparent and aria-hidden —
-            a cue, not a control; the toolbar itself scrolls. */}
-        {toolbarAffordance.canScrollRight && (
-          <span
-            aria-hidden={true}
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              width: 44,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-              paddingRight: 6,
-              pointerEvents: "none",
-              background:
-                "linear-gradient(to right, transparent, var(--vp-color-bg, #101114) 72%)",
-              color: "var(--vp-color-muted, #9ba1b1)",
-            }}
-          >
-            <span
-              style={{
-                width: 9,
-                height: 9,
-                borderTop: "2px solid currentColor",
-                borderRight: "2px solid currentColor",
-                transform: "rotate(45deg)",
-              }}
-            />
-          </span>
-        )}
-        {toolbarAffordance.canScrollLeft && (
-          <span
-            aria-hidden={true}
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              bottom: 0,
-              width: 44,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-start",
-              paddingLeft: 6,
-              pointerEvents: "none",
-              background:
-                "linear-gradient(to left, transparent, var(--vp-color-bg, #101114) 72%)",
-              color: "var(--vp-color-muted, #9ba1b1)",
-            }}
-          >
-            <span
-              style={{
-                width: 9,
-                height: 9,
-                borderTop: "2px solid currentColor",
-                borderRight: "2px solid currentColor",
-                transform: "rotate(-135deg)",
-              }}
-            />
-          </span>
-        )}
         </div>
 
         {docType === "song" ? (
           <StructureRail
             sections={sections}
+            currentId={activeSectionId}
             onJump={jumpToSection}
             onAdd={(kind: SectionKind) => editorRef.current?.addSection(kind)}
             onMove={(id, direction) => editorRef.current?.moveSection(id, direction)}
@@ -3986,7 +3911,11 @@ export function CanvasScreen({
                   role="listitem"
                   className={
                     "vp-chip" +
-                    (section.id === railSelectedId ? " vp-chip--selected" : "")
+                    (section.id === railSelectedId ? " vp-chip--selected" : "") +
+                    (section.id === activeSectionId ? " vp-chip--current" : "")
+                  }
+                  aria-current={
+                    section.id === activeSectionId ? "true" : undefined
                   }
                   onClick={() => {
                     setRailMenu(null);
@@ -4003,6 +3932,9 @@ export function CanvasScreen({
                   <span className="vp-chip__label">{section.label}</span>
                   <span className="vp-chip__kind">
                     {sectionKindLabel(section.kind)}
+                  </span>
+                  <span className="vp-chip__tally" aria-hidden={true}>
+                    {section.lineCount}
                   </span>
                 </button>
               ))}
@@ -4164,6 +4096,7 @@ export function CanvasScreen({
         </div>
       )}
 
+      <div className="vp-canvas-editor-wrap">
       <div
         className="vp-canvas-editor"
         ref={editorWrapRef}
@@ -4184,6 +4117,72 @@ export function CanvasScreen({
           ariaLabel="Document body"
           placeholder={editorPlaceholder(docType)}
         />
+      </div>
+      {/* Living margin rail (BUILD-PAPER §3.3): instruments that
+          serve the writing, docked in the page margin — find, focus
+          dimming, command palette, page tools. Labelled, 48px
+          targets, hairline margin rule; the editor column reserves
+          its width so it never covers a line ending. Hidden with
+          chrome and in Pure Focus (page only there). */}
+      <nav
+        className={
+          "vp-margin-rail" + (chromeHidden ? " vp-margin-rail--hidden" : "")
+        }
+        aria-label="Margin tools"
+        inert={chromeHidden || pureFocus}
+      >
+        <button
+          type="button"
+          className={
+            "vp-margin-rail__act" +
+            (searchOpen ? " vp-margin-rail__act--active" : "")
+          }
+          onClick={() => setSearchOpen((open) => !open)}
+          aria-label="Search and replace"
+          aria-expanded={searchOpen}
+        >
+          <SearchIcon size={18} />
+          <span>Find</span>
+        </button>
+        <button
+          type="button"
+          className={
+            "vp-margin-rail__act" +
+            (focusMode ? " vp-margin-rail__act--active" : "")
+          }
+          onClick={() => setFocusMode((on) => !on)}
+          aria-label="Focus dimming"
+          aria-pressed={focusMode}
+        >
+          <FocusIcon size={18} />
+          <span>Dim</span>
+        </button>
+        <button
+          type="button"
+          className="vp-margin-rail__act"
+          onClick={() => {
+            captureEditorSelection();
+            setPaletteOpen(true);
+          }}
+          aria-label="Command palette"
+        >
+          <CommandsIcon size={18} />
+          <span>Acts</span>
+        </button>
+        <button
+          type="button"
+          className={
+            "vp-margin-rail__act" +
+            (toolTab ? " vp-margin-rail__act--active" : "")
+          }
+          onClick={openTools}
+          aria-label="Open page tools"
+          aria-expanded={toolTab !== null}
+        >
+          <ToolsIcon size={18} />
+          <span>Page</span>
+        </button>
+      </nav>
       </div>
 
       {pureFocus &&
@@ -4242,22 +4241,24 @@ export function CanvasScreen({
           <div className="vp-stats">
             <div className="vp-stats__bar">
               <span className="vp-stats__item">
+                <span className="vp-stats__tally-label">Words</span>
                 <span className="vp-stats__value">
                   {wordCount.toLocaleString()}
                 </span>
-                {pluralize(wordCount, "word")}
               </span>
               <span className="vp-stats__item">
+                <span className="vp-stats__tally-label">
+                  {lineCount === 1
+                    ? lineUnitLabel(docType).replace(/s$/, "")
+                    : lineUnitLabel(docType)}
+                </span>
                 <span className="vp-stats__value">
                   {lineCount.toLocaleString()}
                 </span>
-                {lineCount === 1
-                  ? lineUnitLabel(docType).replace(/s$/, "")
-                  : lineUnitLabel(docType)}
               </span>
               <span className="vp-stats__item">
+                <span className="vp-stats__tally-label">Sections</span>
                 <span className="vp-stats__value">{sections.length}</span>
-                {pluralize(sections.length, "section")}
               </span>
               {goal && (
                 <span className="vp-stats__item">{goal.label}</span>
@@ -4285,18 +4286,251 @@ export function CanvasScreen({
         </div>
       )}
 
-      {toolTab && (
-        <div className="vp-sheet-backdrop" onClick={() => setToolTab(null)}>
+      {/* Overflow sheet (Zone 2): every non-primary act, labelled,
+          in a dock sheet that leaves the pad visible above it.
+          Export/import expands inline here instead of a clipped
+          toolbar dropdown. */}
+      {moreOpen && (
+        <div
+          className="vp-sheet-backdrop vp-sheet-backdrop--dock"
+          onClick={() => setMoreOpen(false)}
+        >
           <section
-            className="vp-sheet"
+            className="vp-sheet vp-sheet--dock vp-more-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="Writing tools"
+            aria-label="More writing acts"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="vp-sheet__grab" aria-hidden={true} />
             <header className="vp-sheet__header">
-              <h2 className="vp-sheet__title">Tools</h2>
+              <h2 className="vp-sheet__title">More</h2>
+              <span className="vp-sheet__subtitle">
+                {DOC_TYPE_LABELS[docType]}
+                {isPrivate ? " · private" : ""}
+              </span>
+              <button
+                type="button"
+                className="vp-icon-btn"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close more acts"
+              >
+                <CloseIcon />
+              </button>
+            </header>
+            <div className="vp-sheet__scroll vp-more-sheet__rows">
+              <button
+                type="button"
+                className="vp-more-row"
+                onClick={() => editorRef.current?.undo()}
+              >
+                <UndoIcon size={19} />
+                <span className="vp-more-row__label">Undo</span>
+                <span className="vp-more-row__hint">WRITE</span>
+              </button>
+              <button
+                type="button"
+                className="vp-more-row"
+                onClick={() => editorRef.current?.redo()}
+              >
+                <RedoIcon size={19} />
+                <span className="vp-more-row__label">Redo</span>
+                <span className="vp-more-row__hint">WRITE</span>
+              </button>
+              <button
+                type="button"
+                className="vp-more-row"
+                aria-expanded={searchOpen}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setSearchOpen((open) => !open);
+                }}
+              >
+                <SearchIcon size={19} />
+                <span className="vp-more-row__label">Search &amp; replace</span>
+                <span className="vp-more-row__hint">WRITE</span>
+              </button>
+              <button
+                type="button"
+                className="vp-more-row"
+                aria-pressed={focusMode}
+                onClick={() => setFocusMode((on) => !on)}
+              >
+                <FocusIcon size={19} />
+                <span className="vp-more-row__label">
+                  Focus dimming{focusMode ? " · on" : ""}
+                </span>
+                <span className="vp-more-row__hint">PAGE</span>
+              </button>
+              <button
+                type="button"
+                className="vp-more-row"
+                onClick={() => {
+                  captureEditorSelection();
+                  setMoreOpen(false);
+                  setPaletteOpen(true);
+                }}
+              >
+                <CommandsIcon size={19} />
+                <span className="vp-more-row__label">Command palette</span>
+                <span className="vp-more-row__hint">ACTS</span>
+              </button>
+              <button
+                type="button"
+                className="vp-more-row"
+                aria-expanded={toolTab !== null}
+                onClick={() => {
+                  setMoreOpen(false);
+                  openTools();
+                }}
+              >
+                <ToolsIcon size={19} />
+                <span className="vp-more-row__label">Page tools</span>
+                <span className="vp-more-row__hint">SHAPE</span>
+              </button>
+              <div ref={exportMenuRef}>
+                <button
+                  type="button"
+                  className="vp-more-row"
+                  aria-expanded={exportMenuOpen}
+                  aria-haspopup="menu"
+                  disabled={exportBusy || compileOpening || compileBusy}
+                  onClick={() => setExportMenuOpen((open) => !open)}
+                >
+                  <ShareIcon size={19} />
+                  <span className="vp-more-row__label">Export or import</span>
+                  <span className="vp-more-row__hint">KEEP</span>
+                </button>
+                {exportMenuOpen && (
+                  <div
+                    className="vp-more-sheet__export"
+                    role="menu"
+                    aria-label="Export or import"
+                  >
+                    <PdfPreflightNote
+                      result={pdfPreflight(title + "\n" + bodyText)}
+                      onExportAnyway={() => { setMoreOpen(false); requestExport("pdf"); }}
+                      onUseDocx={() => { setMoreOpen(false); requestExport("docx"); }}
+                      onUseEpub={() => { setMoreOpen(false); requestExport("epub"); }}
+                    />
+                    {exportFormatsFor(docType).map((info) =>
+                      isPrivate && info.format === "json" ? (
+                        <span key={info.format} style={{ display: "contents" }}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="vp-menu__item"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              setMoreOpen(false);
+                              void runExport("json", "ciphertext");
+                            }}
+                          >
+                            Export JSON ciphertext backup (passphrase required)
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="vp-menu__item"
+                            onClick={() => {
+                              setMoreOpen(false);
+                              requestExport("json");
+                            }}
+                          >
+                            Export JSON plaintext (readable by anyone)…
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          key={info.format}
+                          type="button"
+                          role="menuitem"
+                          className="vp-menu__item"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            requestExport(info.format);
+                          }}
+                        >
+                          Export {info.label} (.{info.extension})
+                          {isPrivate ? " — plaintext…" : ""}
+                        </button>
+                      ),
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="vp-menu__item"
+                      disabled={compileOpening}
+                      aria-busy={compileOpening}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void openCompile();
+                      }}
+                    >
+                      {compileOpening
+                        ? "Opening compile…"
+                        : `${canvasCompileLabel(docType)}${isPrivate ? " — plaintext file" : ""}…`}
+                    </button>
+                    <div className="vp-menu__divider" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="vp-menu__item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void handleImport();
+                      }}
+                    >
+                      <ImportIcon size={17} />
+                      Import a file…
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {toolTab && (
+        <div
+          className={
+            "vp-sheet-backdrop" +
+            (sheetDetent === "full" ? "" : " vp-sheet-backdrop--dock")
+          }
+          onClick={() => setToolTab(null)}
+        >
+          <section
+            className={`vp-sheet vp-sheet--${sheetDetent}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Page tools"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {/* Detent handle: tap cycles peek -> dock -> full -> peek.
+                Dock is the default; full only on explicit tap, so the
+                pad is never fully covered by default (BUILD-PAPER §3.4). */}
+            <button
+              type="button"
+              className="vp-sheet__detent"
+              aria-label={`Sheet size: ${sheetDetent}. Tap to resize.`}
+              onClick={() =>
+                setSheetDetent((detent) =>
+                  detent === "peek"
+                    ? "dock"
+                    : detent === "dock"
+                      ? "full"
+                      : "peek",
+                )
+              }
+            >
+              <span className="vp-sheet__grab" aria-hidden={true} />
+              <span className="vp-sheet__detent-label" aria-hidden={true}>
+                {sheetDetent}
+              </span>
+            </button>
+            <header className="vp-sheet__header">
+              <h2 className="vp-sheet__title">Page tools</h2>
               <span className="vp-sheet__subtitle">
                 {DOC_TYPE_LABELS[docType]}
                 {isPrivate ? " · private" : ""}
@@ -4305,19 +4539,22 @@ export function CanvasScreen({
                 type="button"
                 className="vp-icon-btn"
                 onClick={() => setToolTab(null)}
-                aria-label="Close tools"
+                aria-label="Close page tools"
               >
                 <CloseIcon />
               </button>
             </header>
             <div
               role="tablist"
-              aria-label="Tool"
+              aria-label="Page tool"
               style={{
                 display: "flex",
-                gap: 6,
-                overflowX: "auto",
-                padding: "0 16px 10px",
+                flexWrap: "wrap",
+                alignItems: "stretch",
+                gap: 4,
+                padding: "0 16px",
+                borderBottom:
+                  "1px solid var(--vp-pad-seam-strong, var(--vp-color-border-strong, #3a3e4c))",
               }}
             >
               {availableTabs.map(({ id, label, Icon }) => (
@@ -4326,7 +4563,7 @@ export function CanvasScreen({
                   type="button"
                   role="tab"
                   aria-selected={toolTab === id}
-                  style={tabButtonStyle(toolTab === id)}
+                  style={binderTabStyle(toolTab === id)}
                   onClick={() => openTool(id)}
                 >
                   <Icon size={17} /> {label}
@@ -4392,7 +4629,7 @@ export function CanvasScreen({
                       <button
                         type="button"
                         className="vp-btn"
-                        style={{ minHeight: 44 }}
+                        style={{ minHeight: 48 }}
                         onClick={() => void handleOpenAppSettings()}
                       >
                         Open app settings
@@ -5358,7 +5595,7 @@ export function CanvasScreen({
       />
 
       {toolsHubOpen ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<div className="vp-sheet-skeleton-dock"><SheetSkeleton label="tools" /></div>}>
           <ToolsHub
             open={toolsHubOpen}
             onClose={() => setToolsHubOpen(false)}

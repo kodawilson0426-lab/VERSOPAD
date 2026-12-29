@@ -31,6 +31,8 @@ const HelpPanel = lazy(() =>
   import("../components/HelpPanel").then((m) => ({ default: m.HelpPanel })),
 );
 const InboxPanel = lazy(() => import("../components/InboxPanel").then((m) => ({ default: m.InboxPanel })));
+const StartingPadSheet = lazy(() => import("../components/StartingPadSheet"));
+import type { StartingPadSkeleton } from "../foundation/startingPads";
 const SyncPanel = lazy(() =>
   import("../components/SyncPanel").then((m) => ({ default: m.SyncPanel })),
 );
@@ -45,7 +47,7 @@ import { useViewport } from "../responsive";
 import type { ReaderDocumentInput } from "../reader/model";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
 import { pickTextFileM1 } from "../components/m1Bridge";
-import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CloseIcon, ImportIcon, LogoMark, PlusIcon, PresentIcon, RefreshIcon, SearchIcon, ToolsIcon } from "../icons";
+import { AlertIcon, ArrowDownIcon, ArrowUpIcon, BinderIcon, CheckIcon, CloseIcon, CommandsIcon, DuplicateIcon, HelpIcon, ImportIcon, LogoMark, PinIcon, PlusIcon, ReadIcon, RefreshIcon, SearchIcon, SettingsIcon } from "../icons";
 import { useDialogFocusTrap } from "../creative/panelUi";
 // Type-only: the compile generators load via dynamic import when the
 // sheet opens, never in the library initial graph (K4).
@@ -64,6 +66,7 @@ import {
 } from "../journal";
 import {
   DOC_TYPE_OPTIONS,
+  DOC_TYPE_SPINE,
   LIBRARY_SORT_OPTIONS,
   LIBRARY_VIEW_PREFS_STORAGE_KEY,
   bulkExportEntries,
@@ -177,28 +180,6 @@ function registryExplanation(id: string, fallback: string): string {
   return LIBRARY_LABELS[id]?.explanation ?? fallback;
 }
 
-/** Help glyph in the hand-drawn icon system (24px grid, 1.8 stroke). */
-function HelpGlyph() {
-  return (
-    <svg
-      width="19"
-      height="19"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden={true}
-      focusable={false}
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.7" />
-      <path d="M12 17h.01" strokeWidth="2.6" />
-    </svg>
-  );
-}
-
 type LoadState = "loading" | "ready" | "error";
 
 interface PendingPrivateImport {
@@ -259,7 +240,25 @@ function newSectionId(): string {
   if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
     return cryptoObj.randomUUID();
   }
+
   return `section-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+
+/** Genre starting-pad skeleton -> seed body (structure only, no prose). */
+function skeletonSeedBody(skeleton: StartingPadSkeleton | null | undefined) {
+  if (!skeleton || skeleton.sections.length === 0) return null;
+  return {
+    bodyJson: bodyJsonFromSeedSections(
+      skeleton.sections.map((section) => ({
+        id: newSectionId(),
+        kind: section.kind as never,
+        label: section.scheme ? `${section.title} · ${section.scheme}` : section.title,
+        lines: [],
+      })),
+    ),
+    bodyText: "",
+  };
 }
 
 export function LibraryScreen({
@@ -292,6 +291,8 @@ export function LibraryScreen({
   const [passphrase, setPassphrase] = useState("");
   const [passphraseConfirm, setPassphraseConfirm] = useState("");
   const [creating, setCreating] = useState(false);
+  const [startingPadOpen, setStartingPadOpen] = useState(false);
+  const [startingSkeleton, setStartingSkeleton] = useState<StartingPadSkeleton | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -349,6 +350,9 @@ export function LibraryScreen({
   const compileMoveButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Shelf acts disclosure (identity lane 5): one card's acts open at a
+  // time; the shelf itself carries no permanent per-card action row.
+  const [actsOpenId, setActsOpenId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -694,6 +698,7 @@ export function LibraryScreen({
       docType: DocumentType;
       title: string;
       seedText?: string;
+      seedSkeleton?: StartingPadSkeleton | null;
       extraMetadata?: WiringMetadata;
       privatePassphrase?: string;
     }): Promise<string> => {
@@ -707,7 +712,7 @@ export function LibraryScreen({
           docType: input.docType,
         });
         try {
-          const seed = seedBodyFor(input.docType, input.seedText, newSectionId) ?? {
+          const seed = skeletonSeedBody(input.seedSkeleton) ?? seedBodyFor(input.docType, input.seedText, newSectionId) ?? {
             bodyJson: bodyJsonFromSeedSections(
               defaultSectionsFor(input.docType, newSectionId),
             ),
@@ -738,7 +743,7 @@ export function LibraryScreen({
         docType: input.docType,
         metadata,
       });
-      const seed = seedBodyFor(input.docType, input.seedText, newSectionId);
+      const seed = skeletonSeedBody(input.seedSkeleton) ?? seedBodyFor(input.docType, input.seedText, newSectionId);
       if (seed) {
         try {
           // Metadata omitted: bridge preserves the create-time object.
@@ -766,6 +771,8 @@ export function LibraryScreen({
 
   const closeCreateForm = useCallback(() => {
     setCreateFormOpen(false);
+    setStartingPadOpen(false);
+    setStartingSkeleton(null);
     setNewTitle("");
     setMakePrivate(false);
     setPassphrase("");
@@ -789,6 +796,7 @@ export function LibraryScreen({
       const id = await createWithDefaults({
         docType: createDocType,
         title,
+        seedSkeleton: startingSkeleton && startingSkeleton.workspace === createDocType ? startingSkeleton : null,
         ...(makePrivate ? { privatePassphrase: passphrase } : {}),
       });
       closeCreateForm();
@@ -805,6 +813,7 @@ export function LibraryScreen({
     passphraseConfirm,
     newTitle,
     createDocType,
+    startingSkeleton,
     createWithDefaults,
     closeCreateForm,
     onOpen,
@@ -1725,7 +1734,7 @@ export function LibraryScreen({
         >
           <header className="vp-library__header vp-g6-header">
             <span className="vp-logo">
-              <LogoMark size={40} />
+              <LogoMark size={28} />
             </span>
             <div className="vp-g6-header__titles">
               <h1 className="vp-library__wordmark">VersoPad</h1>
@@ -1750,7 +1759,7 @@ export function LibraryScreen({
                 aria-label={`Open ${registryName("help", "Help").toLowerCase()}`}
                 title={registryExplanation("help", "Short guides for real tasks.")}
               >
-                <HelpGlyph />
+                <HelpIcon size={19} />
                 <span>{registryName("help", "Help")}</span>
               </button>
               <button
@@ -1764,7 +1773,7 @@ export function LibraryScreen({
                   "Theme, text size, motion, and how tools behave.",
                 )}
               >
-                <ToolsIcon size={19} />
+                <SettingsIcon size={19} />
                 <span>{registryName("settings", "Settings")}</span>
               </button>
               {/* Global search entry (wave 8): visible words, not an
@@ -1780,7 +1789,7 @@ export function LibraryScreen({
                 title="Find a line, title, or tag across every piece."
               >
                 <SearchIcon size={19} />
-                <span>Search all pieces</span>
+                <span>Search</span>
               </button>
               <button
                 type="button"
@@ -1793,8 +1802,8 @@ export function LibraryScreen({
                   "Search every action in the app by name and run it.",
                 )}
               >
-                <SearchIcon size={19} />
-                <span>{registryName("commands", "All commands")}</span>
+                <CommandsIcon size={19} />
+                <span>Commands</span>
               </button>
             </div>
           </header>
@@ -1824,19 +1833,22 @@ export function LibraryScreen({
                 key={tab.view}
                 type="button"
                 className="vp-g6-tab"
+                aria-label={tab.label}
                 aria-pressed={view === tab.view}
                 title={registryExplanation(tab.view, tab.label)}
                 onClick={() => setView(tab.view)}
               >
-                {tab.label}
+                {tab.view === "sync" ? "Backup" : tab.label}
               </button>
             ))}
           </nav>
           {/* One plain line saying what the open view is for, from the
               same registry as the tab names. */}
-          <p className="vp-g6-view-explanation">
-            {registryExplanation(view, "")}
-          </p>
+          {view !== "library" && (
+            <p className="vp-g6-view-explanation">
+              {registryExplanation(view, "")}
+            </p>
+          )}
 
           {actionError && (
             <div className="vp-banner" role="alert">
@@ -1905,7 +1917,7 @@ export function LibraryScreen({
                 aria-label="Passphrase for the imported private entry"
               />
               {privateImportError && (
-                <p style={errorTextStyle} role="alert">
+                <p className="vp-l5-error" role="alert">
                   {privateImportError}
                 </p>
               )}
@@ -2055,7 +2067,7 @@ export function LibraryScreen({
                     className="vp-g6-field-label"
                     htmlFor="vp-library-search"
                   >
-                    Search your pieces
+                    Search
                   </label>
                   <div className="vp-g6-search">
                   <span className="vp-g6-search__icon" aria-hidden={true}>
@@ -2081,7 +2093,7 @@ export function LibraryScreen({
                       onClick={() => setSearchQuery("")}
                       aria-label="Clear search"
                     >
-                      <span aria-hidden={true}>×</span> Clear
+                      <CloseIcon size={14} /> Clear
                     </button>
                   )}
                   </div>
@@ -2103,7 +2115,7 @@ export function LibraryScreen({
               {documents.length > 0 && (
                 <div className="vp-j4-toolbar">
                   <label className="vp-j4-toolbar__label" htmlFor="vp-j4-sort">
-                    Sort pieces by
+                    Sort
                   </label>
                   <select
                     id="vp-j4-sort"
@@ -2142,7 +2154,7 @@ export function LibraryScreen({
                       selectMode ? exitSelectMode() : setSelectMode(true)
                     }
                   >
-                    {selectMode ? "Done selecting" : "Select pieces"}
+                    {selectMode ? "Done" : "Select pieces"}
                   </button>
                 </div>
               )}
@@ -2282,20 +2294,21 @@ export function LibraryScreen({
                 >
                   <h2 className="vp-g6-section-heading">New document</h2>
                   <p className="vp-g6-field-label">1 · Pick the kind of piece</p>
-                  <div style={typePickerStyle} role="group" aria-label="Document type">
+                  <div className="vp-l5-type-picker" role="group" aria-label="Document type">
                     {DOC_TYPE_OPTIONS.map((option) => (
                       <button
                         key={option.docType}
                         type="button"
+                        className="vp-l5-type-option"
                         style={
-                          createDocType === option.docType
-                            ? typeOptionActiveStyle
-                            : typeOptionStyle
+                          {
+                            "--vp-spine": DOC_TYPE_SPINE[option.docType],
+                          } as CSSProperties
                         }
                         aria-pressed={createDocType === option.docType}
-                        onClick={() => setCreateDocType(option.docType)}
+                        onClick={() => { setCreateDocType(option.docType); setStartingSkeleton(null); }}
                       >
-                        <span style={typeIconStyle} aria-hidden={true}>
+                        <span className="vp-l5-type-icon" aria-hidden={true}>
                           {option.iconText}
                         </span>
                         <span>{option.label}</span>
@@ -2305,6 +2318,23 @@ export function LibraryScreen({
                   <p className="vp-create-form__hint">
                     {DOC_TYPE_OPTIONS.find((o) => o.docType === createDocType)?.blurb}
                   </p>
+                  <p className="vp-g6-field-label">Starting pad (optional)</p>
+                  <button type="button" className="vp-btn" aria-expanded={startingPadOpen}
+                    onClick={() => setStartingPadOpen((open) => !open)}>
+                    {startingSkeleton ? `Starting pad: ${startingSkeleton.packLabel} — change` : "Start from a genre pad"}
+                  </button>
+                  {startingSkeleton && (
+                    <p className="vp-create-form__hint">
+                      Opens with {startingSkeleton.sections.length} sections ({startingSkeleton.sections.map((x) => x.title).join(", ")}). Every section is deletable; no sample writing is added.
+                    </p>
+                  )}
+                  {startingPadOpen && (
+                    <Suspense fallback={<p className="vp-create-form__hint">Opening starting pads…</p>}>
+                      <StartingPadSheet workspace={createDocType}
+                        onPick={(skeleton) => { setStartingSkeleton(skeleton); setStartingPadOpen(false); }}
+                        onClose={() => setStartingPadOpen(false)} />
+                    </Suspense>
+                  )}
                   <label className="vp-create-form__label" htmlFor="vp-new-title">
                     2 · Give it a title
                   </label>
@@ -2323,7 +2353,7 @@ export function LibraryScreen({
                     enterKeyHint="done"
                   />
                   <p className="vp-g6-field-label">3 · Privacy</p>
-                  <label style={privateToggleStyle}>
+                  <label className="vp-l5-private-toggle">
                     <input
                       type="checkbox"
                       checked={makePrivate}
@@ -2470,14 +2500,16 @@ export function LibraryScreen({
                     <h2 className="vp-g6-section-heading">
                       {searching ? "Search results" : "Your pieces"}
                     </h2>
-                    <p className="vp-g6-section-note">
-                      {searching
-                        ? "Best matches first. Tap a piece to open it."
-                        : registryExplanation(
-                            "library",
-                            "All your pieces in one place; tap one to keep writing.",
-                          )}
-                    </p>
+                    {searching ? (
+                      <p className="vp-g6-section-note">
+                        Best matches first. Tap a piece to open it.
+                      </p>
+                    ) : (
+                      <span className="vp-g6-count">
+                        {sortedDocuments.length}{" "}
+                        {pluralize(sortedDocuments.length, "piece")}
+                      </span>
+                    )}
                   </div>
                   <div
                     className="vp-g6-doc-grid"
@@ -2518,28 +2550,18 @@ export function LibraryScreen({
                             onRequestDelete={setConfirmDeleteId}
                             onCancelDelete={() => setConfirmDeleteId(null)}
                             onConfirmDelete={(id) => void confirmDelete(id)}
-                          />
-                          {selectMode ? (
-                            <button
-                              type="button"
-                              className="vp-j4-select-btn"
-                              aria-pressed={selectedIds.has(doc.id)}
-                              aria-label={`${selectedIds.has(doc.id) ? "Deselect" : "Select"} ${displayTitle}`}
-                              onClick={() => {
-                                setConfirmBulkDelete(false);
-                                setSelectedIds((prev) =>
-                                  toggleSelection(prev, doc.id),
-                                );
-                              }}
-                            >
-                              <span className="vp-j4-check" aria-hidden={true}>
-                                {selectedIds.has(doc.id) ? "✓" : ""}
-                              </span>
-                              {selectedIds.has(doc.id) ? "Selected" : "Select"}
-                              {pinnedSet.has(doc.id) ? " · Pinned" : ""}
-                            </button>
-                          ) : (
-                            <div className="vp-j4-card-actions">
+                            pinned={pinnedSet.has(doc.id)}
+                            actsOpen={!selectMode && actsOpenId === doc.id}
+                            onToggleActs={
+                              selectMode
+                                ? undefined
+                                : () =>
+                                    setActsOpenId((prev) =>
+                                      prev === doc.id ? null : doc.id,
+                                    )
+                            }
+                            acts={
+                              <>
                               <button
                                 type="button"
                                 className="vp-ia-read-btn"
@@ -2554,7 +2576,7 @@ export function LibraryScreen({
                                   void openReader(doc, event.currentTarget)
                                 }
                               >
-                                <PresentIcon size={18} />
+                                <ReadIcon size={18} />
                                 {reading
                                   ? "Opening reader…"
                                   : priv
@@ -2571,6 +2593,7 @@ export function LibraryScreen({
                                   title="Duplicate"
                                   onClick={() => void duplicateDocument(doc)}
                                 >
+                                  <DuplicateIcon size={16} />
                                   {duplicatingId === doc.id ? "Copying…" : "Duplicate"}
                                 </button>
                               )}
@@ -2588,6 +2611,7 @@ export function LibraryScreen({
                                   void openCompile(new Set([doc.id]))
                                 }
                               >
+                                <BinderIcon size={16} />
                                 Make file
                               </button>
                               <button
@@ -2603,18 +2627,40 @@ export function LibraryScreen({
                                   }))
                                 }
                               >
-                                {pinnedSet.has(doc.id) ? "Pinned to top" : "Pin to top"}
+                                <PinIcon size={16} />
+                                {pinnedSet.has(doc.id) ? "Pinned" : "Pin to top"}
                               </button>
-                            </div>
+                              </>
+                            }
+                          />
+                          {selectMode && (
+                            <button
+                              type="button"
+                              className="vp-j4-select-btn"
+                              aria-pressed={selectedIds.has(doc.id)}
+                              aria-label={`${selectedIds.has(doc.id) ? "Deselect" : "Select"} ${displayTitle}`}
+                              onClick={() => {
+                                setConfirmBulkDelete(false);
+                                setSelectedIds((prev) =>
+                                  toggleSelection(prev, doc.id),
+                                );
+                              }}
+                            >
+                              <span className="vp-j4-check" aria-hidden={true}>
+                                {selectedIds.has(doc.id) ? <CheckIcon size={14} /> : null}
+                              </span>
+                              {selectedIds.has(doc.id) ? "Selected" : "Select"}
+                              {pinnedSet.has(doc.id) ? " · Pinned" : ""}
+                            </button>
                           )}
                         </div>
                       );
                     })}
                   </div>
                   {!searching && (
-                    <section aria-label="Organize documents" style={binderSectionStyle}>
-                      <h2 style={binderHeadingStyle}>Organize your pieces</h2>
-                      <p style={binderHintStyle}>
+                    <section aria-label="Organize documents" className="vp-l5-binder-section">
+                      <h2 className="vp-l5-binder-heading">Organize your pieces</h2>
+                      <p className="vp-l5-binder-hint">
                         Folders, tags, grouping and sorting. Private
                         entries appear as “{PRIVATE_TITLE}” — their folder and
                         tags stay inside the encryption.
@@ -2769,22 +2815,22 @@ export function LibraryScreen({
                 </div>
                 {compileSheet.docs.length > 1 && (
                   <section
-                    style={compileOrderStyle}
+                    className="vp-l5-compile-order"
                     aria-label="Compile order"
                   >
-                    <h3 style={compileOrderHeadingStyle}>Order in the file</h3>
+                    <h3 className="vp-i5-compile__group-heading">Order in the file</h3>
                     <p className="vp-i5-compile__hint">
                       Use the up and down buttons to change the order.
                       The preview below and the compiled file follow this
                       order.
                     </p>
-                    <ol style={compileOrderListStyle}>
+                    <ol className="vp-l5-compile-order__list">
                       {compileSheet.docs.map((doc, index) => (
-                        <li key={doc.id} style={compileOrderRowStyle}>
-                          <span style={compileOrderPositionStyle}>
+                        <li key={doc.id} className="vp-l5-compile-order__row">
+                          <span className="vp-l5-compile-order__pos">
                             {index + 1}.
                           </span>
-                          <span style={compileOrderTitleStyle}>
+                          <span className="vp-l5-compile-order__title">
                             {doc.title.trim() || "Untitled"}
                           </span>
                           <button
@@ -2801,7 +2847,7 @@ export function LibraryScreen({
                                 );
                               }
                             }}
-                            style={compileOrderButtonStyle}
+                            className="vp-l5-btn"
                             disabled={compileBusy || index === 0}
                             aria-label={`Move “${doc.title.trim() || "Untitled"}” up in compile order`}
                             onClick={() => moveCompileDoc(index, -1)}
@@ -2823,7 +2869,7 @@ export function LibraryScreen({
                                 );
                               }
                             }}
-                            style={compileOrderButtonStyle}
+                            className="vp-l5-btn"
                             disabled={
                               compileBusy ||
                               index === compileSheet.docs.length - 1
@@ -2858,7 +2904,7 @@ export function LibraryScreen({
                     aria-label="Compile preview"
                   >
                     <h3>Preview — what will be in the file</h3>
-                    <p style={previewTitleStyle}>
+                    <p className="vp-l5-preview-title">
                       {compileTitle.trim() || compilePreview.plan.title}
                       {compileAuthor.trim()
                         ? ` — ${compileAuthor.trim()}`
@@ -2992,164 +3038,3 @@ export function LibraryScreen({
     </main>
   );
 }
-
-/* Inline styles over the graphite/amber design tokens (panels use the
- * same approach; no shared stylesheet edits in this lane). */
-
-const typePickerStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))",
-  gap: 6,
-};
-
-const typeOptionStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  minHeight: 48,
-  padding: "10px 12px",
-  borderRadius: "var(--vp-radius-md, 10px)",
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-  color: "var(--vp-color-text, #eceef4)",
-  font: "inherit",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  cursor: "pointer",
-  textAlign: "left",
-};
-
-const typeOptionActiveStyle: CSSProperties = {
-  ...typeOptionStyle,
-  background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-  borderColor: "var(--vp-color-accent, #e8b34b)",
-  fontWeight: 600,
-};
-
-const typeIconStyle: CSSProperties = {
-  color: "var(--vp-color-accent, #e8b34b)",
-  fontWeight: 700,
-  minWidth: 22,
-  textAlign: "center",
-};
-
-const privateToggleStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  minHeight: 48,
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.5,
-  color: "var(--vp-color-text, #eceef4)",
-  cursor: "pointer",
-};
-
-const errorTextStyle: CSSProperties = {
-  color: "var(--vp-color-danger, #f0716b)",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.5,
-  margin: 0,
-};
-
-const binderSectionStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-};
-
-const binderHeadingStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--vp-text-lg, 1.1875rem)",
-  lineHeight: 1.3,
-  color: "var(--vp-color-text, #eceef4)",
-};
-
-const binderHintStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.5,
-  color: "var(--vp-color-muted, #9ba1b1)",
-};
-
-/* L3 compile-order reorder. Phone-fit rows: title shrinks and
- * wraps; move buttons are labelled (arrow + Up/Down) 48dp targets. */
-const compileOrderStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-  minWidth: 0,
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  borderRadius: 14,
-  padding: "10px 12px",
-};
-
-const compileOrderHeadingStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--vp-text-base, 1rem)",
-  lineHeight: 1.45,
-  color: "var(--vp-color-text, #eceef4)",
-};
-
-const compileOrderListStyle: CSSProperties = {
-  margin: 0,
-  padding: 0,
-  listStyle: "none",
-  display: "flex",
-  flexDirection: "column",
-  gap: 6,
-  minWidth: 0,
-};
-
-const compileOrderRowStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  minWidth: 0,
-};
-
-const compileOrderPositionStyle: CSSProperties = {
-  flex: "0 0 auto",
-  minWidth: 24,
-  textAlign: "right",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.5,
-  color: "var(--vp-color-muted, #9ba1b1)",
-};
-
-const compileOrderTitleStyle: CSSProperties = {
-  flex: "1 1 auto",
-  minWidth: 0,
-  overflowWrap: "anywhere",
-  fontSize: "var(--vp-text-base, 1rem)",
-  lineHeight: 1.5,
-  color: "var(--vp-color-text, #eceef4)",
-};
-
-const compileOrderButtonStyle: CSSProperties = {
-  flex: "0 0 auto",
-  minWidth: 48,
-  minHeight: 48,
-  padding: "8px 12px",
-  gap: 4,
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  fontWeight: 600,
-  borderRadius: 12,
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface, #17181d)",
-  color: "var(--vp-color-text, #eceef4)",
-  font: "inherit",
-  cursor: "pointer",
-};
-
-const previewTitleStyle: CSSProperties = {
-  margin: "0 0 6px",
-  fontSize: "var(--vp-text-base, 1rem)",
-  lineHeight: 1.45,
-  fontWeight: 700,
-  color: "var(--vp-color-text, #eceef4)",
-  overflowWrap: "anywhere",
-};
