@@ -50,6 +50,8 @@ import {
   setSectionKindTransaction,
 } from "./operations";
 import { docFromJson, versoSchema } from "./schema";
+import { cameraScrollTop } from "./camera";
+import type { CameraMode } from "./camera";
 import { docObjectToTextAndSections } from "./text";
 import type { TextStats } from "./text";
 import "./editor.css";
@@ -68,6 +70,14 @@ export interface VersoEditorProps {
   focusMode?: boolean;
   /** "paragraph" (Pure Focus) also dims non-cursor paragraphs. */
   focusGranularity?: "section" | "paragraph";
+  /**
+   * Cursor camera (1.2.1): keep the typing spot in frame.
+   * "band" (normal canvas) moves only when the cursor leaves the
+   * comfortable band; "typewriter" (Pure Focus) holds the line at a
+   * fixed fraction. Live-updatable; tracking runs on typing,
+   * selection moves, focus, and keyboard/viewport resize.
+   */
+  cameraTracking?: CameraMode;
   /**
    * Fires on mount and when the cursor's section changes. Live: the
    * latest closure is used without recreating the EditorView.
@@ -187,6 +197,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       rhymeGroups,
       focusMode = false,
       focusGranularity = "section",
+      cameraTracking = "band",
       onCursorSectionChange,
       ariaLabel,
       placeholder = "Write the first bar…",
@@ -221,6 +232,48 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       focusGranularity,
     });
 
+    // Cursor camera state: latest mode without recreating the view,
+    // and one coalesced rAF so fast typing never queues scrolls.
+    const cameraModeRef = useRef<CameraMode>(cameraTracking);
+    useEffect(() => {
+      cameraModeRef.current = cameraTracking;
+    }, [cameraTracking]);
+    const cameraRafRef = useRef<number | null>(null);
+    const trackCursorCamera = (behavior: ScrollBehavior = "auto") => {
+      if (cameraRafRef.current !== null) return;
+      cameraRafRef.current = window.requestAnimationFrame(() => {
+        cameraRafRef.current = null;
+        const view = viewRef.current;
+        if (!view || !view.hasFocus()) return;
+        let container: HTMLElement | null = view.dom.parentElement;
+        while (container) {
+          const style = window.getComputedStyle(container);
+          if (/(auto|scroll)/.test(style.overflowY)) break;
+          container = container.parentElement;
+        }
+        if (!container) return;
+        let coords: { top: number; bottom: number };
+        try {
+          coords = view.coordsAtPos(view.state.selection.head);
+        } catch {
+          return;
+        }
+        const rect = container.getBoundingClientRect();
+        const target = cameraScrollTop({
+          scrollTop: container.scrollTop,
+          cursorTop: coords.top,
+          cursorBottom: coords.bottom,
+          containerTop: rect.top,
+          containerHeight: container.clientHeight,
+          mode: cameraModeRef.current,
+          maxScrollTop: container.scrollHeight - container.clientHeight,
+        });
+        if (target !== null) container.scrollTo({ top: target, behavior });
+      });
+    };
+    const trackCursorCameraRef = useRef(trackCursorCamera);
+    trackCursorCameraRef.current = trackCursorCamera;
+
     useEffect(() => {
       const mount = mountRef.current;
       if (!mount) return;
@@ -247,6 +300,12 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
           const nextState = view.state.apply(transaction);
           view.updateState(nextState);
           reportCursorSection(nextState);
+          if (
+            (transaction.docChanged || transaction.selectionSet) &&
+            transaction.getMeta("versopad:camera") !== false
+          ) {
+            trackCursorCameraRef.current();
+          }
           view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(nextState));
           if (transaction.docChanged) {
             const docJson = nextState.doc.toJSON() as unknown;
@@ -266,7 +325,26 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(view.state));
       reportCursorSection(view.state);
 
+      // Keyboard open/close and rotation shrink/grow the pane under
+      // the cursor without any transaction: re-track so the typing
+      // spot is never left behind the keyboard or off-screen.
+      const onViewportChange = () => trackCursorCameraRef.current();
+      const onFocus = () => trackCursorCameraRef.current();
+      window.visualViewport?.addEventListener("resize", onViewportChange);
+      window.addEventListener("resize", onViewportChange);
+      view.dom.addEventListener("focus", onFocus);
+
       return () => {
+        window.visualViewport?.removeEventListener(
+          "resize",
+          onViewportChange,
+        );
+        window.removeEventListener("resize", onViewportChange);
+        view.dom.removeEventListener("focus", onFocus);
+        if (cameraRafRef.current !== null) {
+          window.cancelAnimationFrame(cameraRafRef.current);
+          cameraRafRef.current = null;
+        }
         viewRef.current = null;
         view.destroy();
       };
@@ -342,7 +420,12 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
           } catch {
             selection = Selection.near(view.state.doc.resolve(target));
           }
-          view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+          view.dispatch(
+            view.state.tr
+              .setSelection(selection)
+              .setMeta("versopad:camera", false)
+              .scrollIntoView(),
+          );
           view.focus();
           // Belt-and-braces for WebView scroll containers PM can't see.
           const escaped =
@@ -399,10 +482,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
           let container: HTMLElement | null = view.dom.parentElement;
           while (container) {
             const style = window.getComputedStyle(container);
-            if (
-              /(auto|scroll)/.test(style.overflowY) &&
-              container.scrollHeight > container.clientHeight
-            ) {
+            if (/(auto|scroll)/.test(style.overflowY)) {
               break;
             }
             container = container.parentElement;

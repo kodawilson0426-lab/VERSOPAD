@@ -53,18 +53,43 @@ const rootStyle: CSSProperties = {
   overflow: "hidden",
 };
 
+// Control labels are primary reading matter in performance mode:
+// full-strength text colour (not muted), base size, semibold —
+// legible at arm's length / on a stand, not just up close.
 const chromeButtonStyle: CSSProperties = {
-  background: "transparent",
-  color: "var(--vp-color-muted, #9ba1b1)",
+  background: "var(--vp-color-surface-raised, #1f2129)",
+  color: "var(--vp-color-text, #eceef4)",
   border: "1px solid var(--vp-color-border, #2b2e38)",
   borderRadius: "var(--vp-radius-full, 999px)",
   minHeight: 44,
   minWidth: 44,
-  padding: "6px 14px",
+  padding: "8px 16px",
+  flex: "0 0 auto",
   transition:
     "background var(--vp-motion-fast, 140ms ease), color var(--vp-motion-fast, 140ms ease)",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
+  fontSize: "var(--vp-text-base, 1rem)",
+  fontWeight: 600,
+  lineHeight: 1.25,
   cursor: "pointer",
+};
+
+// Exit is the one control that must never be hunted for: accent
+// outline, bold label, never shrinks or wraps away (header/footer
+// sit outside the scrolling slide, so it stays on screen).
+const exitButtonStyle: CSSProperties = {
+  ...chromeButtonStyle,
+  border: "2px solid var(--vp-color-accent, #e8b34b)",
+  fontWeight: 700,
+};
+
+// Bound header text so a long title/section label cannot grow the
+// header and push the exit control off a short landscape screen.
+const headerClampStyle: CSSProperties = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: 2,
+  overflow: "hidden",
+  overflowWrap: "anywhere",
 };
 
 export function PresentationView({
@@ -165,10 +190,25 @@ export function PresentationView({
   if (!slide) {
     return (
       <div style={rootStyle} role="dialog" aria-modal="true" aria-label="Presentation">
+        <style>{`.vp-presentation-control:focus-visible{outline:3px solid var(--vp-color-accent,#e8b34b);outline-offset:2px}`}</style>
         <div style={{ margin: "auto", textAlign: "center", padding: "24px" }}>
-          <p style={{ color: "var(--vp-color-muted, #9ba1b1)" }}>Nothing to present yet.</p>
-          <button type="button" style={chromeButtonStyle} onClick={onClose}>
-            Close
+          <p
+            style={{
+              color: "var(--vp-color-text, #eceef4)",
+              fontSize: "var(--vp-text-lg, 1.1875rem)",
+              lineHeight: 1.5,
+            }}
+          >
+            Nothing to present yet.
+          </p>
+          <button
+            type="button"
+            className="vp-presentation-control"
+            style={exitButtonStyle}
+            onClick={onClose}
+            aria-label="Exit presentation"
+          >
+            ✕ Exit presentation
           </button>
         </div>
       </div>
@@ -179,7 +219,7 @@ export function PresentationView({
 
   return (
     <div style={rootStyle} role="dialog" aria-modal="true" aria-label={`Presenting ${presentation.title}`}>
-      <style>{`@keyframes vp-g11-slide-in{from{transform:translateY(8px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-g11-slide{animation:none!important}}html[data-vp-motion="reduced"] .vp-g11-slide{animation:none!important}`}</style>
+      <style>{`@keyframes vp-g11-slide-in{from{transform:translateY(8px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-g11-slide{animation:none!important}}html[data-vp-motion="reduced"] .vp-g11-slide{animation:none!important}.vp-presentation-control:focus-visible{outline:3px solid var(--vp-color-accent,#e8b34b);outline-offset:2px}.vp-presentation-control:disabled{opacity:.55;cursor:not-allowed}.vp-presentation-edge:focus-visible{outline:3px solid var(--vp-color-accent,#e8b34b);outline-offset:-3px}@media (max-width:560px){.vp-presentation-counter{order:3;flex:1 1 100%!important}}`}</style>
       {/* Progress */}
       <div
         style={{
@@ -187,7 +227,12 @@ export function PresentationView({
           background: "var(--vp-color-border, #2b2e38)",
           flex: "none",
         }}
-        aria-hidden={true}
+        role="progressbar"
+        aria-label="Presentation progress"
+        aria-valuemin={1}
+        aria-valuemax={slideCount}
+        aria-valuenow={state.index + 1}
+        aria-valuetext={`Section ${state.index + 1} of ${slideCount}`}
       >
         <div
           style={{
@@ -213,31 +258,41 @@ export function PresentationView({
         <div style={{ flex: "1 1 160px", minWidth: 0 }}>
           <div
             style={{
+              ...headerClampStyle,
               fontSize: "var(--vp-text-sm, 0.875rem)",
+              fontWeight: 600,
+              lineHeight: 1.35,
               color: "var(--vp-color-muted, #9ba1b1)",
-              overflowWrap: "anywhere",
             }}
           >
             {presentation.title}
           </div>
           <div
             style={{
-              fontSize: "var(--vp-text-base, 1rem)",
+              ...headerClampStyle,
+              fontSize: "var(--vp-text-lg, 1.1875rem)",
               fontWeight: 600,
-              overflowWrap: "anywhere",
+              lineHeight: 1.35,
             }}
           >
             {slide.label}
             {slide.partCount > 1 ? (
-              <span style={{ color: "var(--vp-color-faint, #6d7284)", fontWeight: 400 }}>
+              <span
+                style={{
+                  color: "var(--vp-color-muted, #9ba1b1)",
+                  fontSize: "var(--vp-text-base, 1rem)",
+                  fontWeight: 400,
+                }}
+              >
                 {" "}
-                · {slide.part}/{slide.partCount}
+                · part {slide.part} of {slide.partCount}
               </span>
             ) : null}
           </div>
         </div>
         <button
           type="button"
+          className="vp-presentation-control"
           style={{
             ...chromeButtonStyle,
             ...(state.autoScroll
@@ -251,10 +306,16 @@ export function PresentationView({
           aria-pressed={state.autoScroll}
           onClick={() => dispatch({ type: "toggleAutoScroll" })}
         >
-          Auto-scroll
+          Auto-scroll: {state.autoScroll ? "On" : "Off"}
         </button>
-        <button type="button" style={chromeButtonStyle} onClick={onClose} aria-label="Close presentation">
-          Done
+        <button
+          type="button"
+          className="vp-presentation-control"
+          style={exitButtonStyle}
+          onClick={onClose}
+          aria-label="Exit presentation"
+        >
+          ✕ Exit
         </button>
       </header>
 
@@ -292,7 +353,9 @@ export function PresentationView({
         </div>
         <button
           type="button"
+          className="vp-presentation-edge"
           aria-label="Previous section"
+          title="Previous section"
           disabled={state.index === 0}
           onClick={() => dispatch({ type: "prev" })}
           style={{
@@ -308,7 +371,9 @@ export function PresentationView({
         />
         <button
           type="button"
+          className="vp-presentation-edge"
           aria-label="Next section"
+          title="Next section"
           disabled={state.index >= slideCount - 1}
           onClick={() => dispatch({ type: "next" })}
           style={{
@@ -333,30 +398,54 @@ export function PresentationView({
           padding: "8px 16px calc(8px + env(safe-area-inset-bottom, 0px))",
           flex: "none",
           flexWrap: "wrap",
+          justifyContent: "space-between",
         }}
       >
         <button
           type="button"
+          className="vp-presentation-control"
           style={chromeButtonStyle}
+          aria-label="Previous section"
           disabled={state.index === 0}
           onClick={() => dispatch({ type: "prev" })}
         >
-          ← Prev
+          ← Previous
         </button>
         <div
+          className="vp-presentation-counter"
           style={{
-            flex: 1,
+            flex: "1 1 140px",
+            minWidth: 0,
             textAlign: "center",
-            fontSize: "var(--vp-text-sm, 0.875rem)",
-            color: "var(--vp-color-muted, #9ba1b1)",
           }}
-          aria-live="polite"
         >
-          {state.index + 1} of {slideCount}
+          <div
+            style={{
+              fontSize: "var(--vp-text-base, 1rem)",
+              fontWeight: 600,
+              lineHeight: 1.35,
+              fontVariantNumeric: "tabular-nums",
+            }}
+            aria-live="polite"
+          >
+            Section {state.index + 1} of {slideCount}
+          </div>
+          {/* Names the otherwise-invisible edge tap zones. */}
+          <div
+            style={{
+              fontSize: "var(--vp-text-sm, 0.875rem)",
+              lineHeight: 1.35,
+              color: "var(--vp-color-muted, #9ba1b1)",
+            }}
+          >
+            Tap screen edges or press ← → to move
+          </div>
         </div>
         <button
           type="button"
+          className="vp-presentation-control"
           style={chromeButtonStyle}
+          aria-label="Next section"
           disabled={state.index >= slideCount - 1}
           onClick={() => dispatch({ type: "next" })}
         >

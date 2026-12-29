@@ -77,6 +77,7 @@
   --vp-color-warn-soft: rgba(240, 163, 94, 0.14);
   --vp-color-success: #7bc47f;
   --vp-color-shadow: rgba(0, 0, 0, 0.45);
+  --vp-color-scrim: rgba(0, 0, 0, 0.55);
 
   /* Section spines (M1 identity: kind readable at a glance).
      Amber family anchor = verse; others are muted studio hues. */
@@ -221,6 +222,7 @@
   --vp-color-warn-soft: rgba(154, 84, 16, 0.12);
   --vp-color-success: #27692b; /* D2: was #2e7d32 (4.19:1 on bg) */
   --vp-color-shadow: rgba(60, 50, 20, 0.18);
+  --vp-color-scrim: rgba(0, 0, 0, 0.55);
 
   --vp-section-verse: #96690e;
   --vp-section-hook: #b3261e;
@@ -271,6 +273,7 @@
   --vp-color-warn-soft: rgba(255, 196, 107, 0.2);
   --vp-color-success: #8dff9a;
   --vp-color-shadow: rgba(0, 0, 0, 0.9);
+  --vp-color-scrim: rgba(0, 0, 0, 0.55);
 
   --vp-section-verse: #ffd23f;
   --vp-section-hook: #ff9d94;
@@ -321,6 +324,7 @@
     --vp-color-warn-soft: rgba(154, 84, 16, 0.12);
     --vp-color-success: #27692b; /* D2: was #2e7d32 (4.19:1 on bg) */
     --vp-color-shadow: rgba(60, 50, 20, 0.18);
+  --vp-color-scrim: rgba(0, 0, 0, 0.55);
 
     --vp-section-verse: #96690e;
     --vp-section-hook: #b3261e;
