@@ -2,12 +2,19 @@
  * VersoPad Reader Mode styles (lane G9) — original CSS.
  *
  * One system with the rest of the app: shared design tokens
- * (src/design/tokens.css) drive spacing, radius, motion, shadows,
- * gutters and touch targets. The reader additionally allows a LOCAL
- * theme override (graphite/paper/contrast) independent of the global
- * theme, so each palette is re-declared scoped to
- * [data-reader-theme]; values are copied from tokens.css and
- * tests/reader.test.ts asserts the key colors stay in sync.
+ * (src/design/tokens.css) drive color, spacing, radius, motion,
+ * shadows, gutters and touch targets. Identity overhaul (lane 6):
+ * the forked per-theme palette mirror that used to live here is
+ * deleted. The reader still allows a LOCAL theme override
+ * (graphite/paper/contrast) independent of the global theme, but
+ * ReaderMode now injects that theme's palette as scoped --vp-*
+ * custom properties taken from THEME_TOKENS (src/design/
+ * readability.ts), the snapshot tests pin against tokens.css — so
+ * this file only aliases --reader-* onto --vp-* and can never
+ * drift from the shared palette. Prompt-book presentation: page
+ * centred, margin tallies mono, cue mode inks the current section
+ * while auto-scroll runs; controls are de-pilled (6-10px radii,
+ * paper section 2.5 — only the true toggle stays round).
  *
  * Responsive contract (mirrors classifyViewport in model.ts):
  *   compact  < 600px   phones / foldable cover: full-width column
@@ -52,6 +59,8 @@
   --reader-line-height: var(--vp-editor-line-height);
   --reader-chrome-height: 68px;
   --reader-touch-target: max(48px, var(--vp-touch-target));
+  /* Instrument mono (paper 2.3): margin labels, tallies, stamps. */
+  --reader-font-mono: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
 
   position: fixed;
   inset: 0;
@@ -75,117 +84,30 @@
   }
 }
 
-/* Local theme overrides — values mirror tokens.css palettes. */
-.vp-reader[data-reader-theme="graphite"] {
-  color-scheme: dark;
-  --reader-bg: #101114;
-  --reader-surface: #17181d;
-  --reader-raised: #1f2129;
-  --reader-overlay: #262933;
-  --reader-border: #2b2e38;
-  --reader-border-strong: #3a3e4c;
-  --reader-text: #eceef4;
-  --reader-muted: #9ba1b1;
-  --reader-faint: #868da3;
-  --reader-accent: #e8b34b;
-  --reader-accent-strong: #f2c66d;
-  --reader-on-accent: #211806;
-  --reader-accent-soft: rgba(232, 179, 75, 0.14);
-  --reader-shadow: rgba(0, 0, 0, 0.45);
-  --reader-spine-verse: #e8b34b;
-  --reader-spine-hook: #f0716b;
-  --reader-spine-chorus: #e88bb0;
-  --reader-spine-bridge: #7bb8e8;
-  --reader-spine-intro: #7bc47f;
-  --reader-spine-outro: #b49ae0;
-  --reader-spine-adlibs: #e89a5b;
-  --reader-spine-notes: #9ba1b1;
-  --reader-spine-chapter: #e8b34b;
-  --reader-spine-scene: #7bb8e8;
-  --reader-spine-stanza: #b49ae0;
-  --reader-spine-act: #f0716b;
-  --reader-spine-part: #7bc47f;
-}
+/* Local theme override: palette arrives as scoped --vp-* vars from
+   ReaderMode (see header); only the color scheme is declared here. */
+.vp-reader[data-reader-theme="graphite"] { color-scheme: dark; }
+.vp-reader[data-reader-theme="paper"] { color-scheme: light; }
+.vp-reader[data-reader-theme="contrast"] { color-scheme: dark; }
 
-.vp-reader[data-reader-theme="paper"] {
-  color-scheme: light;
-  --reader-bg: #ece8df;
-  --reader-surface: #fbf9f4;
-  --reader-raised: #ffffff;
-  --reader-overlay: #ffffff;
-  --reader-border: #d9d2c2;
-  --reader-border-strong: #bfb59c;
-  --reader-text: #1d1f26;
-  --reader-muted: #5c6070;
-  --reader-faint: #5f6577;
-  --reader-accent: #855c0c;
-  --reader-accent-strong: #7d570a;
-  --reader-on-accent: #fffaf0;
-  --reader-accent-soft: rgba(150, 105, 14, 0.12);
-  --reader-shadow: rgba(60, 50, 20, 0.18);
-  --reader-spine-verse: #96690e;
-  --reader-spine-hook: #b3261e;
-  --reader-spine-chorus: #a83a6b;
-  --reader-spine-bridge: #2563a8;
-  --reader-spine-intro: #2e7d32;
-  --reader-spine-outro: #6a4fa3;
-  --reader-spine-adlibs: #b05a14;
-  --reader-spine-notes: #5c6070;
-  --reader-spine-chapter: #96690e;
-  --reader-spine-scene: #2563a8;
-  --reader-spine-stanza: #6a4fa3;
-  --reader-spine-act: #b3261e;
-  --reader-spine-part: #2e7d32;
-}
-
-.vp-reader[data-reader-theme="contrast"] {
-  color-scheme: dark;
-  --reader-bg: #000000;
-  --reader-surface: #0b0b0b;
-  --reader-raised: #161616;
-  --reader-overlay: #1f1f1f;
-  --reader-border: #8a8a8a;
-  --reader-border-strong: #c4c4c4;
-  --reader-text: #ffffff;
-  --reader-muted: #e6e6e6;
-  --reader-faint: #c9c9c9;
-  --reader-accent: #ffd23f;
-  --reader-accent-strong: #ffe066;
-  --reader-on-accent: #000000;
-  --reader-accent-soft: rgba(255, 210, 63, 0.22);
-  --reader-shadow: rgba(0, 0, 0, 0.9);
-  --reader-spine-verse: #ffd23f;
-  --reader-spine-hook: #ff9d94;
-  --reader-spine-chorus: #ffb3d1;
-  --reader-spine-bridge: #9fd0ff;
-  --reader-spine-intro: #8dff9a;
-  --reader-spine-outro: #d3b8ff;
-  --reader-spine-adlibs: #ffc48f;
-  --reader-spine-notes: #e6e6e6;
-  --reader-spine-chapter: #ffd23f;
-  --reader-spine-scene: #9fd0ff;
-  --reader-spine-stanza: #d3b8ff;
-  --reader-spine-act: #ff9d94;
-  --reader-spine-part: #8dff9a;
-}
-
-/* Spine color per section kind (fallback: shared tokens). */
+/* Spine ink per section kind: the shared section tokens, scoped to
+   the reader's local theme by the injected palette. */
 :is(.vp-reader__section, .vp-reader__jump-row) {
   --reader-spine: var(--vp-section-verse);
 }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="verse"] { --reader-spine: var(--reader-spine-verse, var(--vp-section-verse)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="hook"] { --reader-spine: var(--reader-spine-hook, var(--vp-section-hook)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="chorus"] { --reader-spine: var(--reader-spine-chorus, var(--vp-section-chorus)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="bridge"] { --reader-spine: var(--reader-spine-bridge, var(--vp-section-bridge)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="intro"] { --reader-spine: var(--reader-spine-intro, var(--vp-section-intro)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="outro"] { --reader-spine: var(--reader-spine-outro, var(--vp-section-outro)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="adlibs"] { --reader-spine: var(--reader-spine-adlibs, var(--vp-section-adlibs)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="notes"] { --reader-spine: var(--reader-spine-notes, var(--vp-section-notes)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="chapter"] { --reader-spine: var(--reader-spine-chapter, var(--vp-section-verse)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="scene"] { --reader-spine: var(--reader-spine-scene, var(--vp-section-bridge)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="stanza"] { --reader-spine: var(--reader-spine-stanza, var(--vp-section-outro)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="act"] { --reader-spine: var(--reader-spine-act, var(--vp-section-hook)); }
-:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="part"] { --reader-spine: var(--reader-spine-part, var(--vp-section-intro)); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="verse"] { --reader-spine: var(--vp-section-verse); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="hook"] { --reader-spine: var(--vp-section-hook); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="chorus"] { --reader-spine: var(--vp-section-chorus); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="bridge"] { --reader-spine: var(--vp-section-bridge); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="intro"] { --reader-spine: var(--vp-section-intro); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="outro"] { --reader-spine: var(--vp-section-outro); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="adlibs"] { --reader-spine: var(--vp-section-adlibs); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="notes"] { --reader-spine: var(--vp-section-notes); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="chapter"] { --reader-spine: var(--vp-section-chapter); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="scene"] { --reader-spine: var(--vp-section-scene); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="stanza"] { --reader-spine: var(--vp-section-stanza); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="act"] { --reader-spine: var(--vp-section-act); }
+:is(.vp-reader__section, .vp-reader__jump-row)[data-kind="part"] { --reader-spine: var(--vp-section-part); }
 
 /* ------------------------------ scroller ----------------------------- */
 
@@ -240,8 +162,10 @@
 }
 .vp-reader__meta {
   margin: var(--vp-space-2) 0 0;
-  font-family: var(--vp-font-ui);
-  font-size: var(--vp-text-sm);
+  font-family: var(--reader-font-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--reader-muted);
 }
 
@@ -265,7 +189,7 @@
   align-items: baseline;
   gap: var(--vp-space-2);
   margin: 0 0 0.55em;
-  font-family: var(--vp-font-ui);
+  font-family: var(--reader-font-mono);
   font-size: max(var(--vp-text-xs), 0.78em);
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -273,14 +197,39 @@
   color: var(--reader-muted);
 }
 .vp-reader[data-spines="on"] .vp-reader__section-label::before {
+  /* Margin tick, not a dot: a short ink bar in the section's spine. */
   content: "";
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--vp-radius-full);
+  width: 3px;
+  height: 1em;
+  border-radius: 1px;
   background: var(--reader-spine);
   align-self: center;
 }
+
+/* Prompt-book cue mode: while auto-scroll runs, the current section
+   is the lit cue — full ink plus an amber cue rule after its label —
+   and the rest of the page steps back. Dimmed body text stays above
+   4.5:1 on every palette (text tokens start at 13:1+ on bg); the
+   fade is an effects-token opacity change, never layout. */
+.vp-reader__section {
+  transition: opacity var(--vp-motion-med);
+}
+.vp-reader[data-cue="on"] .vp-reader__section {
+  opacity: 0.55;
+}
+.vp-reader[data-cue="on"] .vp-reader__section--current {
+  opacity: 1;
+}
+.vp-reader[data-cue="on"]
+  .vp-reader__section--current
+  .vp-reader__section-label::after {
+  content: "";
+  flex: 1 1 auto;
+  border-top: 2px solid var(--reader-accent);
+  align-self: center;
+}
+
 /* Novel chapters read as chapter heads, not studio chips. */
 .vp-reader[data-doc-type="novel"] .vp-reader__section-label {
   justify-content: center;
@@ -334,7 +283,7 @@
   flex: none;
   width: 2.1em;
   text-align: right;
-  font-family: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+  font-family: var(--reader-font-mono);
   font-size: max(0.75rem, 0.68em);
   color: var(--reader-muted);
   user-select: none;
@@ -445,7 +394,9 @@
 }
 .vp-reader__topbar-meta {
   flex: none;
-  font-size: var(--vp-text-sm);
+  font-family: var(--reader-font-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.06em;
   font-weight: 600;
   color: var(--reader-muted);
   font-variant-numeric: tabular-nums;
@@ -470,7 +421,8 @@
   padding: var(--vp-space-2);
   background: var(--reader-surface);
   border: 1px solid var(--reader-border);
-  border-radius: var(--vp-radius-lg);
+  /* Sheet radius (paper 2.5): a docked leaf, not a floating pill. */
+  border-radius: 10px;
   box-shadow: var(--vp-shadow-lift);
   transition:
     opacity var(--vp-motion-med),
@@ -487,9 +439,12 @@
   justify-content: center;
   gap: 2px;
   padding: var(--vp-space-1) 2px;
-  border-radius: var(--vp-radius-md);
+  border-radius: 6px;
   color: var(--reader-muted);
+  font-family: var(--reader-font-mono);
   font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
   font-weight: 600;
   line-height: 1.15;
   text-align: center;
@@ -506,6 +461,7 @@
 .vp-reader__btn--active {
   color: var(--reader-accent-strong);
   background: var(--reader-accent-soft);
+  box-shadow: inset 0 -2px 0 var(--reader-accent);
 }
 .vp-reader__btn:disabled {
   opacity: 0.5;
@@ -515,7 +471,8 @@
   flex: none;
   width: 60px;
   min-width: var(--reader-touch-target);
-  border-radius: var(--vp-radius-full);
+  /* The one amber act, stamped square — not a round transport key. */
+  border-radius: 8px;
   background: var(--reader-accent);
   color: var(--reader-on-accent);
 }
@@ -561,7 +518,7 @@
   padding: var(--vp-space-4);
   background: var(--reader-surface);
   border: 1px solid var(--reader-border);
-  border-radius: var(--vp-radius-lg);
+  border-radius: 10px;
   box-shadow: var(--vp-shadow-sheet);
   animation: vp-reader-panel-in var(--vp-motion-sheet);
 }
@@ -577,11 +534,14 @@
 }
 .vp-reader__panel-title {
   margin: 0 0 var(--vp-space-3);
-  font-size: var(--vp-text-base);
+  padding-bottom: var(--vp-space-2);
+  border-bottom: 1px solid var(--reader-border);
+  font-family: var(--reader-font-mono);
+  font-size: var(--vp-text-xs);
   font-weight: 700;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--reader-text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--reader-muted);
 }
 
 .vp-reader__jump-row {
@@ -591,7 +551,8 @@
   width: 100%;
   min-height: max(52px, var(--reader-touch-target));
   padding: var(--vp-space-2) var(--vp-space-3);
-  border-radius: var(--vp-radius-md);
+  border-radius: 6px;
+  border-bottom: 1px solid var(--reader-border);
   text-align: left;
   color: var(--reader-text);
   transition: opacity var(--vp-motion-fast);
@@ -600,12 +561,13 @@
 .vp-reader__jump-row[aria-current="true"] {
   background: var(--reader-accent-soft);
   color: var(--reader-accent-strong);
+  box-shadow: inset 2px 0 0 var(--reader-accent);
 }
 .vp-reader__jump-spine {
   flex: none;
   width: 4px;
   align-self: stretch;
-  border-radius: var(--vp-radius-full);
+  border-radius: 1px;
   background: var(--reader-spine, var(--reader-accent));
 }
 .vp-reader__jump-label {
@@ -617,7 +579,9 @@
 }
 .vp-reader__jump-meta {
   flex: none;
-  font-size: var(--vp-text-sm);
+  font-family: var(--reader-font-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.04em;
   color: var(--reader-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -628,6 +592,7 @@
   gap: var(--vp-space-3);
   min-height: max(52px, var(--reader-touch-target));
   padding: var(--vp-space-1) 0;
+  border-bottom: 1px solid var(--reader-border);
 }
 .vp-reader__setting-label {
   flex: 1 1 auto;
@@ -653,7 +618,7 @@
   width: var(--reader-touch-target);
   height: var(--reader-touch-target);
   border: 1px solid var(--reader-border-strong);
-  border-radius: var(--vp-radius-full);
+  border-radius: 6px;
   color: var(--reader-text);
   font-size: 1.05rem;
   font-weight: 700;
@@ -666,6 +631,7 @@
 .vp-reader__step-value {
   min-width: 3.4em;
   text-align: center;
+  font-family: var(--reader-font-mono);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--reader-text);
@@ -684,15 +650,41 @@
   overflow-wrap: anywhere;
   padding: var(--vp-space-2) var(--vp-space-3);
   border: 1px solid var(--reader-border-strong);
-  border-radius: var(--vp-radius-full);
+  border-radius: 6px;
   font-weight: 600;
   color: var(--reader-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--vp-space-2);
   transition: opacity var(--vp-motion-fast);
 }
 .vp-reader__segment[aria-checked="true"] {
-  background: var(--reader-accent);
   border-color: var(--reader-accent);
-  color: var(--reader-on-accent);
+  box-shadow: inset 0 -2px 0 var(--reader-accent);
+  color: var(--reader-accent-strong);
+}
+/* Theme choice shown as a mini page in that theme's own tokens
+   (injected per-button as --seg-* from THEME_TOKENS): spine tick,
+   margin rule, serif title line, one rhyme-inked ending. */
+.vp-reader__segment-page {
+  display: block;
+  text-align: left;
+  padding: var(--vp-space-2) var(--vp-space-2) var(--vp-space-2) var(--vp-space-3);
+  border-left: 3px solid var(--seg-spine);
+  background: var(--seg-bg);
+  color: var(--seg-text);
+  font-family: var(--vp-font-body);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.vp-reader__segment-page-title {
+  display: block;
+  font-weight: 700;
+}
+.vp-reader__segment-page-rhyme {
+  color: var(--seg-rhyme);
+  font-weight: 700;
 }
 
 .vp-reader__slider {
@@ -701,6 +693,15 @@
   height: var(--reader-touch-target);
   cursor: pointer;
   accent-color: var(--reader-accent);
+}
+.vp-reader__slider-ends {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--reader-font-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--reader-muted);
 }
 
 .vp-reader__switch {
@@ -745,7 +746,7 @@
   min-height: var(--reader-touch-target);
   margin-top: var(--vp-space-2);
   border: 1px solid var(--reader-border-strong);
-  border-radius: var(--vp-radius-md);
+  border-radius: 6px;
   font-weight: 600;
   color: var(--reader-text);
 }
@@ -860,6 +861,7 @@
   .vp-reader__controls,
   .vp-reader__btn,
   .vp-reader__step-btn,
+  .vp-reader__section,
   .vp-reader__switch-thumb {
     transition: none;
   }
@@ -872,6 +874,7 @@
 .vp-reader[data-reader-motion="reduced"] .vp-reader__controls,
 .vp-reader[data-reader-motion="reduced"] .vp-reader__btn,
 .vp-reader[data-reader-motion="reduced"] .vp-reader__step-btn,
+.vp-reader[data-reader-motion="reduced"] .vp-reader__section,
 .vp-reader[data-reader-motion="reduced"] .vp-reader__switch-thumb {
   transition: none;
 }
