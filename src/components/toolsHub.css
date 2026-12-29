@@ -1,0 +1,1423 @@
+/*
+ * Tools hub styles (wiring lane W1, deepened wave 3 lane 1:
+ * dictionary entries, genre packs, rehearsal). Imported by
+ * ToolsHub.tsx, the same way ReaderMode imports reader.css;
+ * components otherwise share
+ * the global vp-sheet shell from design/global.css.
+ *
+ * Readability rules enforced here: body text uses --vp-text-sm or
+ * larger (14px floor, never the 12px secondary token), colors come
+ * only from the contrast-audited --vp-color-* tokens, every control
+ * is at least 48px tall, focus is a visible 3px outline, and motion
+ * is removed for reduced-motion users. Presentation: bottom sheet on
+ * a phone (the global vp-sheet base), side panel when wide.
+ */
+
+.vp-tools-sheet {
+  color: var(--vp-color-text);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+}
+
+/* Wide screens: side panel beside the writing, full height. The
+   global sheet already does this in landscape; this covers wide
+   portrait (tablet / desktop) too. */
+@media (min-width: 900px) {
+  .vp-tools-backdrop {
+    align-items: stretch;
+    justify-content: flex-end;
+    padding: 0 env(safe-area-inset-right, 0px) 0 0;
+  }
+  .vp-sheet.vp-tools-sheet {
+    width: min(560px, 46vw);
+    max-width: min(560px, 46vw);
+    height: var(--app-height, 100dvh);
+    max-height: var(--app-height, 100dvh);
+    margin-inline: 0;
+    border-radius: var(--vp-radius-xl) 0 0 var(--vp-radius-xl);
+    border-right: none;
+    border-bottom: 1px solid var(--vp-color-border-strong);
+  }
+  .vp-tools-sheet .vp-sheet__grab {
+    display: none;
+  }
+}
+
+/* ---------- header ---------- */
+
+.vp-tools-header {
+  align-items: flex-start;
+  gap: var(--vp-space-3);
+}
+.vp-tools-header__text {
+  flex: 1;
+  min-width: 0;
+}
+.vp-tools-header__subtitle {
+  margin: var(--vp-space-1) 0 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+}
+
+/* ---------- tabs ---------- */
+
+.vp-tools-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vp-space-2);
+  padding: var(--vp-space-3) var(--vp-space-4) 0;
+  flex-shrink: 0;
+}
+.vp-tools-tab {
+  min-height: 48px;
+  padding: var(--vp-space-2) var(--vp-space-4);
+  border-radius: var(--vp-radius-full);
+  border: 1px solid var(--vp-color-border-strong);
+  background: var(--vp-color-surface-raised);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.vp-tools-tab[aria-selected="true"] {
+  background: var(--vp-color-accent);
+  border-color: var(--vp-color-accent);
+  color: var(--vp-color-on-accent);
+}
+.vp-tools-tab-note {
+  margin: 0;
+  padding: var(--vp-space-2) var(--vp-space-4) 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.vp-tools-scroll {
+  padding-top: var(--vp-space-4);
+}
+
+/* ---------- layout primitives ---------- */
+
+.vp-tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-heading__title {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--vp-color-text);
+}
+.vp-tools-heading__text {
+  margin: var(--vp-space-1) 0 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+}
+.vp-tools-note {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+}
+.vp-tools-status {
+  margin: 0;
+  padding: var(--vp-space-3);
+  border: 1px solid var(--vp-color-accent);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-accent-soft);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+}
+.vp-tools-big {
+  margin: 0;
+  font-size: var(--vp-text-xl);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.25;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-prompt {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+}
+
+/* ---------- fields and choices ---------- */
+
+.vp-tools-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+  min-width: 0;
+}
+.vp-tools-label {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--vp-color-text);
+}
+.vp-tools-input {
+  min-height: 48px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border-radius: var(--vp-radius-md);
+  border: 1px solid var(--vp-color-border-strong);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-base);
+  line-height: 1.45;
+}
+.vp-tools-input::placeholder {
+  color: var(--vp-color-muted);
+}
+
+.vp-tools-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--vp-space-2);
+}
+.vp-tools-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--vp-space-1);
+  min-height: 48px;
+  padding: var(--vp-space-3);
+  border-radius: var(--vp-radius-md);
+  border: 1px solid var(--vp-color-border);
+  background: var(--vp-color-surface-raised);
+  color: var(--vp-color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.vp-tools-choice[aria-pressed="true"] {
+  border-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--vp-color-accent);
+}
+.vp-tools-choice__name {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+}
+.vp-tools-choice__text {
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+}
+
+/* ---------- buttons ---------- */
+
+.vp-tools-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--vp-space-2);
+  min-height: 48px;
+  min-width: 48px;
+  padding: var(--vp-space-2) var(--vp-space-4);
+  border-radius: var(--vp-radius-md);
+  border: 1px solid var(--vp-color-border-strong);
+  background: var(--vp-color-surface-raised);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.35;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vp-tools-button[aria-pressed="true"] {
+  border-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--vp-color-accent);
+}
+.vp-tools-button--wide {
+  width: 100%;
+}
+.vp-tools-close {
+  margin-top: var(--vp-space-1);
+}
+.vp-tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vp-space-2);
+}
+
+/* ---------- lists, rows, cards ---------- */
+
+.vp-tools-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+}
+.vp-tools-row {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  padding: var(--vp-space-3);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface-raised);
+  min-width: 0;
+}
+.vp-tools-row--stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.vp-tools-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vp-tools-row__name {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-row__text {
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+  overflow-wrap: anywhere;
+}
+.vp-tools-line-text {
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-weight: 400;
+  font-size: var(--vp-text-base);
+}
+.vp-tools-end-word {
+  font-weight: 700;
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+/* Letter chip: the letter is the label; the colored border is a
+   second channel, never the only one. Not a tap target. */
+.vp-tools-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border: 3px solid var(--vp-color-border-strong);
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.vp-tools-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+  align-items: flex-start;
+  padding: var(--vp-space-4);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-lg);
+  background: var(--vp-color-surface-raised);
+  min-width: 0;
+}
+.vp-tools-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  width: 100%;
+  min-width: 0;
+}
+.vp-tools-card__title {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--vp-color-text);
+}
+.vp-tools-card__text {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-why {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-3);
+  border-left: 4px solid var(--vp-color-accent);
+  border-radius: var(--vp-radius-sm);
+  background: var(--vp-color-surface);
+}
+.vp-tools-steps {
+  margin: 0;
+  padding-left: var(--vp-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  font-size: var(--vp-text-sm);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+}
+
+/* ---------- dictionary entries ---------- */
+
+/* A dictionary card leads with the word, then definition and
+   register in full-size text — never a chip-only summary. */
+.vp-tools-word__name {
+  font-size: var(--vp-text-lg);
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-word__sense {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  width: 100%;
+  min-width: 0;
+}
+.vp-tools-definition {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- genre packs ---------- */
+
+.vp-tools-selected {
+  border-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+}
+.vp-tools-pack-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-3);
+  width: 100%;
+  min-width: 0;
+}
+.vp-tools-pack-detail__title {
+  margin: var(--vp-space-2) 0 0;
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--vp-color-text);
+}
+
+/* ---------- rehearsal ---------- */
+
+.vp-tools-button--primary {
+  background: var(--vp-color-accent);
+  border-color: var(--vp-color-accent);
+  color: var(--vp-color-on-accent);
+}
+.vp-tools-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Progress is a bar plus the "Part X of Y" text beside it, so the
+   bar is never the only signal. */
+.vp-tools-progress {
+  width: 100%;
+  height: 12px;
+  border: 1px solid var(--vp-color-border-strong);
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-color-surface);
+  overflow: hidden;
+}
+.vp-tools-progress__fill {
+  height: 100%;
+  background: var(--vp-color-accent);
+  border-radius: var(--vp-radius-full);
+}
+
+/* Phase steps are numbered words; the current step also says
+   "you are here" in text, not color alone. */
+.vp-tools-phase-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vp-space-2);
+  width: 100%;
+}
+.vp-tools-phase-step {
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+}
+.vp-tools-phase-step[data-current="true"] {
+  border-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+  color: var(--vp-color-text);
+  box-shadow: inset 0 0 0 1px var(--vp-color-accent);
+}
+
+.vp-tools-cue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-3);
+  border-left: 4px solid var(--vp-color-accent);
+  border-radius: var(--vp-radius-sm);
+  background: var(--vp-color-surface);
+}
+.vp-tools-cue__text {
+  margin: 0;
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-lg);
+  line-height: 1.45;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-rehearsal-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-3);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface);
+}
+.vp-tools-rehearsal-line {
+  margin: 0;
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ---------- wave 5: layers / flow / scene / tension ---------- */
+
+/* Stat cards: name, number, and a plain explanation together, so a
+   number never stands without saying what it counts. */
+.vp-tools-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--vp-space-2);
+}
+.vp-tools-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  padding: var(--vp-space-3);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface-raised);
+  min-width: 0;
+}
+.vp-tools-stat__name {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--vp-color-muted);
+}
+.vp-tools-stat__value {
+  font-size: var(--vp-text-lg);
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-tools-stat__text {
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Read-only labeled chips (performance-mark counts). They carry
+   their full meaning in text and are not tap targets; anything
+   tappable in these sections reuses the 48px button/choice/input
+   rules above. */
+.vp-tools-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Layer / share / tension bars reuse .vp-tools-progress (with its
+   fill) and always sit beside the same number in text. */
+.vp-tools-card .vp-tools-progress {
+  flex-shrink: 0;
+}
+
+/* ---------- wave 6: harmony / rhetoric / continuity ---------- */
+
+/* Read-only labeled chips in a wrapping row (scale notes). The chips
+   reuse .vp-tools-tag, whose 48px height and full text label keep
+   them readable; they are not tap targets. */
+.vp-tools-chiprow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vp-space-2);
+}
+
+/* A progression written out in the picked key, large enough to read
+   at arm's length on a stand; the roman numerals sit beside it in
+   card text, so the symbols are never the only label. */
+.vp-tools-chordline {
+  margin: 0;
+  font-size: var(--vp-text-lg);
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Quoted evidence from the writer's own text (rhetoric hits and
+   figure examples), set as body text with an accent rule. */
+.vp-tools-evidence {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border-left: 4px solid var(--vp-color-accent);
+  border-radius: var(--vp-radius-sm);
+  background: var(--vp-color-surface);
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 8: depth sections ---------- */
+
+/* Each depth reading (rap / poem / screenplay / novel) is set off
+   with a rule and breathing room so the four never blur together in
+   the "all" view. Headings, stat cards, rows, tags, and bars inside
+   reuse the readable primitives above; the section choices reuse
+   .vp-tools-choice, so every tap target stays at least 48px. */
+.vp-tools-depth-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+
+/* Scansion marks (´ stressed, ˘ unstressed) at full body size with
+   letter spacing so syllables stay countable; the meter name and
+   beat count beside them carry the same reading in words. */
+.vp-tools-marks {
+  font-size: var(--vp-text-base);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.5;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 9: goals / themes / shortcuts ---------- */
+
+/* Theme swatches: every color carries its plain name under a 48px
+   chip, so color is never the only label. Not tap targets; the
+   theme buttons reuse the 48px button rule above. */
+.vp-tools-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  gap: var(--vp-space-2);
+  width: 100%;
+}
+.vp-tools-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-1);
+  min-width: 0;
+}
+.vp-tools-swatch__chip {
+  display: block;
+  height: 48px;
+  border: 1px solid var(--vp-color-border-strong);
+  border-radius: var(--vp-radius-md);
+}
+.vp-tools-swatch__name {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Behavior-variant preview: a contained sheet whose type size,
+   leading, measure, and dimmed lines come from the catalog tokens
+   (set inline); the card text around it carries the same reading
+   in words. */
+.vp-tools-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-4);
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-text);
+  font-family: var(--vp-font-body, Georgia, serif);
+}
+.vp-tools-preview__line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Shortcut keys written as words in a key cap at least 48px tall,
+   beside the action name and where it works. Not a tap target. */
+.vp-tools-kbd {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border: 1px solid var(--vp-color-border-strong);
+  border-bottom-width: 3px;
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface);
+  color: var(--vp-color-text);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: var(--vp-text-sm);
+  font-weight: 800;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- focus and motion ---------- */
+
+.vp-tools-sheet :focus-visible {
+  outline: 3px solid var(--vp-color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-vp-motion="reduced"]) .vp-tools-tab,
+  html:not([data-vp-motion="reduced"]) .vp-tools-choice,
+  html:not([data-vp-motion="reduced"]) .vp-tools-button {
+    transition:
+      background var(--vp-motion-fast),
+      border-color var(--vp-motion-fast);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vp-tools-sheet *,
+  .vp-tools-sheet *::before,
+  .vp-tools-sheet *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html[data-vp-motion="reduced"] .vp-tools-sheet *,
+html[data-vp-motion="reduced"] .vp-tools-sheet *::before,
+html[data-vp-motion="reduced"] .vp-tools-sheet *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---------- wave 10: meaning / scheme letters / beat grid ---------- */
+
+/* Each wave 10 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, and buttons inside reuse the 48px rules above; text stays
+   at the 14px floor or larger. */
+.vp-tools-wave10-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+
+/* Provenance on a meaning-search card: where the definition came
+   from, in full sentences beside the gloss it belongs to. */
+.vp-tools-provenance {
+  gap: var(--vp-space-1);
+}
+
+/* Scheme letters at reading size with room between letters, so a
+   long scheme wraps instead of shrinking. The same letters are
+   spelled out in the note and stanza rows beside them. */
+.vp-tools-scheme-letters {
+  letter-spacing: 0.14em;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 11: snapshot diff / voice fingerprint / journal modes ---------- */
+
+/* Each wave 11 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   and buttons inside reuse the 48px rules above; text stays at the
+   14px floor or larger. */
+.vp-tools-wave11-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+
+/* Earlier-version paste box: a tall, clearly labeled field the
+   writer can tap and paste into; type stays at reading size. */
+.vp-tools-textarea {
+  min-height: 144px;
+  resize: vertical;
+  font-family: var(--vp-font-body, Georgia, serif);
+}
+
+/* Diff lines: the word label ("Removed — earlier line 4:") carries
+   the meaning; the left rule and surface are a second channel,
+   never the only one. */
+.vp-tools-diff-line {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border-left: 4px solid var(--vp-color-border-strong);
+  border-radius: var(--vp-radius-sm);
+  background: var(--vp-color-surface);
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.vp-tools-diff-line--added {
+  border-left-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+}
+.vp-tools-diff-line--removed {
+  border-left-style: dashed;
+}
+.vp-tools-diff-line--context {
+  color: var(--vp-color-muted);
+}
+.vp-tools-diff-line__label {
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+/* Journal starter line: set apart as words to copy and continue,
+   in body type at reading size. */
+.vp-tools-starter {
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  font-style: italic;
+  line-height: 1.55;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 13: families / dialogue / prosody / mood / reading ---------- */
+
+/* Each wave 13 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   textareas, and buttons inside reuse the 48px rules above; text
+   stays at the 14px floor or larger, and every number travels with
+   words saying what it counts. */
+.vp-tools-wave13-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+
+/* Mood-arc energy sparkline: blocks at reading size with room to
+   wrap. It is decoration beside the dated list that says the same
+   thing in words, so it is hidden from assistive tech in markup. */
+.vp-tools-sparkline {
+  margin: 0;
+  font-size: var(--vp-text-xl);
+  letter-spacing: 0.18em;
+  line-height: 1.4;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 14: metaphor / pacing / coverage / habit / voicing / register ---------- */
+
+/* Each wave 14 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, and buttons inside reuse the 48px rules above; text stays
+   at the 14px floor or larger, bars always travel with their number
+   in words, and note names reuse the chord-line size so voicings are
+   readable at arm's length. Coverage reuses .vp-tools-depth-section. */
+.vp-tools-wave14-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+
+/* ---------- wave 15: sound / themes / reflection / melody / collocation / focus ---------- */
+
+/* Each wave 15 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Production reuses
+   .vp-tools-depth-section. */
+.vp-tools-wave15-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave15-section .vp-tools-input[type="date"],
+.vp-tools-wave15-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+
+/* ---------- wave 16: narrative / world / rhythm / gratitude ---------- */
+
+/* Each wave 16 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. */
+.vp-tools-wave16-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave16-section .vp-tools-input[type="date"],
+.vp-tools-wave16-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+
+/* Rhythm occupancy grid: one character per cell at reading size with
+   room to wrap instead of shrinking. It is decoration beside the
+   placement counts that say the same thing in words, so it is hidden
+   from assistive tech in markup. */
+.vp-tools-rhythm-grid {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--vp-text-lg);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1.5;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- wave 17: imagery / arc / format / letter / structure / etymology ---------- */
+
+/* Each wave 17 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay format reuses
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave17-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave17-section .vp-tools-input[type="date"],
+.vp-tools-wave17-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave17-section .vp-tools-textarea {
+  min-height: 144px;
+}
+
+/* ---------- wave 18: voice / character / memory / revision / hook / idiom ---------- */
+
+/* Each wave 18 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Revision colors also
+   reuse .vp-tools-depth-section inside the Depth tab, and its color
+   swatches reuse the wave 9 swatch rules with the color name in
+   text under every chip. */
+.vp-tools-wave18-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave18-section .vp-tools-input[type="date"],
+.vp-tools-wave18-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave18-section .vp-tools-textarea {
+  min-height: 144px;
+}
+
+/* ---------- wave 19: tone / conflict / dream / subtext / energy / synonym ---------- */
+
+/* Each wave 19 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay subtext also
+   reuses .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave19-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave19-section .vp-tools-input[type="date"],
+.vp-tools-wave19-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave19-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave19-section .vp-tools-button,
+.vp-tools-wave19-section .vp-tools-choice,
+.vp-tools-wave19-section .vp-tools-input {
+  min-height: 48px;
+}
+
+/* ---------- wave 20: cadence / setting / goal / beat / flow / antonym ---------- */
+
+/* Each wave 20 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay beats also
+   reuse .vp-tools-depth-section inside the Depth tab, and the
+   setting sense toggles reuse .vp-tools-choice at 48px. */
+.vp-tools-wave20-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave20-section .vp-tools-input[type="date"],
+.vp-tools-wave20-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave20-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave20-section .vp-tools-button,
+.vp-tools-wave20-section .vp-tools-choice,
+.vp-tools-wave20-section .vp-tools-input,
+.vp-tools-wave20-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 21: refrain / foreshadow / timeline / ensemble / delivery / homophone ---------- */
+
+/* Each wave 21 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Ensemble also reuses
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave21-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave21-section .vp-tools-input[type="date"],
+.vp-tools-wave21-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave21-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave21-section .vp-tools-button,
+.vp-tools-wave21-section .vp-tools-choice,
+.vp-tools-wave21-section .vp-tools-input,
+.vp-tools-wave21-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 22: motif / subplot / ritual / action / groove ---------- */
+
+/* Each wave 22 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Action also reuses
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave22-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave22-section .vp-tools-input[type="date"],
+.vp-tools-wave22-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave22-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave22-section .vp-tools-button,
+.vp-tools-wave22-section .vp-tools-choice,
+.vp-tools-wave22-section .vp-tools-input,
+.vp-tools-wave22-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 23: symbol / timeline / season / location / tempo / suffix ---------- */
+
+/* Each wave 23 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Locations also reuse
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave23-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave23-section .vp-tools-input[type="date"],
+.vp-tools-wave23-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave23-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave23-section .vp-tools-button,
+.vp-tools-wave23-section .vp-tools-choice,
+.vp-tools-wave23-section .vp-tools-input,
+.vp-tools-wave23-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 24: allusion / ending / energy / opening / bridge / root ---------- */
+
+/* Each wave 24 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Opening also reuses
+   .vp-tools-depth-section inside the Depth tab, and the energy
+   sparkline reuses the wave 13 rule beside its day list in words. */
+.vp-tools-wave24-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave24-section .vp-tools-input[type="date"],
+.vp-tools-wave24-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave24-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave24-section .vp-tools-button,
+.vp-tools-wave24-section .vp-tools-choice,
+.vp-tools-wave24-section .vp-tools-input,
+.vp-tools-wave24-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 25: paradox / reveal / place / transition / intro / compound ---------- */
+
+/* Each wave 25 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Transitions also reuse
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave25-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave25-section .vp-tools-input[type="date"],
+.vp-tools-wave25-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave25-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave25-section .vp-tools-button,
+.vp-tools-wave25-section .vp-tools-choice,
+.vp-tools-wave25-section .vp-tools-input,
+.vp-tools-wave25-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 26: irony / opening / people / montage / outro / blend ---------- */
+
+/* Each wave 26 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Montages also reuse
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave26-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave26-section .vp-tools-input[type="date"],
+.vp-tools-wave26-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave26-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave26-section .vp-tools-button,
+.vp-tools-wave26-section .vp-tools-choice,
+.vp-tools-wave26-section .vp-tools-input,
+.vp-tools-wave26-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 27: hyperbole / climax / weather / camera / chorus / prefix ---------- */
+
+/* Each wave 27 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Camera also reuses
+   .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave27-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave27-section .vp-tools-input[type="date"],
+.vp-tools-wave27-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave27-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave27-section .vp-tools-button,
+.vp-tools-wave27-section .vp-tools-choice,
+.vp-tools-wave27-section .vp-tools-input,
+.vp-tools-wave27-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 28: euphemism / backstory / sleep / sound / verse / abbreviation ---------- */
+
+/* Each wave 28 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay sound also
+   reuses .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave28-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave28-section .vp-tools-input[type="date"],
+.vp-tools-wave28-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave28-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave28-section .vp-tools-button,
+.vp-tools-wave28-section .vp-tools-choice,
+.vp-tools-wave28-section .vp-tools-input,
+.vp-tools-wave28-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 29: personification / mystery / food / lighting / pre-chorus / number ---------- */
+
+/* Each wave 29 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay lighting also
+   reuses .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave29-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave29-section .vp-tools-input[type="date"],
+.vp-tools-wave29-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave29-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave29-section .vp-tools-button,
+.vp-tools-wave29-section .vp-tools-choice,
+.vp-tools-wave29-section .vp-tools-input,
+.vp-tools-wave29-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 30: simile / romance / movement / costume / post-chorus / color ---------- */
+
+/* Each wave 30 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay costume also
+   reuses .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave30-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave30-section .vp-tools-input[type="date"],
+.vp-tools-wave30-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave30-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave30-section .vp-tools-button,
+.vp-tools-wave30-section .vp-tools-choice,
+.vp-tools-wave30-section .vp-tools-input,
+.vp-tools-wave30-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 31: apostrophe / horror / work / prop / drop / time ---------- */
+
+/* Each wave 31 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay props also
+   reuse .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave31-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave31-section .vp-tools-input[type="date"],
+.vp-tools-wave31-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave31-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave31-section .vp-tools-button,
+.vp-tools-wave31-section .vp-tools-choice,
+.vp-tools-wave31-section .vp-tools-input,
+.vp-tools-wave31-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 32: anaphora / comedy / social / vehicle / build / place word ---------- */
+
+/* Each wave 32 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay vehicles also
+   reuse .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave32-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave32-section .vp-tools-input[type="date"],
+.vp-tools-wave32-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave32-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave32-section .vp-tools-button,
+.vp-tools-wave32-section .vp-tools-choice,
+.vp-tools-wave32-section .vp-tools-input,
+.vp-tools-wave32-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- wave 33: chiasmus / quest / home / animal / breakdown / body word ---------- */
+
+/* Each wave 33 section sits inside an existing tab, set off with a
+   rule so it never blurs into the reading above it. Inputs, choices,
+   selects, textareas, and buttons inside reuse the 48px rules above;
+   text stays at the 14px floor or larger, bars always travel with
+   their number in words, and date/number fields keep the 48px input
+   height so they stay tappable on a phone. Screenplay animals also
+   reuse .vp-tools-depth-section inside the Depth tab. */
+.vp-tools-wave33-section {
+  border-top: 2px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-4);
+  min-width: 0;
+}
+.vp-tools-wave33-section .vp-tools-input[type="date"],
+.vp-tools-wave33-section .vp-tools-input[type="number"] {
+  min-height: 48px;
+}
+.vp-tools-wave33-section .vp-tools-textarea {
+  min-height: 144px;
+}
+.vp-tools-wave33-section .vp-tools-button,
+.vp-tools-wave33-section .vp-tools-choice,
+.vp-tools-wave33-section .vp-tools-input,
+.vp-tools-wave33-section .vp-tools-tag {
+  min-height: 48px;
+  min-width: 48px;
+}

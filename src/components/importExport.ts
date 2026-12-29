@@ -25,6 +25,17 @@ import {
   type CompilePlan,
   type CompileSurface,
 } from "../export/compile";
+import {
+  COMPILE_PRESETS,
+  compileOptionsForPreset,
+  defaultPresetForDocType,
+  presetExportFilename,
+  requireCompilePreset,
+  resolvePresetFormat,
+  type BuiltInCompilePresetId,
+  type CompilePreset,
+  type CompilePresetOverrides,
+} from "../export/compilePresets";
 import type { ExportFile } from "../export/docx";
 import {
   createImportedDocuments,
@@ -40,12 +51,12 @@ const FORMAT_META: Record<
   ExportFormat,
   { extension: string; mimeType: string; label: string }
 > = {
-  txt: { extension: "txt", mimeType: "text/plain", label: "plain text" },
-  markdown: { extension: "md", mimeType: "text/markdown", label: "Markdown" },
+  txt: { extension: "txt", mimeType: "text/plain", label: "Plain text (.txt) — not encrypted, anyone can read it" },
+  markdown: { extension: "md", mimeType: "text/markdown", label: "Markdown (.md) — not encrypted, anyone can read it" },
   json: {
     extension: "json",
     mimeType: "application/json",
-    label: "JSON backup",
+    label: "JSON backup (.json) — not encrypted, anyone can read it",
   },
 };
 
@@ -174,4 +185,243 @@ export function planCompiledExport(
   options: CompileOptions,
 ): CompilePlan {
   return planCompile(docs, options);
+}
+
+/* ------------------------------------------------------------------ */
+/* Compile preset picker (wave-11 lane 2, export menu)                 */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The export menu's preset picker as a render-ready model: the menu
+ * (Library/Canvas compile sheet) maps `options` to buttons and keeps
+ * only the chosen id + format in its own state, re-calling
+ * compilePresetPicker on every change so selection, the recommended
+ * pick, disabled reasons, and the offered file formats can never
+ * drift apart. Labels are plain words for writers — no "compile" or
+ * "preset" in anything shown on screen; those words stay in code.
+ * Building/planning go through the *WithPreset helpers below so the
+ * pick the user sees is the assembly that actually runs (a poetry
+ * collection is never labelled a songbook, screenplay stays PDF).
+ */
+
+export type { BuiltInCompilePresetId, CompilePreset, CompilePresetOverrides };
+
+/** Heading shown above the picker in the export menu. */
+export const COMPILE_PRESET_PICKER_LABEL = "What are you making?";
+
+/** Plain on-screen name + one-line explanation per built-in preset. */
+const PRESET_COPY: Record<
+  BuiltInCompilePresetId,
+  { label: string; description: string }
+> = {
+  manuscript: {
+    label: "Manuscript",
+    description:
+      "A book with a title page and contents. Each chapter starts on a new page.",
+  },
+  songbook: {
+    label: "Songbook",
+    description:
+      "A book of songs with a title page and contents. Each song starts on a new page.",
+  },
+  screenplay: {
+    label: "Screenplay",
+    description: "One script as a PDF, laid out like a screenplay.",
+  },
+  "poetry-collection": {
+    label: "Poetry collection",
+    description:
+      "A book of poems with a title page and contents. Each poem starts on a new page.",
+  },
+};
+
+/** Plain on-screen name for a compiled file format. */
+const COMPILE_FORMAT_LABELS: Record<CompileFormat, string> = {
+  docx: "Word document (.docx)",
+  pdf: "PDF (.pdf)",
+  epub: "Ebook (.epub)",
+};
+
+export function compilePresetLabel(id: BuiltInCompilePresetId): string {
+  return PRESET_COPY[requireCompilePreset(id).id as BuiltInCompilePresetId]
+    .label;
+}
+
+export function compileFormatLabel(format: CompileFormat): string {
+  return COMPILE_FORMAT_LABELS[format];
+}
+
+export interface CompilePresetPickerOption {
+  id: BuiltInCompilePresetId;
+  /** Plain name for the button, e.g. "Poetry collection". */
+  label: string;
+  /** One plain sentence under the name. */
+  description: string;
+  selected: boolean;
+  /** The pick that matches the document type being exported. */
+  recommended: boolean;
+  disabled: boolean;
+  /** Why it cannot be picked right now; null when it can. */
+  disabledReason: string | null;
+  /** File formats this pick can be made in, in menu order. */
+  formats: readonly CompileFormat[];
+  defaultFormat: CompileFormat;
+}
+
+export interface CompilePresetFormatOption {
+  format: CompileFormat;
+  label: string;
+  selected: boolean;
+}
+
+export interface CompilePresetPickerInput {
+  /** Type of the document being exported; drives the recommended pick. */
+  docType?: string;
+  /** Documents being exported; count + shared type when docType is absent. */
+  documents?: readonly { docType?: string }[];
+  /** Overrides documents.length when the menu only knows the count. */
+  documentCount?: number;
+  /** Current pick; defaults to the recommended one. Unknown ids throw. */
+  selectedPresetId?: string;
+  /** Current format; kept when the pick offers it, else its default. */
+  selectedFormat?: string;
+}
+
+export interface CompilePresetPicker {
+  /** Heading for the picker group. */
+  label: string;
+  options: CompilePresetPickerOption[];
+  selectedId: BuiltInCompilePresetId;
+  selected: CompilePresetPickerOption;
+  /** Formats for the selected pick, ready to render as buttons. */
+  formatOptions: CompilePresetFormatOption[];
+  /** Format to build in: the requested one, or the pick's default. */
+  format: CompileFormat;
+  /** False when the selected pick is disabled (see its reason). */
+  canMakeFile: boolean;
+}
+
+function presetDisabledReason(
+  preset: CompilePreset,
+  documentCount: number,
+): string | null {
+  if (documentCount < 1) return "Pick at least one document first.";
+  if (preset.maxDocuments !== null && documentCount > preset.maxDocuments) {
+    return preset.id === "screenplay"
+      ? "One script at a time. Pick just one document for a screenplay."
+      : `This takes at most ${preset.maxDocuments} ` +
+          `${preset.maxDocuments === 1 ? "document" : "documents"}.`;
+  }
+  return null;
+}
+
+/**
+ * Build the export menu's preset picker: manuscript, songbook,
+ * screenplay, and poetry collection, in that order, with the pick
+ * matching the document type preselected (poems get the poetry
+ * collection, not the songbook) and anything the current selection
+ * cannot do disabled with a plain reason instead of failing later.
+ */
+export function compilePresetPicker(
+  input: CompilePresetPickerInput = {},
+): CompilePresetPicker {
+  const documents = input.documents ?? [];
+  // No count and no documents means the menu has not said yet; assume
+  // the usual single-document export rather than disabling everything.
+  const documentCount =
+    input.documentCount ?? (input.documents ? documents.length : 1);
+  if (!Number.isInteger(documentCount) || documentCount < 0) {
+    throw new RangeError(
+      `documentCount must be a whole number of 0 or more; got ${documentCount}.`,
+    );
+  }
+  const sharedDocType =
+    documents.length > 0 &&
+    documents.every((doc) => doc.docType === documents[0].docType)
+      ? documents[0].docType
+      : undefined;
+  const recommendedId = defaultPresetForDocType(
+    input.docType ?? sharedDocType ?? "",
+  ).id as BuiltInCompilePresetId;
+  const selectedId = (
+    input.selectedPresetId === undefined
+      ? recommendedId
+      : requireCompilePreset(input.selectedPresetId).id
+  ) as BuiltInCompilePresetId;
+
+  const options = COMPILE_PRESETS.map((preset): CompilePresetPickerOption => {
+    const id = preset.id as BuiltInCompilePresetId;
+    const disabledReason = presetDisabledReason(preset, documentCount);
+    return {
+      id,
+      label: PRESET_COPY[id].label,
+      description: PRESET_COPY[id].description,
+      selected: id === selectedId,
+      recommended: id === recommendedId,
+      disabled: disabledReason !== null,
+      disabledReason,
+      formats: preset.formats,
+      defaultFormat: preset.defaultFormat,
+    };
+  });
+  const selected = options.find((option) => option.selected) ?? options[0];
+  const format =
+    input.selectedFormat !== undefined &&
+    (selected.formats as readonly string[]).includes(input.selectedFormat)
+      ? (input.selectedFormat as CompileFormat)
+      : selected.defaultFormat;
+  return {
+    label: COMPILE_PRESET_PICKER_LABEL,
+    options,
+    selectedId,
+    selected,
+    formatOptions: selected.formats.map((candidate) => ({
+      format: candidate,
+      label: COMPILE_FORMAT_LABELS[candidate],
+      selected: candidate === format,
+    })),
+    format,
+    canMakeFile: !selected.disabled,
+  };
+}
+
+/** Preview for the picked preset (order, contents, page breaks). */
+export function planCompiledExportWithPreset(
+  docs: readonly VersoDocument[],
+  presetId: BuiltInCompilePresetId,
+  overrides: CompilePresetOverrides = {},
+): CompilePlan {
+  return planCompile(
+    docs,
+    compileOptionsForPreset(presetId, overrides, {
+      documentCount: docs.length,
+    }),
+  );
+}
+
+/**
+ * Build the file for the picked preset. The format defaults to the
+ * preset's own (screenplay is PDF-only and refuses anything else),
+ * and the filename carries the preset's name — a poetry collection
+ * leaves as "-poetry-collection", never "-songbook". The private
+ * guard in compileDocuments still applies unchanged.
+ */
+export function buildCompiledExportWithPreset(
+  docs: readonly VersoDocument[],
+  presetId: BuiltInCompilePresetId,
+  format?: CompileFormat,
+  overrides: CompilePresetOverrides = {},
+): ExportFile {
+  const resolvedFormat = resolvePresetFormat(presetId, format);
+  const file = compileDocuments(
+    docs,
+    resolvedFormat,
+    compileOptionsForPreset(presetId, overrides, {
+      documentCount: docs.length,
+    }),
+  );
+  return {
+    ...file,
+    filename: presetExportFilename(file.filename, presetId, resolvedFormat),
+  };
 }

@@ -23,7 +23,7 @@
 // every edit is emitted through onMetadataChange. The microphone is
 // requested only when the user taps Record.
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { DocumentMetadata } from "../contract";
 import {
   BeatPlayer,
@@ -111,7 +111,7 @@ export interface PerformanceStripProps {
 const STRIP_CSS = `
 /* Responsive contract (Jane: all Android phones/tablets/foldables,
    portrait + landscape, system font scales; Note10+ is one reference):
-   every row/group wraps, every touch target is >=44px, nothing has a
+   every row/group wraps, every touch target is >=48px (48dp), nothing has a
    fixed width that can overflow a 320px viewport, and large-font text
    grows controls vertically instead of clipping. Verified by layout
    arithmetic at 320x568, 360x640, 412x915, 800x1280 and 915x412
@@ -123,16 +123,20 @@ const STRIP_CSS = `
  font-family:var(--vp-font-ui,system-ui,sans-serif);font-size:var(--vp-text-sm,.875rem);
  max-width:100%;min-width:0}
 .vp-perf__row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--vp-space-2,8px);min-width:0}
-.vp-perf__title{font-weight:700;letter-spacing:.02em;margin-right:auto;overflow-wrap:anywhere}
-.vp-perf__group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}
-.vp-perf__label{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-xs,.75rem);
- text-transform:uppercase;letter-spacing:.06em;overflow-wrap:anywhere}
-.vp-perf__btn{min-height:44px;min-width:44px;padding:6px 14px;border-radius:var(--vp-radius-md,12px);
+.vp-perf__title{font-size:var(--vp-text-base,1rem);font-weight:700;letter-spacing:.02em;margin-right:auto;overflow-wrap:anywhere}
+.vp-perf__group{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:100%}
+.vp-perf__label{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-sm,.875rem);
+ font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.vp-perf__heading{font-size:var(--vp-text-base,1rem);font-weight:700;line-height:1.45;
+ margin:0;overflow-wrap:anywhere}
+.vp-perf__hint{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-sm,.875rem);
+ line-height:1.45;margin:0;overflow-wrap:anywhere;min-width:0}
+.vp-perf__btn{min-height:48px;min-width:48px;padding:6px 14px;border-radius:var(--vp-radius-md,12px);
  border:1px solid var(--vp-color-border,#2b2e38);
  background:var(--vp-color-surface-raised,#1f2129);color:inherit;font:inherit;font-weight:600;cursor:pointer;
  overflow-wrap:anywhere}
 .vp-perf__btn:disabled{opacity:.5;cursor:default}
-.vp-perf__btn:focus-visible,.vp-perf__beat:focus-visible,
+.vp-perf__btn:focus-visible,.vp-perf__beat:focus-visible,.vp-perf__canvas:focus-visible,
 .vp-perf__select:focus-visible,.vp-perf__num:focus-visible,
 .vp-perf__slider:focus-visible{outline:2px solid var(--vp-color-accent,#e8b34b);outline-offset:2px}
 .vp-perf__btn--primary{background:var(--vp-color-accent,#e8b34b);border-color:var(--vp-color-accent,#e8b34b);
@@ -141,26 +145,26 @@ const STRIP_CSS = `
 .vp-perf__btn--recording{background:var(--vp-color-danger,#f0716b);color:#fff;border-color:var(--vp-color-danger,#f0716b)}
 .vp-perf__btn[aria-pressed="true"]{background:var(--vp-color-accent-soft,rgba(232,179,75,.14));
  border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__select,.vp-perf__num{min-height:44px;border-radius:var(--vp-radius-md,12px);
+.vp-perf__select,.vp-perf__num{min-height:48px;min-width:48px;border-radius:var(--vp-radius-md,12px);
  border:1px solid var(--vp-color-border,#2b2e38);background:var(--vp-color-surface,#17181d);
  color:inherit;font:inherit;padding:6px 8px;max-width:100%;min-width:0}
 .vp-perf__num{width:72px;text-align:center}
 .vp-perf__num--time{width:64px}
 .vp-perf__rename{flex:1 1 140px;min-width:0}
-.vp-perf__slider{accent-color:var(--vp-color-accent,#e8b34b);height:44px;min-width:0;
+.vp-perf__slider{accent-color:var(--vp-color-accent,#e8b34b);height:48px;min-width:48px;
  flex:1 1 110px;max-width:340px;margin:0}
-.vp-perf__beats{display:flex;flex-wrap:wrap;gap:2px;align-items:center;min-width:0}
-/* 44px touch target with a 22px visual dot centered inside it. */
-.vp-perf__beat{width:44px;height:44px;border:0;background:transparent;cursor:pointer;
+.vp-perf__beats{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+/* 48px touch target with a 22px visual dot centered inside it. */
+.vp-perf__beat{width:48px;height:48px;border:0;background:transparent;cursor:pointer;
  padding:0;position:relative;flex:0 0 auto}
-.vp-perf__beat::before{content:"";position:absolute;inset:11px;border-radius:999px;
+.vp-perf__beat::before{content:"";position:absolute;inset:13px;border-radius:999px;
  border:2px solid var(--vp-color-border-strong,#3a3e4c)}
 .vp-perf__beat--accent::before{border-color:var(--vp-color-accent,#e8b34b)}
 .vp-perf__beat--on::before{background:var(--vp-color-accent,#e8b34b)}
 .vp-perf__beat--on-soft::before{background:var(--vp-color-muted,#9ba1b1)}
 .vp-perf__canvas{width:100%;max-width:100%;height:64px;display:block;border-radius:var(--vp-radius-md,12px);
  background:var(--vp-color-bg,#101114);cursor:pointer;touch-action:manipulation}
-.vp-perf__muted{color:var(--vp-color-muted,#9ba1b1);overflow-wrap:anywhere;min-width:0}
+.vp-perf__muted{color:var(--vp-color-muted,#9ba1b1);line-height:1.45;overflow-wrap:anywhere;min-width:0}
 .vp-perf__error{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid var(--vp-color-danger,#f0716b);
  background:var(--vp-color-danger-soft,rgba(240,113,107,.13));border-radius:var(--vp-radius-md,12px);padding:8px 12px}
 .vp-perf__error>span{overflow-wrap:anywhere;min-width:0}
@@ -171,7 +175,7 @@ const STRIP_CSS = `
  border:1px solid var(--vp-color-border,#2b2e38);border-radius:var(--vp-radius-md,12px);padding:6px 10px}
 .vp-perf__take>span{overflow-wrap:anywhere;min-width:0}
 .vp-perf__take--current{border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__badge{font-size:var(--vp-text-xs,.75rem);color:var(--vp-color-accent,#e8b34b);
+.vp-perf__badge{font-size:var(--vp-text-sm,.875rem);line-height:1.45;color:var(--vp-color-accent,#e8b34b);
  border:1px solid var(--vp-color-accent,#e8b34b);border-radius:999px;padding:1px 8px;overflow-wrap:anywhere}
 .vp-perf__hidden{display:none}
 /* Small phones / folded cover screens / split-screen panes. */
@@ -646,6 +650,21 @@ export function PerformanceStrip({
     getBeatPlayer().seek(ratio * beatDuration);
   };
 
+  // Keyboard equivalent of tapping the waveform: arrows jump 5
+  // seconds, Home/End go to the start/end of the beat.
+  const seekFromCanvasKeys = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    if (beatDuration <= 0) return;
+    const target =
+      event.key === "ArrowRight" ? beatTime + 5
+      : event.key === "ArrowLeft" ? beatTime - 5
+      : event.key === "Home" ? 0
+      : event.key === "End" ? beatDuration
+      : null;
+    if (target === null) return;
+    event.preventDefault();
+    getBeatPlayer().seek(Math.min(beatDuration, Math.max(0, target)));
+  };
+
   // --------------------------------------------------------------- recorder
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const [recording, setRecording] = useState(false);
@@ -1116,9 +1135,9 @@ export function PerformanceStrip({
         <span className="vp-perf__title">{voiceNotes ? "Voice notes" : "Performance"}</span>
         {!voiceNotes && (<>
         <span className="vp-perf__group">
-          <label className="vp-perf__label" htmlFor="vp-perf-key">Key</label>
+          <label className="vp-perf__label" htmlFor="vp-perf-key">Key (home notes)</label>
           <select
-            id="vp-perf-key"
+            id="vp-perf-key" aria-describedby="vp-perf-key-hint"
             className="vp-perf__select"
             value={musicalKey}
             onChange={(event) =>
@@ -1135,9 +1154,9 @@ export function PerformanceStrip({
           </select>
         </span>
         <span className="vp-perf__group">
-          <label className="vp-perf__label" htmlFor="vp-perf-ts">Time</label>
+          <label className="vp-perf__label" htmlFor="vp-perf-ts">Time signature (beats per bar)</label>
           <select
-            id="vp-perf-ts"
+            id="vp-perf-ts" aria-describedby="vp-perf-ts-hint"
             className="vp-perf__select"
             value={timeSignatureText}
             onChange={(event) => patchMetadata({ timeSignature: event.target.value })}
@@ -1153,10 +1172,24 @@ export function PerformanceStrip({
         </>)}
       </div>
 
+      {!voiceNotes && (
+        <p className="vp-perf__hint">
+          <span id="vp-perf-key-hint">
+            Key is the home set of notes the song keeps coming back to
+            {musicalKey ? ` — this one is set to ${musicalKey}` : " — none is set yet"};
+            match it to your beat so melodies sit right.
+          </span>{" "}
+          <span id="vp-perf-ts-hint">
+            Time signature {timeSignatureText} means {timeSignature.numerator}{" "}
+            beats in every bar (one repeating group of beats).
+          </span>
+        </p>
+      )}
+
       {error && (
         <div className="vp-perf__error" role="alert">
           <span style={{ flex: 1 }}>{error}</span>
-          <button type="button" className="vp-perf__btn" onClick={() => setError(null)}>
+          <button type="button" className="vp-perf__btn" aria-label="Dismiss error message" onClick={() => setError(null)}>
             Dismiss
           </button>
         </div>
@@ -1164,26 +1197,34 @@ export function PerformanceStrip({
 
       {!voiceNotes && (<>
       {/* Metronome */}
-      <div className="vp-perf__row" aria-label="Metronome">
+      <h3 className="vp-perf__heading">Metronome — a steady click to keep time</h3>
+      <p className="vp-perf__hint" id="vp-perf-bpm-hint">
+        BPM means beats per minute: a higher number is faster. At {bpm} BPM
+        each beat lasts about {(60 / bpm).toFixed(2)} seconds. Tap tempo in
+        time with your beat to set it by feel, and tap a beat dot to make
+        that beat louder (an accent).
+      </p>
+      <div className="vp-perf__row" role="group" aria-label="Metronome">
         <button
           type="button"
           className={`vp-perf__btn${metronomeOn ? "" : " vp-perf__btn--primary"}`}
           aria-pressed={metronomeOn}
+          aria-label={metronomeOn ? "Stop click (metronome)" : "Start click (metronome)"}
           disabled={metronomeBusy}
           onClick={() => void toggleMetronome()}
         >
           {metronomeBusy ? "Starting…" : metronomeOn ? "Stop click" : "Start click"}
         </button>
-        <button type="button" className="vp-perf__btn" onClick={tapTempo}>
+        <button type="button" className="vp-perf__btn" aria-label="Tap tempo — tap in time with your beat to set the BPM" onClick={tapTempo}>
           Tap tempo
         </button>
         <span className="vp-perf__group">
           <button
-            type="button" className="vp-perf__btn" aria-label="Decrease BPM"
+            type="button" className="vp-perf__btn" aria-label="Decrease BPM (slower)"
             onClick={() => { setBpmText(null); patchMetadata({ bpm: clampBpm(bpm - 1) }); }}
           >−</button>
           <input
-            className="vp-perf__num" type="number" aria-label="Beats per minute"
+            className="vp-perf__num" type="number" aria-label="Beats per minute (BPM, higher is faster)" aria-describedby="vp-perf-bpm-hint"
             min={MIN_BPM} max={MAX_BPM} value={bpmText ?? String(bpm)}
             onChange={(event) => {
               const text = event.target.value;
@@ -1201,22 +1242,22 @@ export function PerformanceStrip({
             }}
           />
           <button
-            type="button" className="vp-perf__btn" aria-label="Increase BPM"
+            type="button" className="vp-perf__btn" aria-label="Increase BPM (faster)"
             onClick={() => { setBpmText(null); patchMetadata({ bpm: clampBpm(bpm + 1) }); }}
           >+</button>
-          <span className="vp-perf__label">BPM</span>
+          <span className="vp-perf__label">BPM (beats per minute)</span>
         </span>
         <input
-          className="vp-perf__slider" type="range" aria-label="BPM slider"
+          className="vp-perf__slider" type="range" aria-label="BPM slider (tempo, higher is faster)" aria-describedby="vp-perf-bpm-hint"
           min={40} max={240} value={Math.min(240, Math.max(40, bpm))}
           onChange={(event) => { setBpmText(null); patchMetadata({ bpm: clampBpm(Number(event.target.value)) }); }}
         />
-        <span className="vp-perf__beats" aria-label="Accent pattern, tap a beat to toggle its accent">
+        <span className="vp-perf__beats" role="group" aria-label="Accent pattern, tap a beat to toggle its accent">
           {accentPattern.map((accent, index) => (
             <button
               key={index}
               type="button"
-              aria-label={`Beat ${index + 1}${accent ? ", accented" : ""}`}
+              aria-label={`Beat ${index + 1}${accent ? ", accented (louder)" : ", not accented"} — tap to toggle accent`}
               aria-pressed={accent}
               className={
                 "vp-perf__beat" +
@@ -1231,16 +1272,17 @@ export function PerformanceStrip({
         </span>
       </div>
 
-      <div className="vp-perf__row" aria-label="Count-in, subdivisions and line follow">
+      <div className="vp-perf__row" role="group" aria-label="Count-in, subdivisions and line follow">
         <button
           type="button" className="vp-perf__btn" aria-pressed={countIn}
+          aria-label="Count-in: one bar of clicks before the line starts"
           onClick={() => setCountIn((value) => !value)}
         >
           Count-in
         </button>
         <span className="vp-perf__group">
           <label className="vp-perf__label" htmlFor="vp-perf-subdivision">
-            Subdivision
+            Subdivision (extra clicks between beats)
           </label>
           <select
             id="vp-perf-subdivision" className="vp-perf__select" value={subdivision}
@@ -1262,13 +1304,14 @@ export function PerformanceStrip({
             aria-describedby="vp-perf-swing-hint"
             onChange={(event) => setSwing(Number(event.target.value) / 100)}
           />
-          <span id="vp-perf-swing-hint" className="vp-perf__hidden">
-            Swing applies to 8th and 16th subdivisions.
+          <span id="vp-perf-swing-hint" className="vp-perf__hint">
+            Swing leans the in-between clicks late for a looser groove;
+            it applies to 8th and 16th subdivisions.
           </span>
         </span>
         <span className="vp-perf__group">
           <label className="vp-perf__label" htmlFor="vp-perf-bars-per-line">
-            Bars/line
+            Bars/line (bars for each lyric line)
           </label>
           <select
             id="vp-perf-bars-per-line" className="vp-perf__select" value={barsPerLine}
@@ -1280,7 +1323,7 @@ export function PerformanceStrip({
             <option value={4}>4</option>
           </select>
         </span>
-        <span aria-label="Current line" aria-live="polite" style={{ fontWeight: 600, minWidth: 110 }}>
+        <span aria-live="polite" aria-atomic="true" style={{ fontWeight: 600, minWidth: 110 }}>
           {countingIn && metronomeOn
             ? `Count-in ${countInBeat}/${timeSignature.numerator}`
             : linePosition && linePosition.lineIndex >= 0
@@ -1289,14 +1332,29 @@ export function PerformanceStrip({
         </span>
       </div>
 
+      <p className="vp-perf__hint">
+        Count-in gives you one bar of clicks to get ready. Subdivision adds
+        smaller clicks between beats (8ths = 2 per beat, 16ths = 4,
+        triplets = 3). Bars/line tells the line counter how many bars each
+        lyric line takes.
+      </p>
+
       {/* Beat player */}
-      <div className="vp-perf__row" aria-label="Beat player">
+      <h3 className="vp-perf__heading">Beat — your backing track</h3>
+      <p className="vp-perf__hint">
+        Import a beat file to play along with your words. Loop section
+        repeats the part between loop start A and loop end B so you can
+        practise one section; speed slows it down or speeds it up without
+        changing the file.
+      </p>
+      <div className="vp-perf__row" role="group" aria-label="Beat player">
         <input
           ref={fileInputRef}
           className="vp-perf__hidden"
           type="file"
           accept="audio/*"
-          aria-label="Import beat audio file"
+          aria-hidden="true"
+          tabIndex={-1}
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importBeat(file);
@@ -1349,6 +1407,7 @@ export function PerformanceStrip({
         <button
           type="button" className="vp-perf__btn" disabled={!beatName}
           aria-pressed={beatPlaying}
+          aria-label={beatPlaying ? "Pause beat" : "Play beat"}
           onClick={() => {
             const player = getBeatPlayer();
             if (beatPlaying) player.pause();
@@ -1360,33 +1419,37 @@ export function PerformanceStrip({
         </button>
         <button
           type="button" className="vp-perf__btn" disabled={!beatName}
+          aria-label="Stop beat"
           onClick={() => getBeatPlayer().stop()}
         >
           Stop
         </button>
-        <span aria-label="Beat position">
-          {formatTime(beatTime)} / {formatTime(beatDuration)}
+        <span>
+          Position {formatTime(beatTime)} / {formatTime(beatDuration)}
         </span>
       </div>
 
       <canvas
         ref={canvasRef}
         className="vp-perf__canvas"
-        role="img"
-        aria-label={beatName ? `Waveform of ${beatName}. Tap to seek.` : "Beat waveform"}
+        role={beatName ? "button" : "img"}
+        tabIndex={beatName ? 0 : -1}
+        aria-label={beatName ? `Waveform (picture of the sound) of ${beatName}. Tap to jump to that part, or use the arrow keys to jump 5 seconds.` : "Beat waveform (picture of the sound) — import a beat to use it"}
         onClick={seekFromCanvas}
+        onKeyDown={seekFromCanvasKeys}
       />
 
-      <div className="vp-perf__row" aria-label="Beat loop and speed">
+      <div className="vp-perf__row" role="group" aria-label="Beat loop and speed">
         <button
           type="button" className="vp-perf__btn" disabled={!beatName}
           aria-pressed={loopEnabled}
+          aria-label="Loop section — repeat the part between loop start A and loop end B"
           onClick={() => applyLoop(loopStart, loopEnd, !loopEnabled)}
         >
           Loop section
         </button>
         <span className="vp-perf__group">
-          <label className="vp-perf__label" htmlFor="vp-perf-loop-a">A (s)</label>
+          <label className="vp-perf__label" htmlFor="vp-perf-loop-a">Loop start A (seconds)</label>
           <input
             id="vp-perf-loop-a" className="vp-perf__num vp-perf__num--time"
             type="number" min={0} step={0.1} value={loopStartText ?? String(loopStart)}
@@ -1402,17 +1465,18 @@ export function PerformanceStrip({
             onBlur={() => setLoopStartText(null)}
           />
           <button type="button" className="vp-perf__btn" disabled={!beatName}
+            aria-label="Set A here — loop start at the current beat position"
             onClick={() => {
               const value = Math.round(beatTime * 10) / 10;
               setLoopStartText(null);
               setLoopStart(value);
               if (loopEnabled) applyLoop(value, loopEnd, true);
             }}>
-            Set A
+            Set A here
           </button>
         </span>
         <span className="vp-perf__group">
-          <label className="vp-perf__label" htmlFor="vp-perf-loop-b">B (s)</label>
+          <label className="vp-perf__label" htmlFor="vp-perf-loop-b">Loop end B (seconds)</label>
           <input
             id="vp-perf-loop-b" className="vp-perf__num vp-perf__num--time"
             type="number" min={0} step={0.1} value={loopEndText ?? String(loopEnd)}
@@ -1428,18 +1492,19 @@ export function PerformanceStrip({
             onBlur={() => setLoopEndText(null)}
           />
           <button type="button" className="vp-perf__btn" disabled={!beatName}
+            aria-label="Set B here — loop end at the current beat position"
             onClick={() => {
               const value = Math.round(beatTime * 10) / 10;
               setLoopEndText(null);
               setLoopEnd(value);
               if (loopEnabled) applyLoop(loopStart, value, true);
             }}>
-            Set B
+            Set B here
           </button>
         </span>
         <span className="vp-perf__group" style={{ flex: 1, minWidth: 160 }}>
           <label className="vp-perf__label" htmlFor="vp-perf-rate">
-            Speed {rate.toFixed(2)}×
+            Beat speed {rate.toFixed(2)}× (1.00× is normal)
           </label>
           <input
             id="vp-perf-rate" className="vp-perf__slider" type="range"
@@ -1456,7 +1521,15 @@ export function PerformanceStrip({
       </>)}
 
       {/* Recorder + takes */}
-      <div className="vp-perf__row" aria-label="Voice recorder">
+      <h3 className="vp-perf__heading">
+        {voiceNotes ? "Your voice notes" : "Takes — your recorded tries"}
+      </h3>
+      <p className="vp-perf__hint">
+        {voiceNotes
+          ? "Record a spoken note and it stays pinned to this section, ready to play back, rename, export, or delete below."
+          : "Record a take (one recorded try at performing) and it stays pinned to this section with its tempo and key, ready to play back, rename, export, or delete below."}
+      </p>
+      <div className="vp-perf__row" role="group" aria-label="Voice recorder">
         <button
           type="button"
           className={`vp-perf__btn vp-perf__btn--record${recording ? " vp-perf__btn--recording" : ""}`}
@@ -1474,7 +1547,7 @@ export function PerformanceStrip({
         </button>
         {recording ? (
           <>
-            <span aria-live="polite">Recording {formatDurationMs(recordElapsedMs)}</span>
+            <span>Recording {formatDurationMs(recordElapsedMs)}</span>
             <span className="vp-perf__level" aria-hidden="true">
               <span
                 className="vp-perf__level-fill"
@@ -1497,6 +1570,7 @@ export function PerformanceStrip({
         )}
         <button
           type="button" className="vp-perf__btn" aria-pressed={onlyThisSection}
+          aria-label={voiceNotes ? "This section only — show only voice notes pinned to this section" : "This section only — show only takes pinned to this section"}
           onClick={() => setOnlyThisSection((value) => !value)}
         >
           This section only
@@ -1541,10 +1615,10 @@ export function PerformanceStrip({
               <button
                 type="button" className="vp-perf__btn"
                 aria-pressed={playingTakeId === take.id}
-                aria-label={`${playingTakeId === take.id ? "Stop" : "Play"} ${take.name}`}
+                aria-label={`${playingTakeId === take.id ? "Stop" : voiceNotes ? "Play note" : "Play take"} ${take.name}`}
                 onClick={() => void playTake(take)}
               >
-                {playingTakeId === take.id ? "Stop" : "Play"}
+                {playingTakeId === take.id ? "Stop" : voiceNotes ? "Play note" : "Play take"}
               </button>
               {renamingTakeId === take.id ? (
                 <span className="vp-perf__group">
@@ -1560,10 +1634,12 @@ export function PerformanceStrip({
                     }}
                   />
                   <button type="button" className="vp-perf__btn"
+                    aria-label={`Save name for ${take.name}`}
                     onClick={() => void saveRename(take)}>
                     Save name
                   </button>
                   <button type="button" className="vp-perf__btn"
+                    aria-label={`Cancel renaming ${take.name}`}
                     onClick={() => setRenamingTakeId(null)}>
                     Cancel
                   </button>
@@ -1630,10 +1706,10 @@ export function PerformanceStrip({
               </button>
               <button
                 type="button" className="vp-perf__btn"
-                aria-label={`Delete ${take.name}`}
+                aria-label={`${confirmDeleteId === take.id ? "Confirm delete" : "Delete"} ${take.name}`}
                 onClick={() => void deleteTake(take)}
               >
-                {confirmDeleteId === take.id ? "Sure?" : "Delete"}
+                {confirmDeleteId === take.id ? "Delete for sure?" : "Delete"}
               </button>
             </li>
           ))}

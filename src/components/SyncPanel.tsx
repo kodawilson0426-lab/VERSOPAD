@@ -290,7 +290,7 @@ function nativeFetchLike(httpRequest: NativeHttpRequest): FetchLike {
         : {}),
     });
     if (!isRecord(result) || typeof result.status !== "number") {
-      throw new Error("Native HTTP bridge returned a malformed response.");
+      throw new Error("The connection returned an unreadable response from the server.");
     }
     const headers = isRecord(result.headers) ? result.headers : {};
     const headerByLower = new Map<string, string>();
@@ -371,6 +371,25 @@ export async function runSecureStoreReset(
       message: `Secure-store reset didn't finish: ${errorMessage(error)} Saved credentials may already be cleared, so be ready to re-enter them. Your documents are untouched either way.`,
     };
   }
+}
+
+/**
+ * Plain-language failure copy for every sync error path: what
+ * happened, what to do next, and whether the writer's data is safe,
+ * with the underlying detail kept last (it carries the specific
+ * cause — and the secure-store reset detection above reads it).
+ * Callers must only claim the safety their path actually guarantees
+ * (e.g. an interrupted upload may leave an incomplete remote copy).
+ */
+export function syncFailureMessage(
+  headline: string,
+  nextStep: string,
+  safety: string,
+  error: unknown,
+): string {
+  const detail = errorMessage(error).trim();
+  const detailSentence = ` Details: ${detail}${/[.!?]$/.test(detail) ? "" : "."}`;
+  return `${headline} ${nextStep} ${safety}${detailSentence}`;
 }
 
 export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) {
@@ -495,18 +514,25 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       const shared = await shareBundleText(text, filename);
       if (shared) {
         setExportNotice(
-          `Encrypted backup “${filename}” handed to the share sheet (${formatByteSize(text.length)}). Keep several dated backups — and the passphrase somewhere only you can reach. There is no recovery.`,
+          `Encrypted backup file “${filename}” (${formatByteSize(text.length)}) was handed to Android's share sheet — save it wherever you chose there. Keep several dated backups, and keep the passphrase somewhere only you can reach: without it the file can't be opened, and there is no recovery.`,
         );
         setExportPass("");
         setExportConfirm("");
       } else {
         setPendingShare({ filename, text });
         setExportError(
-          "The backup was encrypted, but sharing didn't complete. Tap “Share backup again” — the encrypted file is held in memory only and is lost if you leave this screen.",
+          "Your backup file was encrypted (locked), but sharing didn't finish, so it hasn't been saved anywhere yet. Tap “Share the backup file again” — until then it exists only in memory and is lost if you leave this screen.",
         );
       }
     } catch (error) {
-      setExportError(`Export failed: ${errorMessage(error)}`);
+      setExportError(
+        syncFailureMessage(
+          "Your backup file wasn't created.",
+          "Try exporting again.",
+          "Your library is unchanged and nothing was shared.",
+          error,
+        ),
+      );
     } finally {
       setExportStage(null);
     }
@@ -518,14 +544,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     const shared = await shareBundleText(pendingShare.text, pendingShare.filename);
     setExportStage(null);
     if (shared) {
-      setExportNotice(`Encrypted backup “${pendingShare.filename}” shared.`);
+      setExportNotice(`Encrypted backup file “${pendingShare.filename}” shared — it is saved wherever you sent it, and your passphrase is needed to open it.`);
       setExportError(null);
       setPendingShare(null);
       setExportPass("");
       setExportConfirm("");
     } else {
       setExportError(
-        "Sharing still didn't complete. The encrypted backup is still held in memory — try another destination in the share sheet.",
+        "Sharing still didn't finish, so the encrypted backup file still isn't saved anywhere. Try another destination in the share sheet.",
       );
     }
   }, [pendingShare, exportStage, shareBundleText]);
@@ -678,7 +704,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     }
     if (failures > 0) {
       setApplyError(
-        `Import finished with ${failures} ${pluralize(failures, "failure")}. Applied: ${parts.join(", ")}. Nothing was deleted.`,
+        `Import finished with ${failures} ${pluralize(failures, "failure")}. Applied: ${parts.join(", ")}. Nothing was deleted. Import the same backup again to retry the ones that failed.`,
       );
     } else {
       setApplyNotice(`Import applied: ${parts.join(", ")}.`);
@@ -698,7 +724,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     const doc = privateQueue[0];
     if (!doc || privateBusy) return;
     if (privatePass.length === 0) {
-      setPrivateError("Enter the passphrase this entry was encrypted with.");
+      setPrivateError("Enter the passphrase that locks this private entry.");
       return;
     }
     setPrivateBusy(true);
@@ -731,7 +757,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       await onLibraryChanged();
     } catch (error) {
       if (placeholderId) await deleteDocument(placeholderId).catch(() => false);
-      setPrivateError(errorMessage(error));
+      setPrivateError(
+        syncFailureMessage(
+          "That private entry couldn't be imported.",
+          "Check its passphrase and try again.",
+          "The entry is still waiting below, locked, and your library is unchanged.",
+          error,
+        ),
+      );
     } finally {
       setPrivateBusy(false);
     }
@@ -770,7 +803,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       setImportPass("");
     } catch (error) {
       setImportError(
-        `Couldn't open that file: ${errorMessage(error)} Backups larger than 10 MB can't be picked in this build yet.`,
+        `Couldn't open that file: ${errorMessage(error)} Backups larger than 10 MB can't be picked in this build yet. Nothing was imported and your library is unchanged.`,
       );
     } finally {
       setImportStage(null);
@@ -780,11 +813,11 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   const decryptPicked = useCallback(async () => {
     if (!picked || importStage) return;
     if (importPass.length === 0) {
-      setImportError("Enter the passphrase this backup was encrypted with.");
+      setImportError("Enter the passphrase that locked this backup file.");
       return;
     }
     setImportError(null);
-    setImportStage("Decrypting backup…");
+    setImportStage("Unlocking the backup file…");
     try {
       const bundle = await decryptBundle(picked.text, importPass);
       await openPlan(bundle, `Backup file “${picked.name}”`, undefined, setImportStage);
@@ -792,7 +825,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       setImportPass("");
     } catch (error) {
       // Wrong passphrase / altered backup: one clean error, nothing applied.
-      setImportError(errorMessage(error));
+      setImportError(
+        syncFailureMessage(
+          "That backup file couldn't be unlocked.",
+          "Check the passphrase — it must be the one that locked this file — then try again.",
+          "Nothing was imported and your library is unchanged.",
+          error,
+        ),
+      );
     } finally {
       setImportStage(null);
     }
@@ -832,10 +872,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   }, []);
 
   const davClient = useCallback(async (): Promise<WebDavSyncClient> => {
-    if (!davUrl.trim()) throw new Error("Enter your WebDAV server URL first.");
+    if (!davUrl.trim()) {
+      throw new Error(
+        "Enter your WebDAV server address first, like https://cloud.example.com/remote.php/dav/files/you/.",
+      );
+    }
     if (!davUsername.trim() || !davPassword) {
       throw new Error(
-        "Enter your WebDAV username and password.",
+        "Enter your WebDAV username and password first. They're kept only in this device's secure storage, never in backups.",
       );
     }
     await credentialStoreRef.current.set({
@@ -872,7 +916,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     if (davStage) return;
     setDavError(null);
     setDavNotice(null);
-    setDavStage("Contacting your WebDAV server…");
+    setDavStage("Contacting your server…");
     try {
       const client = await davClient();
       const info = await client.probe();
@@ -880,11 +924,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       persistDavFields();
       setDavNotice(
         info.exists
-          ? `Connected. A backup already exists at ${client.remotePath} (${formatByteSize(info.size)}${info.lastModified ? `, modified ${info.lastModified}` : ""}).`
-          : `Connected. No backup at ${client.remotePath} yet — upload will create it.`,
+          ? `Connected. An encrypted backup is already saved on your server at ${client.remotePath} (${formatByteSize(info.size)}${info.lastModified ? `, last changed ${info.lastModified}` : ""}). Reading it needs your passphrase.`
+          : `Connected. No backup is saved at ${client.remotePath} yet — sending one will create it there, encrypted.`,
       );
     } catch (error) {
-      setDavError(errorMessage(error));
+      setDavError(
+        syncFailureMessage(
+          "Couldn't check your server.",
+          "Check the server address, username, and password, and your connection, then try again.",
+          "Nothing was changed on this device or on the server.",
+          error,
+        ),
+      );
     } finally {
       setDavStage(null);
     }
@@ -895,7 +946,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       if (davStage) return;
       const problem = validateBackupPassphrase(davPass);
       if (problem) {
-        setDavError(problem);
+        setDavError(`${problem} Nothing was sent or changed.`);
         return;
       }
       setDavError(null);
@@ -903,7 +954,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       try {
         const client = await davClient();
         const library = await gatherLibrary(setDavStage);
-        setDavStage("Encrypting and uploading to your server…");
+        setDavStage("Locking (encrypting) and sending to your server…");
         const result = await client.uploadBundle({
           library,
           passphrase: davPass,
@@ -919,17 +970,24 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           });
           setConfirmOverwrite(false);
           setDavNotice(
-            "Upload stopped — nothing was overwritten on either side. Review the conflict below.",
+            "Sending stopped — nothing was overwritten on this device or on the server. Review the two copies below and choose what to keep.",
           );
         } else {
           setDavConflict(null);
           persistDavFields(result.state);
           setDavNotice(
-            `Encrypted backup uploaded to your server (${formatByteSize(result.bundleText.length)}). The server only ever sees ciphertext.`,
+            `Encrypted backup sent to your server (${formatByteSize(result.bundleText.length)}). It was locked with your passphrase on this device first, so your server stores a locked file that needs your passphrase to read.`,
           );
         }
       } catch (error) {
-        setDavError(errorMessage(error));
+        setDavError(
+          syncFailureMessage(
+            "Your backup wasn't sent to your server.",
+            "Check your connection and server details, then send it again.",
+            "Your library on this device is unchanged. If the send was interrupted partway, the copy on the server may be incomplete, so don't rely on it until a send succeeds.",
+            error,
+          ),
+        );
       } finally {
         setDavStage(null);
       }
@@ -941,12 +999,12 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     if (davStage) return;
     const problem = validateBackupPassphrase(davPass);
     if (problem) {
-      setDavError(problem);
+      setDavError(`${problem} Nothing was sent or changed.`);
       return;
     }
     setDavError(null);
     setDavNotice(null);
-    setDavStage("Downloading and decrypting from your server…");
+    setDavStage("Getting the backup from your server and unlocking it…");
     try {
       const client = await davClient();
       const result = await client.downloadBundle({
@@ -956,15 +1014,22 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       persistDavFields();
       await openPlan(
         result.bundle,
-        "WebDAV download",
+        "Backup from your server",
         result.state,
         setDavStage,
       );
       setDavNotice(
-        "Downloaded and decrypted. Review the import below — nothing is applied until you confirm, and sync state is saved only after the merge.",
+        "Got the saved backup and unlocked it here. Review the changes below — nothing on this device changes until you confirm.",
       );
     } catch (error) {
-      setDavError(errorMessage(error));
+      setDavError(
+        syncFailureMessage(
+          "Couldn't get the backup from your server.",
+          "Check your connection, server details, and passphrase, then try again.",
+          "Nothing on this device was changed, and the copy on the server is untouched.",
+          error,
+        ),
+      );
     } finally {
       setDavStage(null);
     }
@@ -974,11 +1039,11 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     if (!davConflict || davStage) return;
     const problem = validateBackupPassphrase(davPass);
     if (problem) {
-      setDavError(problem);
+      setDavError(`${problem} Nothing was sent or changed.`);
       return;
     }
     setDavError(null);
-    setDavStage("Decrypting the server copy for review…");
+    setDavStage("Unlocking the server copy so you can review it…");
     try {
       const bundle = await decryptBundle(davConflict.remoteBundleText, davPass);
       const mergedState: SyncState = {
@@ -998,7 +1063,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         "Keeping both: review the server copy as an import below. Your local library and the server copy are both untouched until you apply.",
       );
     } catch (error) {
-      setDavError(errorMessage(error));
+      setDavError(
+        syncFailureMessage(
+          "Couldn't open the server copy for review.",
+          "Check the passphrase — it must be the one that locked that copy — then try again.",
+          "Both copies are untouched: nothing was overwritten on this device or the server.",
+          error,
+        ),
+      );
     } finally {
       setDavStage(null);
     }
@@ -1016,7 +1088,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       );
     } else {
       setDavError(
-        "Sharing the server copy didn't complete. The conflict is still open below — nothing was overwritten.",
+        "Sharing the server copy didn't complete, so it wasn't saved as a file. Try another destination in the share sheet. The conflict is still open below — nothing was overwritten.",
       );
     }
   }, [davConflict, davStage, shareBundleText]);
@@ -1405,7 +1477,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         displayName: "PocketBase (self-hosted)",
         configured: false,
         connected: false,
-        setupNeeded: errorMessage(error),
+        setupNeeded: `PocketBase setup needs attention before it can sync. ${errorMessage(error)} Fix the server address above and save again. Your library is unchanged.`,
       });
       setPocketBaseAccount(null);
     }
@@ -1446,7 +1518,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       } catch {
         setProviderStatuses(null);
         setProviderLoadError(
-          "Provider adapters couldn't be loaded in this build, so only local config status is shown. Encrypted bundle export and WebDAV still work.",
+          "Cloud sign-in couldn't be loaded in this build, so only your saved setup is shown. Your library is unchanged, and the encrypted backup file and your-own-server sync above still work.",
         );
       }
     },
@@ -1459,25 +1531,39 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   }, [refreshProviderStatuses]);
 
   const saveProviderConfig = useCallback(async () => {
-    writeStorage(
-      PROVIDER_CONFIG_STORAGE_KEY,
-      serializeProviderConfig(providerConfig),
-    );
-    // Secrets go to the Keystore secure store only — never localStorage.
-    const entries: Array<["google-drive" | "dropbox" | "firebase", string]> = [
-      ["google-drive", secretInputs.googleDrive],
-      ["dropbox", secretInputs.dropbox],
-      ["firebase", secretInputs.firebase],
-    ];
-    for (const [id, value] of entries) {
-      if (value.trim()) await saveProviderSecret(id, value);
+    try {
+      writeStorage(
+        PROVIDER_CONFIG_STORAGE_KEY,
+        serializeProviderConfig(providerConfig),
+      );
+      // Secrets go to the Keystore secure store only — never localStorage.
+      const entries: Array<["google-drive" | "dropbox" | "firebase", string]> = [
+        ["google-drive", secretInputs.googleDrive],
+        ["dropbox", secretInputs.dropbox],
+        ["firebase", secretInputs.firebase],
+      ];
+      for (const [id, value] of entries) {
+        if (value.trim()) await saveProviderSecret(id, value);
+      }
+      setSecretInputs({ googleDrive: "", dropbox: "", firebase: "" });
+      setProviderError(null);
+      setProviderNotice(
+        "Cloud setup saved on this device only — nothing was sent anywhere. Any secret keys you entered went into Android's secure storage on this device, never into plain settings or backups.",
+      );
+      await refreshProviderStatuses(providerConfig);
+    } catch (error) {
+      // Partial saves are possible (config first, then each secret),
+      // so say so; the typed secrets stay in their fields for retry.
+      setProviderNotice(null);
+      setProviderError(
+        syncFailureMessage(
+          "Your cloud setup wasn't fully saved.",
+          "Check the setup below and tap Save again — re-enter any secret keys, since some may not have been stored.",
+          "Nothing was sent anywhere and your library is unchanged; settings already saved on this device stay saved.",
+          error,
+        ),
+      );
     }
-    setSecretInputs({ googleDrive: "", dropbox: "", firebase: "" });
-    setProviderError(null);
-    setProviderNotice(
-      "Provider config saved on this device only. Client secrets / API key, if entered, went to the Keystore secure store — never local storage, source code, or git.",
-    );
-    await refreshProviderStatuses(providerConfig);
   }, [providerConfig, secretInputs, refreshProviderStatuses]);
 
   /* OAuth connect: system browser out, deep-link redirect back. */
@@ -1492,11 +1578,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         const start = await provider.connect();
         if (start.kind !== "oauth") {
           throw new Error(
-            "This provider does not use browser sign-in here.",
+            "This service doesn't sign in through the browser here. Use the sign-in fields on its card instead.",
           );
         }
         if (id !== "google-drive" && id !== "dropbox") {
-          throw new Error("Browser sign-in is only for Drive and Dropbox.");
+          throw new Error(
+          "Browser sign-in is only for Google Drive and Dropbox. Use the sign-in fields on this service's card instead.",
+        );
         }
         await savePendingOAuthAttempt({
           providerId: id,
@@ -1517,7 +1605,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           `Sign-in opened in your system browser. Approve access there and you'll be returned to VersoPad — your library stays on this device until you upload.`,
         );
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            "Sign-in didn't start.",
+            "Follow the setup on this service's card, then try again.",
+            "Nothing was synced and your library is unchanged.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1537,7 +1632,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         if (redirect.error) {
           setProviderError(
             redirect.error === "access_denied"
-              ? `${name} sign-in was cancelled in the browser. Nothing was synced.`
+              ? `${name} sign-in was cancelled in the browser. Tap Connect to try again — nothing was synced and your library is unchanged.`
               : `${name} sign-in didn't complete (${redirect.error}). Nothing was synced; tap Connect to try again.`,
           );
           return;
@@ -1572,7 +1667,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         );
         await refreshProviderStatuses(providerConfigRef.current);
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            `${name} sign-in didn't finish.`,
+            "Tap Connect to start sign-in again.",
+            "Nothing was synced and your library is unchanged.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
         handlingRedirectRef.current = false;
@@ -1619,7 +1721,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         );
         await refreshProviderStatuses(providerConfigRef.current);
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            "Disconnecting didn't finish, so you may still appear connected.",
+            "Try disconnecting again.",
+            "Your documents and any backup already uploaded weren't changed.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1631,7 +1740,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     async (id: AnyProviderId) => {
       if (providerBusy) return;
       setProviderError(null);
-      setProviderBusy({ id, stage: "Checking the remote bundle…" });
+      setProviderBusy({ id, stage: "Checking what backup is saved there…" });
       try {
         const provider = await buildAnyProvider(id);
         const info = await provider.probe();
@@ -1639,10 +1748,17 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           ...prev,
           [id]: info.exists
             ? `Remote encrypted bundle: ${formatByteSize(info.size)}${info.modifiedAt ? ` · modified ${info.modifiedAt}` : ""}.`
-            : "No remote bundle yet — upload will create it.",
+            : "No backup saved there yet — sending one will create it there, encrypted.",
         }));
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            "Couldn't check what's saved there.",
+            "Check your connection and that you're still signed in, then try again.",
+            "Nothing was changed on this device or in your account.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1655,7 +1771,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       if (providerBusy) return;
       const problem = validateBackupPassphrase(providerPass);
       if (problem) {
-        setProviderError(problem);
+        setProviderError(`${problem} Nothing was sent or changed.`);
         return;
       }
       setProviderError(null);
@@ -1686,17 +1802,24 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           });
           setConfirmProviderOverwrite(false);
           setProviderNotice(
-            "Upload stopped — nothing was overwritten on either side. Review the conflict below.",
+            "Sending stopped — nothing was overwritten on this device or on the server. Review the two copies below and choose what to keep.",
           );
         } else {
           setProviderConflict(null);
           persistProviderState(id, result.state);
           setProviderNotice(
-            `Encrypted backup uploaded to ${provider.displayName} (${formatByteSize(result.bundleText.length)}). The provider only ever sees ciphertext.`,
+            `Encrypted backup uploaded to ${provider.displayName} (${formatByteSize(result.bundleText.length)}). The provider gets the encrypted file, not your readable words.`,
           );
         }
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            "Your backup wasn't uploaded.",
+            "Check your connection and sign-in, then send it again.",
+            "Your library on this device is unchanged. If the upload was interrupted partway, the copy in your account may be incomplete, so don't rely on it until an upload succeeds.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1716,12 +1839,12 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       if (providerBusy) return;
       const problem = validateBackupPassphrase(providerPass);
       if (problem) {
-        setProviderError(problem);
+        setProviderError(`${problem} Nothing was sent or changed.`);
         return;
       }
       setProviderError(null);
       setProviderNotice(null);
-      setProviderBusy({ id, stage: "Downloading and decrypting…" });
+      setProviderBusy({ id, stage: "Getting the saved backup and unlocking it…" });
       try {
         const provider = await buildAnyProvider(id);
         const result = await provider.downloadBundle({
@@ -1736,10 +1859,17 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           () => persistProviderState(id, result.state),
         );
         setProviderNotice(
-          "Downloaded and decrypted. Review the import below — nothing is applied until you confirm, and sync state is saved only after the merge.",
+          "Got the saved backup and unlocked it here. Review the changes below — nothing on this device changes until you confirm.",
         );
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            "Couldn't get the saved backup.",
+            "Check your connection, sign-in, and passphrase, then try again.",
+            "Nothing on this device was changed, and the saved copy is untouched.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1758,14 +1888,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     if (!providerConflict || providerBusy) return;
     const problem = validateBackupPassphrase(providerPass);
     if (problem) {
-      setProviderError(problem);
+      setProviderError(`${problem} Nothing was sent or changed.`);
       return;
     }
     const conflict = providerConflict;
     setProviderError(null);
     setProviderBusy({
       id: conflict.providerId,
-      stage: "Decrypting the remote copy for review…",
+      stage: "Unlocking the saved copy so you can review it…",
     });
     try {
       const bundle = await decryptBundle(
@@ -1786,10 +1916,17 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       );
       setProviderConflict(null);
       setProviderNotice(
-        "Keeping both: review the remote copy as an import below. Your local library and the remote copy are both untouched until you apply.",
+        "Keeping both: review the saved copy below before anything changes. This device and the saved copy are both untouched until you apply.",
       );
     } catch (error) {
-      setProviderError(errorMessage(error));
+      setProviderError(
+        syncFailureMessage(
+          "Couldn't open the saved copy for review.",
+          "Check the passphrase — it must be the one that locked that copy — then try again.",
+          "Both copies are untouched: nothing was overwritten on this device or in your account.",
+          error,
+        ),
+      );
     } finally {
       setProviderBusy(null);
     }
@@ -1818,7 +1955,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       );
     } else {
       setProviderError(
-        "Sharing the remote copy didn't complete. The conflict is still open below — nothing was overwritten.",
+        "Sharing the saved copy didn't finish, so it wasn't saved as a file. The choice below is still open and nothing was overwritten.",
       );
     }
   }, [providerConflict, providerBusy, shareBundleText]);
@@ -1838,20 +1975,20 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       if (providerBusy) return;
       const email = firebaseEmail.trim();
       if (!email || !firebasePassword) {
-        setProviderError("Enter your Firebase email and password.");
+        setProviderError("Enter your Firebase email and password first — nothing was sent.");
         return;
       }
       const apiKey = await loadProviderSecret("firebase");
       if (!providerConfigRef.current.firebase.storageBucket || !apiKey) {
         setProviderError(
-          "Save your Firebase storage bucket and API key in the config below first (the key goes to the Keystore secure store).",
+          "Save your Firebase storage name (bucket) and API key in the setup below first. The key is kept in Android's secure storage on this device.",
         );
         return;
       }
       const transport = bridgeFetchLike();
       if (!transport) {
         setProviderError(
-          "No network transport is available in this build, so Firebase sign-in can't run here.",
+          "This build can't reach the network for Firebase sign-in, so it can't run here. Your library is unchanged, and the encrypted backup file above still works.",
         );
         return;
       }
@@ -1914,7 +2051,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         );
         await refreshProviderStatuses(providerConfigRef.current);
       } catch (error) {
-        setProviderError(errorMessage(error));
+        setProviderError(
+          syncFailureMessage(
+            mode === "signIn"
+              ? "Firebase sign-in didn't finish."
+              : "Creating your Firebase account didn't finish.",
+            mode === "signIn"
+              ? "Check your email, password, and the Firebase setup below, then try again."
+              : "Check the details below and try again; if the account was already created, use Sign in instead.",
+            "Nothing was synced and your library is unchanged.",
+            error,
+          ),
+        );
       } finally {
         setProviderBusy(null);
       }
@@ -1939,7 +2087,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     try {
       await buildPocketBase(next);
     } catch (error) {
-      setProviderError(errorMessage(error));
+      setProviderError(
+        syncFailureMessage(
+          "That PocketBase server wasn't saved.",
+          "Check the server address and collection name, then save again.",
+          "Your previous saved settings are still in place and your library is unchanged.",
+          error,
+        ),
+      );
       return;
     }
     const saved = parsePocketBaseConfig(
@@ -1965,7 +2120,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     }
     setProviderNotice(
       next.baseUrl
-        ? `PocketBase server saved on this device only.${serverChanged ? " Previous sign-in and sync state were cleared because the server changed." : ""} Sign in with your server account to sync; the server only ever stores the encrypted bundle.`
+        ? `PocketBase server saved on this device only.${serverChanged ? " Previous sign-in and sync state were cleared because the server changed." : ""} Sign in with your server account to sync; the server stores the encrypted bundle, not your readable words.`
         : "PocketBase server URL cleared. Your local library is unchanged.",
     );
     await refreshPocketBaseStatus();
@@ -1974,7 +2129,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   const pocketBaseSignIn = useCallback(async () => {
     if (providerBusy) return;
     if (!pocketBaseEmail.trim() || !pocketBasePassword) {
-      setProviderError("Enter your PocketBase account email and password.");
+      setProviderError("Enter your PocketBase account email and password first — nothing was sent.");
       return;
     }
     setProviderError(null);
@@ -1996,7 +2151,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       );
       await refreshPocketBaseStatus();
     } catch (error) {
-      setProviderError(errorMessage(error));
+      setProviderError(
+        syncFailureMessage(
+          "Sign-in to your PocketBase server didn't finish.",
+          "Check the server address, email, and password, then try again.",
+          "Nothing was synced and your library is unchanged.",
+          error,
+        ),
+      );
     } finally {
       setProviderBusy(null);
     }
@@ -2084,18 +2246,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
     <div
       style={cardStyle}
       className="vp-anim-panel-in"
-      aria-label="Reset secure store"
+      aria-label="Clear saved sign-ins"
     >
-      <h2 style={headingStyle}>Saved credentials unreadable?</h2>
+      <h2 style={headingStyle}>Saved sign-ins can't be read?</h2>
       <p style={hintStyle}>
         {secureStoreResetNeeded
-          ? "This device's secure-store key was invalidated or damaged, so saved sync credentials and tokens can no longer be read. Resetting clears them so you can re-enter them. "
-          : "If saved sync credentials or tokens ever become unreadable (for example after a device security change), resetting the secure store clears them so you can re-enter them. "}
-        It clears only saved credentials/tokens — WebDAV password,
-        Drive/Dropbox/Firebase/PocketBase sessions and secrets. Your
-        documents (including private entries), settings, and sync
-        history are untouched, and nothing is uploaded or deleted on
-        any server.
+          ? "This device's secure-storage key changed or was damaged, so your saved sync passwords and sign-ins can no longer be read. Clearing them lets you enter them again. "
+          : "If saved sync passwords or sign-ins ever become unreadable (for example after a device security change), clearing them here lets you enter them again. "}
+        This clears only saved passwords and sign-ins on this device —
+        your server password and your Drive, Dropbox, Firebase, and
+        PocketBase sign-ins. Your documents (including private
+        entries), settings, and backups are untouched, and nothing is
+        sent to or deleted from any server or cloud account.
       </p>
       {resetError && (
         <p style={errorStyle} role="alert">
@@ -2110,9 +2272,10 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       {resetPhase === "armed" || resetPhase === "resetting" ? (
         <>
           <p style={errorStyle} role="alert">
-            This permanently clears every saved credential and token
-            listed above. You'll need to re-enter passwords and sign in
-            again. Documents stay exactly as they are.
+            This permanently clears every saved password and sign-in
+            listed above, on this device only. You'll need to enter
+            passwords and sign in again. Your documents and backups stay
+            exactly as they are.
           </p>
           <div style={actionsStyle}>
             <button
@@ -2131,7 +2294,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             >
               {resetPhase === "resetting"
                 ? "Resetting…"
-                : "Yes, clear saved credentials"}
+                : "Yes, clear saved sign-ins"}
             </button>
           </div>
         </>
@@ -2146,7 +2309,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               setResetPhase("armed");
             }}
           >
-            Reset secure store…
+            Clear saved sign-ins…
           </button>
         </div>
       )}
@@ -2158,10 +2321,12 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   return (
     <section ref={trapRootRef} aria-label="Backup and sync" style={panelStyle}>
       <p style={hintStyle}>
-        Optional and local-first: your writing stays on this device unless
-        you export an encrypted backup or sync to a server/account you
-        control. Backups are encrypted with your passphrase before they
-        leave — no VersoPad server ever sees your writing.
+        Optional, and your writing stays on this device unless you
+        choose otherwise below. Every backup here is one encrypted
+        (locked) .versopad-backup file: it is locked with your
+        passphrase on this device before it goes anywhere, so wherever
+        you save or send it, that passphrase is needed to open it —
+        anyone who knows it can. There is no VersoPad server.
       </p>
 
       {/* Secure-store recovery surfaces here only on an invalidation
@@ -2170,41 +2335,44 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
       {/* Export */}
       <div style={cardStyle}>
-        <h2 style={headingStyle}>Encrypted backup — export</h2>
+        <h2 style={headingStyle}>Save a backup file (encrypted)</h2>
         <p style={hintStyle}>
-          The whole library (every document type, private entries as stored
-          ciphertext, saved words, pronunciation overrides) in one
-          .versopad-backup file. Share it to a folder, Syncthing, or
-          anywhere — only the passphrase opens it. VersoPad stays out of
-          Android Auto Backup and device transfer on purpose, so this
-          export (or your own sync below) is how your library survives a
-          new phone — export before switching devices.
+          Format: one .versopad-backup file holding your whole library —
+          every document, private entries still locked with their own
+          passphrases, saved words, and pronunciation fixes. Where it
+          goes: wherever you pick in Android's share sheet (a folder, a
+          drive, another app). Encrypted: yes — it is not readable text,
+          and the passphrase below is needed to open it. VersoPad is left out
+          of Android's automatic backup and phone-to-phone transfer on
+          purpose, so this file (or sync below) is how your library
+          survives a new phone — make one before switching devices.
         </p>
         <input
           className="vp-input"
           type="password"
           value={exportPass}
           onChange={(event) => setExportPass(event.target.value)}
-          placeholder="Backup passphrase"
+          placeholder="Passphrase that locks this backup file"
           autoComplete="new-password"
-          aria-label="Backup passphrase"
+          aria-label="Passphrase that locks this backup file"
         />
         <input
           className="vp-input"
           type="password"
           value={exportConfirm}
           onChange={(event) => setExportConfirm(event.target.value)}
-          placeholder="Repeat backup passphrase"
+          placeholder="Repeat that passphrase"
           autoComplete="new-password"
-          aria-label="Repeat backup passphrase"
+          aria-label="Repeat that passphrase"
         />
         <p style={hintStyle}>
           {exportAssessment
             ? `${exportAssessment.label}. ${exportAssessment.hint} `
             : ""}
-          There is no recovery: a forgotten passphrase means the backup
-          can't be opened. Private entries inside still need their own
-          passphrases after import.
+          Keep this passphrase somewhere safe: there is no recovery and
+          no reset — without it, this backup file cannot be opened.
+          Private entries inside still need their own
+          passphrases after you restore.
         </p>
         {exportError && (
           <p style={errorStyle} role="alert">
@@ -2224,7 +2392,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               disabled={exportStage !== null}
               onClick={() => void retryShare()}
             >
-              Share backup again
+              Share the backup file again
             </button>
           )}
           <button
@@ -2233,19 +2401,20 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             disabled={exportStage !== null}
             onClick={() => void runExport()}
           >
-            {exportStage ?? "Export encrypted backup"}
+            {exportStage ?? "Create encrypted backup file…"}
           </button>
         </div>
       </div>
 
       {/* Import */}
       <div style={cardStyle}>
-        <h2 style={headingStyle}>Encrypted backup — import</h2>
+        <h2 style={headingStyle}>Restore from a backup file</h2>
         <p style={hintStyle}>
-          Pick a .versopad-backup file (up to 10 MB in this build), enter
-          its passphrase, then review exactly what would change. Nothing
-          is applied without your confirmation, and documents only on this
-          device are never deleted.
+          Choose a .versopad-backup file you saved earlier (up to 10 MB
+          in this build) and enter the passphrase that locked it. You
+          then review exactly what would change on this device before
+          anything is applied, and documents that exist only here are
+          never deleted.
         </p>
         {importError && (
           <p style={errorStyle} role="alert">
@@ -2255,18 +2424,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         {picked ? (
           <>
             <p style={hintStyle}>
-              “{picked.name}” — backup created{" "}
-              {new Date(picked.header.createdAt).toLocaleString()} (header
-              is unverified until decryption succeeds).
+              “{picked.name}” — the file says it was created{" "}
+              {new Date(picked.header.createdAt).toLocaleString()}. That
+              date isn't checked until your passphrase unlocks the file.
             </p>
             <input
               className="vp-input"
               type="password"
               value={importPass}
               onChange={(event) => setImportPass(event.target.value)}
-              placeholder="Backup passphrase"
+              placeholder="Passphrase that locked this backup"
               autoComplete="current-password"
-              aria-label="Passphrase for this backup"
+              aria-label="Passphrase that locked this backup"
             />
             <div style={actionsStyle}>
               <button
@@ -2287,7 +2456,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={importStage !== null}
                 onClick={() => void decryptPicked()}
               >
-                {importStage ?? "Decrypt & review"}
+                {importStage ?? "Unlock and review changes"}
               </button>
             </div>
           </>
@@ -2299,7 +2468,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               disabled={importStage !== null}
               onClick={() => void pickBackup()}
             >
-              {importStage ?? "Pick backup file"}
+              {importStage ?? "Choose a backup file…"}
             </button>
           </div>
         )}
@@ -2317,13 +2486,15 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         </p>
       )}
       {pendingPlan && (
-        <div style={cardStyle} aria-label="Review import">
-          <h2 style={headingStyle}>Review import — {pendingPlan.sourceLabel}</h2>
+        <div style={cardStyle} aria-label="Review restore changes">
+          <h2 style={headingStyle}>Review changes — {pendingPlan.sourceLabel}</h2>
           <p style={hintStyle}>{summarizeImportPlan(pendingPlan.plan)}</p>
           <p style={hintStyle}>
-            New and changed documents are applied only if checked.
-            Conflicts keep this device's copy unless you choose the backup
-            copy. Documents only on this device are always kept.
+            Nothing changes until you tap “Apply chosen changes” at the
+            bottom. New and changed documents are only brought in if
+            checked. Where both copies changed, this device's copy is
+            kept unless you choose the backup copy. Documents that exist
+            only on this device are always kept.
           </p>
           <ul style={planListStyle}>
             {pendingPlan.plan.entries.map((entry) => (
@@ -2334,7 +2505,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                     : entry.incoming.title || "Untitled"}
                 </span>
                 <span style={planMetaStyle}>
-                  {entry.classification} · {entry.reason}
+                  {entry.classification === "new"
+                    ? "New"
+                    : entry.classification === "changed"
+                      ? "Changed"
+                      : entry.classification === "conflict"
+                        ? "Both copies changed"
+                        : "Unchanged"}{" "}
+                  · {entry.reason}
                   {entry.localUpdatedAt
                     ? ` Local edited ${formatUpdatedAt(entry.localUpdatedAt)}; backup edited ${formatUpdatedAt(entry.incoming.updatedAt)}.`
                     : ""}
@@ -2358,7 +2536,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                     />
                     <span>
                       {entry.classification === "new"
-                        ? "Create on this device"
+                        ? "Add to this device"
                         : "Replace with backup copy"}
                     </span>
                   </label>
@@ -2400,13 +2578,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           </ul>
           {pendingPlan.plan.overrideConflicts.length > 0 && (
             <>
-              <h3 style={subHeadingStyle}>Pronunciation conflicts</h3>
+              <h3 style={subHeadingStyle}>Pronunciation fixes that differ</h3>
               <ul style={planListStyle}>
                 {pendingPlan.plan.overrideConflicts.map((conflict) => (
                   <li key={conflict.word} style={planRowStyle}>
                     <span style={planTitleStyle}>{conflict.word}</span>
                     <span style={planMetaStyle}>
-                      This device: {conflict.local} · Backup: {conflict.incoming}
+                      On this device it sounds like: {conflict.local} · In the backup: {conflict.incoming}
                     </span>
                     <span style={choiceGroupStyle}>
                       <label style={choiceStyle}>
@@ -2479,10 +2657,10 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             {privateQueue.length > 1 ? ` (1 of ${privateQueue.length})` : ""}
           </h2>
           <p style={hintStyle}>
-            This backup contains an encrypted entry. Enter the passphrase
-            it was encrypted with; it will be re-encrypted as a new
-            document and stay locked. Nothing is imported without the
-            passphrase.
+            This backup contains a private entry that is locked with
+            its own passphrase. Enter that passphrase to bring it onto
+            this device; it arrives as a new document and stays locked.
+            Without the passphrase, this entry is not imported.
           </p>
           <input
             className="vp-input"
@@ -2516,7 +2694,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               className="vp-btn vp-btn--primary"
               disabled={privateBusy}
             >
-              {privateBusy ? "Decrypting…" : "Import private entry"}
+              {privateBusy ? "Unlocking…" : "Bring in this private entry"}
             </button>
           </div>
         </form>
@@ -2524,27 +2702,30 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
       {/* WebDAV */}
       <div style={cardStyle}>
-        <h2 style={headingStyle}>WebDAV sync (your own server)</h2>
+        <h2 style={headingStyle}>Sync to your own server (WebDAV)</h2>
         <p style={hintStyle}>
-          Nextcloud / OpenCloud / ownCloud or any WebDAV host. The backup
-          is encrypted on this device before upload — the server only
-          stores ciphertext. HTTPS is required (an app password is
-          recommended for Nextcloud).
+          For Nextcloud, OpenCloud, ownCloud, or any WebDAV server you
+          control. What is sent: the same encrypted .versopad-backup
+          file as above, locked on this device before it leaves — your
+          server stores a locked file that needs your passphrase to read. Where it goes:
+          only the server address you enter below, over HTTPS (required;
+          for Nextcloud, an app password is recommended).
         </p>
         <p style={hintStyle}>
-          Your server password is saved in the device secure store
-          (Android Keystore-encrypted, never in plain text or backups).
-          Server URL, username, and sync state (last sync, remote
-          version) are saved locally.
+          Your server password is saved in Android's secure storage on
+          this device — never as readable text and never inside a
+          backup. The server address, username, and last-sync details
+          are saved on this device only. Your backup passphrase is
+          never sent to the server.
           {lastSyncLabel ? ` Last sync: ${lastSyncLabel}.` : ""}
         </p>
         {!hasNativeTransport && (
           <p style={hintStyle}>
-            This build has no native HTTP bridge yet, so WebDAV uses the
-            WebView's fetch: many servers block that with CORS, and the
-            Android build also needs the INTERNET permission added before
-            network sync can work on device. If connecting fails here,
-            encrypted bundle export/import still works fully offline.
+            Heads-up: this build cannot yet talk to servers the
+            reliable way, so many servers will refuse the connection,
+            and the Android build still needs its network permission
+            before sync can work on a phone. If connecting fails here,
+            the encrypted backup file above still works fully offline.
           </p>
         )}
         <input
@@ -2554,43 +2735,43 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           onChange={(event) => setDavUrl(event.target.value)}
           placeholder="https://cloud.example.com/remote.php/dav/files/you/"
           autoComplete="url"
-          aria-label="WebDAV server URL"
+          aria-label="Your server address (WebDAV URL)"
         />
         <input
           className="vp-input"
           type="text"
           value={davUsername}
           onChange={(event) => setDavUsername(event.target.value)}
-          placeholder="Username"
+          placeholder="Username for your server"
           autoComplete="username"
-          aria-label="WebDAV username"
+          aria-label="Username for your server"
         />
         <input
           className="vp-input"
           type="password"
           value={davPassword}
           onChange={(event) => setDavPassword(event.target.value)}
-          placeholder="Password (kept in the Keystore secure store)"
+          placeholder="Server password (saved securely on this device)"
           autoComplete="current-password"
-          aria-label="WebDAV password"
+          aria-label="Server password"
         />
         <input
           className="vp-input"
           type="text"
           value={davRemotePath}
           onChange={(event) => setDavRemotePath(event.target.value)}
-          placeholder={`Remote path (default ${DEFAULT_REMOTE_PATH})`}
+          placeholder={`File name on your server (default ${DEFAULT_REMOTE_PATH})`}
           autoComplete="off"
-          aria-label="WebDAV remote path"
+          aria-label="Backup file name on your server"
         />
         <input
           className="vp-input"
           type="password"
           value={davPass}
           onChange={(event) => setDavPass(event.target.value)}
-          placeholder="Backup passphrase for upload/download"
+          placeholder="Backup passphrase (locks/unlocks the file; never sent)"
           autoComplete="current-password"
-          aria-label="Backup passphrase for WebDAV sync"
+          aria-label="Backup passphrase for server sync"
         />
         {davError && (
           <p style={errorStyle} role="alert">
@@ -2604,9 +2785,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         )}
         {probeInfo?.exists && (
           <p style={hintStyle}>
-            Remote backup: {formatByteSize(probeInfo.size)}
-            {probeInfo.lastModified ? ` · modified ${probeInfo.lastModified}` : ""}
-            {probeInfo.etag ? ` · version ${probeInfo.etag}` : ""}
+            Backup saved on your server: {formatByteSize(probeInfo.size)},
+            encrypted — reading it needs your passphrase
+            {probeInfo.lastModified ? ` · last changed ${probeInfo.lastModified}` : ""}
           </p>
         )}
         <div style={actionsStyle}>
@@ -2624,7 +2805,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             disabled={davStage !== null}
             onClick={() => void downloadDav()}
           >
-            Download & review
+            Get server copy and review
           </button>
           <button
             type="button"
@@ -2632,13 +2813,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             disabled={davStage !== null}
             onClick={() => void uploadDav(false)}
           >
-            {davStage ?? "Upload encrypted backup"}
+            {davStage ?? "Send encrypted backup to my server"}
           </button>
         </div>
 
         {davConflict && (
-          <div style={conflictStyle} role="alertdialog" aria-label="WebDAV sync conflict">
-            <h3 style={subHeadingStyle}>Sync conflict — both copies kept</h3>
+          <div style={conflictStyle} role="alertdialog" aria-label="Server sync conflict">
+            <h3 style={subHeadingStyle}>Two different copies — both kept for now</h3>
             <p style={hintStyle}>
               {davConflict.reason} The server copy
               {conflictHeader
@@ -2647,9 +2828,10 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               {davConflict.remoteLastModified
                 ? ` (server modified ${davConflict.remoteLastModified})`
                 : ""}
-              . Nothing has been overwritten. Keep both by reviewing the
-              server copy as an import, save it as a file, or explicitly
-              replace it with this device's library.
+              . Nothing has been overwritten anywhere. You can review
+              the server copy and pick what to bring in, save that copy
+              as an encrypted file, or replace it with this device's
+              library.
             </p>
             <div style={actionsStyle}>
               <button
@@ -2658,7 +2840,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={davStage !== null}
                 onClick={() => void reviewRemoteConflict()}
               >
-                Keep both — review server copy
+                Keep both — review the server copy
               </button>
               <button
                 type="button"
@@ -2666,7 +2848,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={davStage !== null}
                 onClick={() => void saveRemoteCopy()}
               >
-                Save server copy as file
+                Save server copy as an encrypted file
               </button>
               <button
                 type="button"
@@ -2684,8 +2866,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 onChange={(event) => setConfirmOverwrite(event.target.checked)}
               />
               <span>
-                I understand replacing the server copy discards that
-                backup version (this device's library is unchanged).
+                I understand this replaces the backup on my server and
+                that older server copy is gone. This device's library
+                does not change.
               </span>
             </label>
             <div style={actionsStyle}>
@@ -2695,7 +2878,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={davStage !== null || !confirmOverwrite}
                 onClick={() => void uploadDav(true)}
               >
-                Replace server copy with mine
+                Replace the server copy with mine
               </button>
             </div>
           </div>
@@ -2704,20 +2887,22 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
       {/* Providers */}
       <div style={cardStyle}>
-        <h2 style={headingStyle}>Cloud providers</h2>
+        <h2 style={headingStyle}>Sync to a cloud account you control</h2>
         <p style={hintStyle}>
-          Optional sync to your own Google Drive, Dropbox, Firebase, or
-          self-hosted PocketBase server — encrypted bundles only, same
-          as WebDAV. Registration is done by
-          you, signed in as you; the exact steps
-          are in docs/REGISTRATION-CLOUD.md. Note: Firebase Cloud
-          Storage now requires Google's pay-as-you-go Blaze plan (a
-          billing account linked, with a no-cost quota in some
-          regions) — it is not on the free Spark plan, so skip
-          Firebase if you do not want billing linked. Drive/Dropbox sign-in opens
-          your system browser and returns here; tokens and secrets live
-          in the Keystore secure store, config on this device only —
-          never in source code or git.
+          Optional: keep the same encrypted .versopad-backup file in
+          your own Google Drive, Dropbox, Firebase project, or
+          self-hosted PocketBase server. It is locked on this device
+          before it is sent, so the cloud account stores a file it
+          needs your passphrase to read, and your passphrase is never sent. You register
+          and sign in as yourself — the exact steps are in
+          docs/REGISTRATION-CLOUD.md. Note: Firebase Cloud Storage now
+          requires Google's pay-as-you-go Blaze plan (a billing account
+          linked, with a no-cost quota in some regions); it is not on
+          the free Spark plan, so skip Firebase if you do not want
+          billing linked. Drive and Dropbox sign-in opens your system
+          browser and returns here. Sign-ins and secret keys are kept
+          in Android's secure storage on this device; the setup below
+          stays on this device only.
         </p>
         {providerLoadError && (
           <p style={errorStyle} role="alert">
@@ -2744,9 +2929,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           type="password"
           value={providerPass}
           onChange={(event) => setProviderPass(event.target.value)}
-          placeholder="Backup passphrase for provider upload/download"
+          placeholder="Backup passphrase (locks/unlocks the file; never sent to the cloud)"
           autoComplete="current-password"
-          aria-label="Backup passphrase for cloud provider sync"
+          aria-label="Backup passphrase for cloud sync"
         />
         {(providerStatuses ??
           fallbackStatuses.map((status) => ({
@@ -2768,10 +2953,10 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               ? `Connected as ${firebaseAccount}`
               : "Connected"
             : status.configured
-              ? "Configured — not connected"
+              ? "Set up — not signed in yet"
               : id === "firebase" && firebaseBucketSaved && !secretSaved.firebase
-                ? "Bucket saved — add your Firebase API key below"
-                : "Setup needed";
+                ? "Storage name saved — add your Firebase API key below"
+                : "Setup needed — not ready yet";
           return (
             <div key={status.id} style={providerCardStyle}>
               <span style={planTitleStyle}>{status.displayName}</span>
@@ -2784,14 +2969,15 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 firebaseBucketSaved &&
                 !secretSaved.firebase && (
                   <p style={hintStyle}>
-                    Your bucket is saved. Firebase sign-in also needs your
-                    project's web API key (Firebase console → Project
-                    settings) — enter it below; it is stored in the
-                    Keystore secure store, never local storage. Per-user
-                    Storage rules still need setting in your project (see
-                    docs/REGISTRATION-CLOUD.md), and Cloud Storage plan
-                    terms should be verified before relying on the free
-                    tier.
+                    Your Firebase storage name (bucket) is saved.
+                    Sign-in also needs your project's web API key
+                    (Firebase console → Project settings) — enter it in
+                    the setup below. It is kept in Android's secure
+                    storage on this device, never in plain settings.
+                    Your project still needs its per-user storage rules
+                    set (see docs/REGISTRATION-CLOUD.md), and check the
+                    Cloud Storage plan terms before relying on any free
+                    amount.
                   </p>
                 )}
               {providerProbeLines[id] && (
@@ -2820,16 +3006,17 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                     aria-label="Firebase password"
                   />
                   <p style={hintStyle}>
-                    Email/password sign-in to your own Firebase project
-                    (enable Email/Password under Authentication). The
-                    session is kept in the Keystore secure store.
+                    Sign in with email and password to your own
+                    Firebase project (turn on Email/Password under
+                    Authentication there first). Your sign-in is kept in
+                    Android's secure storage on this device.
                   </p>
                 </>
               )}
               <div style={actionsStyle}>
                 {!status.configured && (
                   <button type="button" className="vp-btn" disabled>
-                    Connect (setup needed)
+                    Connect (setup needed first)
                   </button>
                 )}
                 {status.configured && !status.connected && id !== "firebase" && (
@@ -2839,7 +3026,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                     disabled={busy}
                     onClick={() => void connectProvider(id)}
                   >
-                    Connect
+                    Connect {status.displayName}
                   </button>
                 )}
                 {status.configured && !status.connected && id === "firebase" && (
@@ -2878,7 +3065,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                       disabled={busy}
                       onClick={() => void probeProvider(id)}
                     >
-                      Check remote
+                      Check what's saved there
                     </button>
                     <button
                       type="button"
@@ -2886,7 +3073,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                       disabled={busy}
                       onClick={() => void downloadProvider(id)}
                     >
-                      Download & review
+                      Get saved copy and review
                     </button>
                     <button
                       type="button"
@@ -2894,7 +3081,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                       disabled={busy}
                       onClick={() => void uploadProvider(id, false)}
                     >
-                      Upload encrypted backup
+                      Send encrypted backup to {status.displayName}
                     </button>
                   </>
                 )}
@@ -2914,8 +3101,8 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 ? `Connected as ${pocketBaseAccount}`
                 : "Connected"
               : pocketBaseStatus?.configured
-                ? "Configured — not connected"
-                : "Setup needed"}
+                ? "Set up — not signed in yet"
+                : "Setup needed — not ready yet"}
           </span>
           {pocketBaseStatus && !pocketBaseStatus.configured && (
             <p style={hintStyle}>{pocketBaseStatus.setupNeeded}</p>
@@ -2946,17 +3133,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 aria-label="PocketBase account password"
               />
               <p style={hintStyle}>
-                Sign-in to your own server only. The session token is kept
-                in the Keystore secure store; the password is never stored.
-                It is a different secret from your backup passphrase above,
-                which never leaves this device.
+                This signs in to your own server only. Your sign-in is
+                kept in Android's secure storage on this device and this
+                password is never stored. It is a different password
+                from your backup passphrase above, which never leaves
+                this device.
               </p>
             </>
           )}
           <div style={actionsStyle}>
             {pocketBaseStatus && !pocketBaseStatus.configured && (
               <button type="button" className="vp-btn" disabled>
-                Connect (setup needed)
+                Connect (setup needed first)
               </button>
             )}
             {pocketBaseStatus?.configured && !pocketBaseStatus.connected && (
@@ -2985,7 +3173,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   disabled={providerBusy !== null}
                   onClick={() => void probeProvider("pocketbase")}
                 >
-                  Check remote
+                  Check what's saved there
                 </button>
                 <button
                   type="button"
@@ -2993,7 +3181,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   disabled={providerBusy !== null}
                   onClick={() => void downloadProvider("pocketbase")}
                 >
-                  Download & review
+                  Get saved copy and review
                 </button>
                 <button
                   type="button"
@@ -3001,13 +3189,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   disabled={providerBusy !== null}
                   onClick={() => void uploadProvider("pocketbase", false)}
                 >
-                  Upload encrypted backup
+                  Send encrypted backup to PocketBase
                 </button>
               </>
             )}
           </div>
           <label style={fieldLabelStyle} htmlFor="vp-pocketbase-url">
-            PocketBase server URL (your own server, HTTPS)
+            Your PocketBase server address (HTTPS)
           </label>
           <input
             id="vp-pocketbase-url"
@@ -3024,7 +3212,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             autoComplete="off"
           />
           <label style={fieldLabelStyle} htmlFor="vp-pocketbase-collection">
-            Bundles collection (leave blank for the default)
+            Storage collection name (leave blank for the default)
           </label>
           <input
             id="vp-pocketbase-collection"
@@ -3041,10 +3229,11 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             autoComplete="off"
           />
           <p style={hintStyle}>
-            Self-hosting steps are in server/README.md (schema in
-            server/schema.md): your server stores one encrypted bundle per
-            account and nothing else — no titles, no text, no passphrase.
-            Changing the server clears the previous sign-in and sync state.
+            Self-hosting steps are in server/README.md (layout in
+            server/schema.md). Your server stores one encrypted backup
+            file per account and nothing else — no titles, no readable
+            text, no passphrase. Changing the server address clears the
+            previous sign-in.
           </p>
           <div style={actionsStyle}>
             <button
@@ -3053,7 +3242,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               disabled={providerBusy !== null}
               onClick={() => void savePocketBaseConfig()}
             >
-              Save PocketBase server
+              Save PocketBase address
             </button>
           </div>
         </div>
@@ -3064,16 +3253,17 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             role="alertdialog"
             aria-label={`${providerConflict.displayName} sync conflict`}
           >
-            <h3 style={subHeadingStyle}>Sync conflict — both copies kept</h3>
+            <h3 style={subHeadingStyle}>Two different copies — both kept for now</h3>
             <p style={hintStyle}>
               {providerConflict.reason} The {providerConflict.displayName}{" "}
               copy
               {providerConflictHeader
                 ? ` was created ${new Date(providerConflictHeader.createdAt).toLocaleString()}`
                 : ""}
-              . Nothing has been overwritten. Keep both by reviewing the
-              remote copy as an import, save it as a file, or explicitly
-              replace it with this device's library.
+              . Nothing has been overwritten anywhere. You can review
+              the saved copy and pick what to bring in, save that copy
+              as an encrypted file, or replace it with this device's
+              library.
             </p>
             <div style={actionsStyle}>
               <button
@@ -3082,7 +3272,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={providerBusy !== null}
                 onClick={() => void reviewProviderConflict()}
               >
-                Keep both — review remote copy
+                Keep both — review the saved copy
               </button>
               <button
                 type="button"
@@ -3090,7 +3280,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 disabled={providerBusy !== null}
                 onClick={() => void saveProviderRemoteCopy()}
               >
-                Save remote copy as file
+                Save saved copy as an encrypted file
               </button>
               <button
                 type="button"
@@ -3110,8 +3300,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 }
               />
               <span>
-                I understand replacing the remote copy discards that backup
-                version (this device's library is unchanged).
+                I understand this replaces the backup saved there and
+                that older copy is gone. This device's library does not
+                change.
               </span>
             </label>
             <div style={actionsStyle}>
@@ -3123,15 +3314,21 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   void uploadProvider(providerConflict.providerId, true)
                 }
               >
-                Replace remote copy with mine
+                Replace the saved copy with mine
               </button>
             </div>
           </div>
         )}
 
-        <h3 style={subHeadingStyle}>Provider config (this device only)</h3>
+        <h3 style={subHeadingStyle}>Cloud setup (saved on this device only)</h3>
+        <p style={hintStyle}>
+          These are the sign-in details from your own Google, Dropbox,
+          or Firebase project. Nothing here is sent anywhere until you
+          tap Connect or Sign in above, and your writing is only ever
+          sent as the encrypted backup file.
+        </p>
         <label style={fieldLabelStyle} htmlFor="vp-drive-client">
-          Google Drive OAuth client ID
+          Google Drive client ID (from your Google Cloud project)
         </label>
         <input
           id="vp-drive-client"
@@ -3147,7 +3344,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-drive-redirect">
-          Google Drive redirect URI
+          Google Drive return address after sign-in (redirect URI)
         </label>
         <input
           id="vp-drive-redirect"
@@ -3166,7 +3363,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-drive-secret">
-          Google Drive client secret (only if your client type requires one)
+          Google Drive client secret (only if your sign-in type requires one)
         </label>
         <input
           id="vp-drive-secret"
@@ -3181,13 +3378,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           placeholder={
             secretSaved.googleDrive
-              ? "Saved in Keystore — enter to replace"
-              : "Usually not needed (PKCE)"
+              ? "Saved securely on this device — type to replace"
+              : "Usually leave blank — sign-in works without it"
           }
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-dropbox-key">
-          Dropbox app key
+          Dropbox app key (from your Dropbox app)
         </label>
         <input
           id="vp-dropbox-key"
@@ -3203,7 +3400,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-dropbox-redirect">
-          Dropbox redirect URI
+          Dropbox return address after sign-in (redirect URI)
         </label>
         <input
           id="vp-dropbox-redirect"
@@ -3219,7 +3416,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-dropbox-secret">
-          Dropbox app secret (PKCE does not need one — leave blank)
+          Dropbox app secret (leave blank — sign-in works without it)
         </label>
         <input
           id="vp-dropbox-secret"
@@ -3234,13 +3431,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           placeholder={
             secretSaved.dropbox
-              ? "Saved in Keystore — enter to replace"
+              ? "Saved securely on this device — type to replace"
               : "Leave blank"
           }
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-firebase-bucket">
-          Firebase storage bucket
+          Firebase storage name (bucket)
         </label>
         <input
           id="vp-firebase-bucket"
@@ -3257,7 +3454,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="off"
         />
         <label style={fieldLabelStyle} htmlFor="vp-firebase-apikey">
-          Firebase web API key
+          Firebase web API key (from your project settings)
         </label>
         <input
           id="vp-firebase-apikey"
@@ -3272,17 +3469,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           placeholder={
             secretSaved.firebase
-              ? "Saved in Keystore — enter to replace"
+              ? "Saved securely on this device — type to replace"
               : "From Firebase project settings"
           }
           autoComplete="off"
         />
         <p style={hintStyle}>
-          Client IDs, redirect URIs, and the bucket persist on this device
-          only. Client secrets and the Firebase API key, if entered, go to
-          the Keystore secure store when you save — never local storage. A
-          secret shipped inside an APK would not be secret, so prefer
-          client types that need none (PKCE).
+          Client IDs, return addresses, and the storage name are saved
+          on this device only. Secret keys and the Firebase API key, if
+          you enter them, go into Android's secure storage when you
+          save — never into plain settings or backups. Prefer sign-in
+          types that need no secret at all, and leave those fields
+          blank.
         </p>
         <div style={actionsStyle}>
           <button
@@ -3290,7 +3488,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             className="vp-btn vp-btn--primary"
             onClick={() => void saveProviderConfig()}
           >
-            Save provider config
+            Save cloud setup
           </button>
         </div>
       </div>
@@ -3300,7 +3498,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       {!secureStoreResetSurfaced && (
         <details>
           <summary style={advancedSummaryStyle}>
-            Advanced — saved credentials
+            Advanced — saved sign-ins and passwords
           </summary>
           <div style={{ marginTop: 10 }}>{secureStoreResetCard}</div>
         </details>
@@ -3319,9 +3517,10 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
  * phones (320-412px), capped and centered on tablets/foldables
  * (800px+) and landscape — no fixed widths anywhere, actions wrap,
  * inputs are width:100% with border-box, text is rem-based (scales
- * with system font size), long URLs/paths wrap anywhere, and every
- * tappable target is >= 44px (vp-btn/vp-input min-height token,
- * choice labels below). Verified by static layout audit at
+ * with system font size; body copy >= 0.9rem), long URLs/paths wrap
+ * anywhere, and every tappable target is >= 48dp (panel raises the
+ * --vp-touch-target token vp-btn/vp-input size from; choice labels
+ * and the Advanced summary are 48px below). Verified by static layout audit at
  * 320x568 / 360x640 / 412x915 / 800x1280 / 915x412 landscape in
  * docs/lanes/G7-cloud-verify.md; on-device visual check is Jane's. */
 
@@ -3331,6 +3530,11 @@ const panelStyle: CSSProperties = {
   gap: 16,
   width: "100%",
   minWidth: 0,
+  // 48dp minimum touch targets in this panel: vp-btn/vp-input size
+  // from --vp-touch-target, so raising the token here (inherited by
+  // every button/input below) lifts them all without touching the
+  // shared stylesheet or any behavior.
+  ["--vp-touch-target" as string]: "max(48px, 3rem)",
 };
 
 const cardStyle: CSSProperties = {
@@ -3346,20 +3550,22 @@ const cardStyle: CSSProperties = {
 
 const headingStyle: CSSProperties = {
   margin: 0,
-  fontSize: "1.05rem",
+  fontSize: "1.125rem",
+  lineHeight: 1.35,
   color: "var(--vp-color-text, #eceef4)",
 };
 
 const subHeadingStyle: CSSProperties = {
   margin: 0,
-  fontSize: "0.95rem",
+  fontSize: "1rem",
+  lineHeight: 1.4,
   color: "var(--vp-color-accent, #e8b34b)",
 };
 
 const hintStyle: CSSProperties = {
   margin: 0,
-  fontSize: "0.85rem",
-  lineHeight: 1.45,
+  fontSize: "0.9375rem",
+  lineHeight: 1.55,
   color: "var(--vp-color-muted, #9ba1b1)",
   // Setup text contains long unbroken URLs/paths; never clip them
   // on a 320px phone or at large font scales.
@@ -3368,14 +3574,16 @@ const hintStyle: CSSProperties = {
 
 const errorStyle: CSSProperties = {
   margin: 0,
-  fontSize: "0.9rem",
+  fontSize: "0.9375rem",
+  lineHeight: 1.5,
   color: "var(--vp-color-danger, #f0716b)",
   overflowWrap: "anywhere",
 };
 
 const noticeStyle: CSSProperties = {
   margin: 0,
-  fontSize: "0.9rem",
+  fontSize: "0.9375rem",
+  lineHeight: 1.5,
   color: "var(--vp-color-accent, #e8b34b)",
   overflowWrap: "anywhere",
 };
@@ -3411,13 +3619,16 @@ const planRowStyle: CSSProperties = {
 };
 
 const planTitleStyle: CSSProperties = {
+  fontSize: "1rem",
+  lineHeight: 1.4,
   fontWeight: 600,
   color: "var(--vp-color-text, #eceef4)",
   overflowWrap: "anywhere",
 };
 
 const planMetaStyle: CSSProperties = {
-  fontSize: "0.82rem",
+  fontSize: "0.9rem",
+  lineHeight: 1.5,
   color: "var(--vp-color-muted, #9ba1b1)",
   overflowWrap: "anywhere",
 };
@@ -3426,11 +3637,12 @@ const choiceStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 8,
-  // The label is the tap target for the 22px checkbox/radio inside
-  // it; keep the whole row at the 44px minimum on every device.
-  minHeight: 44,
-  paddingBlock: 4,
-  fontSize: "0.9rem",
+  // The label is the tap target for the checkbox/radio inside it;
+  // keep the whole row at the 48dp minimum on every device.
+  minHeight: 48,
+  paddingBlock: 6,
+  fontSize: "1rem",
+  lineHeight: 1.45,
   color: "var(--vp-color-text, #eceef4)",
   cursor: "pointer",
   overflowWrap: "anywhere",
@@ -3465,16 +3677,17 @@ const providerCardStyle: CSSProperties = {
 const advancedSummaryStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
-  minHeight: 44,
-  paddingBlock: 4,
-  fontSize: "0.9rem",
+  minHeight: 48,
+  paddingBlock: 6,
+  fontSize: "1rem",
   fontWeight: 600,
-  color: "var(--vp-color-muted, #9ba1b1)",
+  color: "var(--vp-color-text, #eceef4)",
   cursor: "pointer",
 };
 
 const fieldLabelStyle: CSSProperties = {
-  fontSize: "0.85rem",
+  fontSize: "0.9375rem",
+  lineHeight: 1.45,
   fontWeight: 600,
   color: "var(--vp-color-text, #eceef4)",
 };
