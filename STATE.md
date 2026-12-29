@@ -1,7 +1,255 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28 ~19:15 EST (1.2.0 final checkpoint built; pushes
-QUEUED for Jane approval; Jane device verdict pending).
+Updated: 2026-12-28 ~22:50 EST (overnight M10-M15 session; 1.3.0 built,
+push QUEUED for Jane approval; APK deliveries 03:00 + 05:00 EST).
+
+## 4.5.0 overnight wave 33 FINAL (~04:20 EST, push queued)
+- Wired wave-32 sections (chiasmus/quest/home/animal/breakdown/
+  body-word); docs to 4.5.0 final. Overnight session complete:
+  waves 1-33, 1.3.0 -> 4.5.0 on top of 1.2.1 focus/camera fix.
+- releases/VersoPad-4.5.0-debug.apk 16,133,266 B sha256
+  a8147083d9ce0f530d14b7365bb1e614ab00850acbcb1f90fe45ec1b599beb30
+  versionCode 46, verify-apk 8/8, vitest 7189 excl benchmarks
+  (benchmarks pass isolated: dictionary p95 6.06ms, meaning
+  p95 17.55ms), tsc clean, C++ host 121/121, Python 61/61,
+  R8 unsigned release builds (10,016,349 B, unsigned).
+
+## 4.4.0 overnight wave 32 (~04:10 EST, push queued)
+- Wired wave-31 sections (anaphora/comedy/social/vehicle/build/
+  place-word); chiasmus/quest/home/animal/breakdown/body models;
+  docs to 4.3.0.
+- releases/VersoPad-4.4.0-debug.apk 15,985,730 B sha256
+  7b5e31b377b38e2579f68a277f6c7d938910ae9bedafe0979ecb97c4b8bf2488
+  versionCode 45, verify-apk 8/8, vitest 7189 excl benchmarks.
+
+## 4.3.0 overnight wave 31 (~03:58 EST, push queued)
+- Wired wave-30 sections; anaphora/comedy/social/vehicle/build/
+  place-word models; docs to 4.2.0. CA rotated, truststore refreshed.
+- releases/VersoPad-4.3.0-debug.apk 15,849,686 B sha256
+  d64f1a9014e58888ee3fd15b2271caf46a11810db1dd3a0e55d8f447017ecc3c
+  versionCode 44, verify-apk 8/8, vitest 6941 excl benchmarks.
+
+## 4.2.0 overnight wave 30 (~03:38 EST, push queued)
+- Wired wave-29 sections; apostrophe/horror/work/prop/drop/time
+  models; docs to 4.1.0.
+- releases/VersoPad-4.2.0-debug.apk 15,700,814 B sha256
+  7818560e66052c4b1518a7849f4eb3fe9011c27a74a07cb55817d33a39e87108
+  versionCode 43, verify-apk 8/8, vitest 6709 excl benchmarks.
+
+## 4.1.0 overnight wave 29 (~03:27 EST, push queued)
+- Wired wave-28 sections; simile/romance/movement/costume/
+  postchorus/color models; docs to 4.0.0.
+- releases/VersoPad-4.1.0-debug.apk 15,568,686 B sha256
+  0a247e48d2199788d45d87c750623ccfa44c8bf9a5f512e375854a558fb59c52
+  versionCode 42, verify-apk 8/8, vitest 6478 excl benchmarks.
+
+## 4.0.0 overnight wave 28 (~03:18 EST, push queued)
+- Wired wave-27 sections; personification/mystery/food/lighting/
+  prechorus/number models; docs to 3.9.0; private-copy example fixed.
+- releases/VersoPad-4.0.0-debug.apk 15,443,926 B sha256
+  065bee1d3d878101d1570522a2866bb7b7c749ac7c285d067aa49bdd62552f7f
+  versionCode 41, verify-apk 8/8, vitest 6256 excl benchmarks.
+
+## 3.9.0 overnight wave 27 (~03:07 EST, push queued)
+- Wired wave-26 sections; euphemism/backstory/sleep/sound/verse/
+  abbreviation models; docs to 3.8.0.
+- releases/VersoPad-3.9.0-debug.apk 15,309,774 B sha256
+  2196c1a1c49423e888ebb376e41ebb93223c0eb841a00f0a3a0a84b40a822004
+  versionCode 40, verify-apk 8/8, vitest 6027 excl benchmarks.
+
+## 3.8.0 overnight wave 26 (~02:58 EST, push queued)
+- Wired wave-25 sections (irony/opening-story/people/montage/outro/blend);
+  hyperbole/climax/weather/camera/chorus/prefix models; docs to 3.7.0.
+- releases/VersoPad-3.8.0-debug.apk 15,184,002 B sha256
+  804177eda025feef4092853755ea9d5f8215dc5f9e88074929907dd70d88a6e0
+  versionCode 39, verify-apk 8/8, vitest 5816 excl benchmarks.
+
+## 3.7.0 overnight wave 25 (~02:50 EST, push queued) — 3AM DELIVERY
+- Wired wave-24 sections; irony/opening-story/people/montage/outro/
+  blend models.
+- releases/VersoPad-3.7.0-debug.apk 15,061,438 B sha256
+  bdebbfafce68cfd7b9d58ad78d4f54e4e93f6aa81b81ff396bd040009d0e6963
+  versionCode 38, verify-apk 8/8, vitest 5586 excl benchmarks.
+
+## 3.6.0 overnight wave 24 (~02:35 EST, push queued)
+- Wired wave-23 sections; paradox/reveal/place/transition/intro/
+  compound/sync-health models.
+- versionCode 37, verify-apk 8/8, vitest 5378 excl benchmarks.
+
+## 3.5.0 overnight wave 23 (~02:25 EST, push queued) — 3AM DELIVERY
+- Wired wave-22 sections; allusion/ending/energy-journal/opening/
+  bridge/root models.
+- releases/VersoPad-3.5.0-debug.apk 14,842,422 B sha256
+  d388d869ec17ffbedf74893ec6a3b21134e7a9ed67ca8e37a32926ad9a2aaa30
+  versionCode 36, verify-apk 8/8, vitest 5119 excl benchmarks.
+
+## 3.4.0 overnight wave 22 (~02:15 EST, push queued)
+- Wired wave-21 sections; symbol/timeline-story/season/location/
+  tempo/suffix/privacy-health models.
+- versionCode 35, verify-apk 8/8, vitest 4939 excl benchmarks.
+
+## 3.3.0 overnight wave 21 (~02:05 EST, push queued)
+- Wired wave-20 sections; motif/subplot/ritual/action/groove models
+  (prefix lane still in flight, lands next wave).
+- releases/VersoPad-3.3.0-debug.apk 14,653,606 B sha256
+  2f5f2697317ce9c392eaf18c83645866ab18508e89f04f13660c2674ac54fda4
+  versionCode 34, verify-apk 8/8, vitest 4695 excl benchmarks.
+
+## 3.2.0 overnight wave 20 (~01:50 EST, push queued)
+- Wired wave-19 sections; lexicon 1300; refrain/foreshadow/timeline/
+  ensemble/delivery/homophone models. CA rotated, truststore refreshed.
+- releases/VersoPad-3.2.0-debug.apk 14,535,578 B sha256
+  21d1ec4c4253e15e294a1e9549d25acd87c5680ec89da2db031010c3253257aa
+  versionCode 33, verify-apk 8/8, vitest 4524 excl benchmarks.
+
+## 3.1.0 overnight wave 19 (~01:40 EST, push queued)
+- Wired wave-18 sections; cadence/setting/goal/beat/flow/antonym/
+  session-health models.
+- versionCode 32, verify-apk 8/8, vitest 4338 excl benchmarks.
+
+## 3.0.0 overnight wave 18 (~01:30 EST, push queued)
+- Wired wave-17 sections; tone/conflict/dream/subtext/energy/
+  synonym models. 3am delivery candidate.
+- releases/VersoPad-3.0.0-debug.apk 14,310,190 B sha256
+  a5dbaaf3d192375be839a94fd0f1231666dc9de49bc508231d65bbb132f0f744
+  versionCode 31, verify-apk 8/8, vitest 4094 excl benchmarks.
+
+## 2.9.0 overnight wave 17 (~01:20 EST, push queued)
+- Wired wave-16 sections; voice/character/memory/revision/hook/
+  idiom/search-health models.
+- versionCode 30, verify-apk 8/8, vitest 3909 excl benchmarks.
+
+## 2.8.0 overnight wave 16 (~01:10 EST, push queued)
+- Wired wave-15 sections; imagery/arc/format/letter/structure/
+  etymology/export-health models.
+- versionCode 29, verify-apk 8/8, vitest 3669 excl benchmarks.
+
+## 2.7.0 overnight wave 15 (~01:05 EST, push queued)
+- Wired wave-14 sections; lexicon 1050, strata +300, narrative/
+  world/rhythm/gratitude models; library CSS out of JS (entry 308k,
+  CSS budget reallocated +5k, total initial down).
+- versionCode 28, verify-apk 8/8, vitest 3429 excl benchmarks.
+
+## 2.6.0 overnight wave 14 (~00:57 EST, push queued)
+- Wired wave-13 sections; sound/theme/reflection/production/melody/
+  collocation/focus depth models.
+- versionCode 27, verify-apk 8/8, vitest 3305 excl benchmarks.
+
+## 2.5.0 overnight wave 13 (~00:45 EST, push queued)
+- Depth sections wired; metaphor/pacing/coverage/habit/voicing/
+  backup-health/register models; Library labels inlined (entry 310k).
+- releases/VersoPad-2.5.0-debug.apk 13,834,273 B sha256
+  34fff3cb9d6ccae57494a06856083544769414b4093f8adacd8f2963bcd1d9e7
+  versionCode 26, verify-apk 8/8, vitest 3072 excl benchmarks.
+
+## 2.4.0 overnight wave 12 (~00:40 EST, push queued)
+- Readability: Board/Screenplay/Performance/WordLab 48dp + labels;
+  prosody/dialogue/mood/reading/word-family depth models.
+- versionCode 25, verify-apk 8/8, vitest 2869 excl benchmarks.
+
+## 2.3.0 overnight wave 11 (~00:28 EST, push queued)
+- Snapshot/fingerprint/prompts in ToolsHub, compile preset picker,
+  lexicon 800, genre +40, lenses +12, harmony +20, forms +15,
+  rhetoric +15, fountain import lazy split (initial JS 560k).
+- releases/VersoPad-2.3.0-debug.apk 13,784,495 B sha256
+  d5948c02e8777ee5abc33325e6de2a186a7d6067f475f054e96b773f689ab551
+  versionCode 24, verify-apk 8/8, vitest 2713 excl benchmarks.
+
+## 2.2.0 overnight wave 10 (~00:22 EST, push queued)
+- Meaning search/scheme/beat-grid in ToolsHub, a11y settings UI,
+  snapshot diff, presence, print layout, strata +300, rehearsal
+  score, user guide.
+- versionCode 23, verify-apk 8/8, vitest 2669 excl. 2 benchmarks
+  (pass isolated), tsc clean. APK sha256 in release listing.
+
+## 2.1.0 overnight wave 9 (~00:12 EST, push queued)
+- ToolsHub goals/themes/shortcuts, Settings plugins, meaning search
+  (p95 16ms @30k after posting cap), rhyme scheme, beat grid, voice
+  fingerprints, journal prompts, a11y settings model.
+- releases/VersoPad-2.1.0-debug.apk sha256 recorded in git log msg;
+  versionCode 22, verify-apk 8/8, vitest 2575 (benchmark flaky under
+  parallel load, passes isolated), tsc clean.
+
+## 2.0.0 overnight wave 8 (~00:00 EST, push queued)
+- ToolsHub Depth tab (16 tabs), Library "Search all pieces" wired,
+  barrels, dictation/stylus/compile-presets/plugin-manager models,
+  lazy Binder/Inbox/JournalHome (entry 302k).
+- releases/VersoPad-2.0.0-debug.apk 13,645,102 B sha256
+  b5f05540ffe81d26a3030d884139e2e20d0f300e4b280ec8be5d837ec12e9fef
+  versionCode 21, verify-apk 8/8, vitest 2407/2407, tsc clean.
+
+## 1.9.0 overnight wave 7 (~23:55 EST, push queued)
+- Global search panel, lexicon 520 entries, screenplay/novel/poem/
+  journal/rap depth analyzers, cloud error copy, scrim token.
+- releases/VersoPad-1.9.0-debug.apk 13,603,375 B sha256
+  712ce8033b2bf4f75ceb3c734006c352de79e4518906c1943545e60840aaee74
+  versionCode 20, verify-apk 8/8, vitest 2257/2257, tsc clean.
+  Note: egress CA rotated again, truststore refreshed.
+
+## 1.8.0 overnight wave 6 (~23:40 EST, push queued)
+- ToolsHub harmony/rhetoric/continuity; importers, goals, themes,
+  shortcuts, backup drill, golden vectors, listing/privacy drafts.
+- releases/VersoPad-1.8.0-debug.apk 13,590,067 B sha256
+  fbcd822843456b4da83d17fdcb6ff70b68fea317d4c0d8665e55b951aabfd312
+  versionCode 19, verify-apk 8/8, vitest 2121/2121, tsc clean.
+
+## 1.7.0 overnight wave 5 (~23:30 EST, push queued)
+- ToolsHub layers/flow/scene/tension; harmony, rhetoric, continuity
+  analyzers; private-copy audit; perf budgets; test notes draft.
+- releases/VersoPad-1.7.0-debug.apk 13,559,096 B sha256
+  1114f27380d2b7e202b61aa0582e01f9d9d5ac0eb36c8ee623d94d0ea6f92272
+  versionCode 18, verify-apk 8/8, vitest 1983/1983, tsc clean.
+
+## 1.6.0 overnight wave 4 (~23:20 EST, push queued)
+- FDX export, global search, strata lens, flow analyzer, a11y audit
+  suite; command palette/history/presentation readability; lazy
+  ToolsHub/Help/Settings/Palette (perf budgets held).
+- releases/VersoPad-1.6.0-debug.apk 13,508,384 B sha256
+  3278755485bd4e2cfc364364ba336293036dfda610b678a2cfef0978655e434d
+  versionCode 17, verify-apk 8/8, vitest 1848/1848, tsc clean.
+
+## 1.5.0 overnight wave 3 (~23:10 EST, push queued)
+- ToolsHub genre/dictionary-definitions/rehearsal; scene/voice/
+  performance model; tension arc + motif tracker; dataset compiler
+  (license lanes/provenance); bias/license gates; Reader/Journal/
+  Help readability+content.
+- releases/VersoPad-1.5.0-debug.apk 13,500,272 B sha256
+  ec691bc3eb727c92b76fc7049017902c1b6ab8b6d2bcfaa599ecddcb9b3bcf73
+  versionCode 16, verify-apk 8/8, vitest 1713/1713, tsc clean.
+
+## 1.4.0 overnight wave 2 (~23:00 EST, push queued)
+- Genre packs all workspaces, original starter lexicon, haptics/
+  motion system, rehearsal mode; readability pass board/screenplay,
+  export/cloud, music, Word Lab/flow (48dp standard).
+- releases/VersoPad-1.4.0-debug.apk 13,436,592 B sha256
+  427ff503f90310a4254dd1b15c58e972c206e3a510f694abb482970ddef584b9
+  versionCode 15, verify-apk 8/8, vitest 1633/1633, tsc clean.
+
+## 1.3.0 overnight wave 1 (~22:50 EST, push queued)
+- Detailed plan docs/PLAN-M10-M15-DETAILED.md (38,447 words).
+- M10 foundation (integrity/migrations/resumption), M11 rhyme color
+  engine + dictionary quick-search + knowledge engine/lenses,
+  M12 story engine, M13 poem forms/journal depth, M14 readability
+  audit/labels + declarative plugin manifest, M15 readiness doc.
+- Readable Tools hub wired into Canvas (labeled Tools button);
+  Library/Settings/Help readability pass (48dp targets).
+- releases/VersoPad-1.3.0-debug.apk 13,432,252 B sha256
+  fee84c634b45180db952a47bef83255b088cd4bc442a7530d63306a060f6aaab
+  versionCode 14, verify-apk 8/8, vitest 1514/1514, tsc clean.
+
+## 1.2.1 device bug fix (~22:31 EST, push queued)
+- Jane tested 1.2.0: Pure Focus "forces itself open"; no camera
+  tracking on typing spot. Fixed: chrome auto-hide gated to
+  stage-light Focus Mode only (was hiding all controls 1.2s after
+  typing in normal canvas and after Pure Focus exit); shared
+  editor cursor camera (band normal / typewriter Pure Focus,
+  keyboard-resize re-track). Reader audited, unaffected.
+- releases/VersoPad-1.2.1-debug.apk 13,358,440 B sha256
+  818113b80fd3f2c8636f1f44923db20f62f250b61bdff49231b97d3455f6706d
+  versionCode 13, verify-apk 8/8, vitest 1208/1208, tsc clean.
+  Installs over 1.2.0, no data changes.
+- Note: egress CA rotated again; truststore-jdk21.jks refreshed
+  (backup .bak-20261228) before Gradle would build.
 
 ## 1.2.0 final checkpoint (~19:15 EST, push queued)
 - releases/VersoPad-1.2.0-debug.apk 13,358,301 B sha256

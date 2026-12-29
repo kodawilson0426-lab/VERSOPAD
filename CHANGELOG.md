@@ -3,6 +3,164 @@
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
+## [4.5.0] — Overnight wave 33 final (queued) — 2026-12-29 ~04:20 EST
+
+> Wired sections; overnight M10-M15 session complete.
+
+## [4.4.0] — Overnight wave 32 (queued) — 2026-12-29 ~04:10 EST
+
+> Six depth models, wired sections.
+
+## [4.3.0] — Overnight wave 31 (queued) — 2026-12-29 ~03:58 EST
+
+> Six depth models, wired sections.
+
+## [4.2.0] — Overnight wave 30 (queued) — 2026-12-29 ~03:38 EST
+
+> Six depth models, wired sections.
+
+## [4.1.0] — Overnight wave 29 (queued) — 2026-12-29 ~03:27 EST
+
+> Six depth models, wired sections.
+
+## [4.0.0] — Overnight wave 28 (queued) — 2026-12-29 ~03:18 EST
+
+> Six depth models, wired sections.
+
+## [3.9.0] — Overnight wave 27 (queued) — 2026-12-29 ~03:07 EST
+
+> Six depth models, wired sections.
+
+## [3.8.0] — Overnight wave 26 (queued) — 2026-12-29 ~02:58 EST
+
+> Six depth models, wired sections.
+
+## [3.7.0] — Overnight wave 25 (queued) — 2026-12-29 ~02:50 EST
+
+> Six depth models, wired sections. 3am delivery build.
+
+## [3.6.0] — Overnight wave 24 (queued) — 2026-12-29 ~02:35 EST
+
+> Seven depth models, wired sections.
+
+## [3.5.0] — Overnight wave 23 (queued) — 2026-12-29 ~02:25 EST
+
+> Six depth models, wired sections. 3am delivery build.
+
+## [3.4.0] — Overnight wave 22 (queued) — 2026-12-29 ~02:15 EST
+
+> Seven depth models, wired sections.
+
+## [3.3.0] — Overnight wave 21 (queued) — 2026-12-29 ~02:05 EST
+
+> Five depth models, wired sections.
+
+## [3.2.0] — Overnight wave 20 (queued) — 2026-12-29 ~01:50 EST
+
+> Lexicon 1300, six depth models, wired sections.
+
+## [3.1.0] — Overnight wave 19 (queued) — 2026-12-29 ~01:40 EST
+
+> Seven depth models, wired sections.
+
+## [3.0.0] — Overnight wave 18 (queued) — 2026-12-29 ~01:30 EST
+
+> Six depth models, wired sections. 3am delivery candidate.
+
+## [2.9.0] — Overnight wave 17 (queued) — 2026-12-29 ~01:20 EST
+
+> Seven depth models, wired sections.
+
+## [2.8.0] — Overnight wave 16 (queued) — 2026-12-29 ~01:10 EST
+
+> Seven depth models, wired sections.
+
+## [2.7.0] — Overnight wave 15 (queued) — 2026-12-29 ~01:05 EST
+
+> Data growth, depth models, CSS split.
+
+## [2.6.0] — Overnight wave 14 (queued) — 2026-12-29 ~00:57 EST
+
+> Seven more depth models, wired sections.
+
+## [2.5.0] — Overnight wave 13 (queued) — 2026-12-29 ~00:45 EST
+
+> Seven depth models, wired sections, entry trim.
+
+## [2.4.0] — Overnight wave 12 (queued) — 2026-12-29 ~00:40 EST
+
+> Readability surfaces + five depth models.
+
+## [2.3.0] — Overnight wave 11 (queued) — 2026-12-29 ~00:28 EST
+
+> Data expansions across engine, preset picker, lazy fountain.
+
+## [2.2.0] — Overnight wave 10 (queued) — 2026-12-29 ~00:22 EST
+
+> Wired meaning search, a11y UI, strata expansion, user guide.
+
+## [2.1.0] — Overnight wave 9 (queued) — 2026-12-29 ~00:12 EST
+
+> Meaning search, scheme, beat grid, fingerprints, prompts, a11y.
+
+## [2.0.0] — Overnight wave 8 (queued) — 2026-12-29 ~00:00 EST
+
+> Depth tab, global search wired, new foundation models.
+
+## [1.9.0] — Overnight wave 7 (queued) — 2026-12-28 ~23:55 EST
+
+> Depth analyzers all workspaces, lexicon 520, global search panel.
+
+## [1.8.0] — Overnight wave 6 (queued) — 2026-12-28 ~23:40 EST
+
+> Importers, goals, themes, shortcuts, backup drill, ToolsHub depth.
+
+## [1.7.0] — Overnight wave 5 (queued) — 2026-12-28 ~23:30 EST
+
+> Harmony/rhetoric/continuity, ToolsHub depth, private-copy audit.
+
+## [1.6.0] — Overnight wave 4 (queued) — 2026-12-28 ~23:20 EST
+
+> FDX export, global search, strata/flow analyzers, a11y audit,
+> palette/history/presentation readability, lazy panels.
+
+## [1.5.0] — Overnight wave 3 (queued) — 2026-12-28 ~23:10 EST
+
+> Scene/voice model, tension/motif, dataset compiler, bias/license
+> gates, ToolsHub depth, Reader/Journal/Help readability.
+
+## [1.4.0] — Overnight wave 2 (queued) — 2026-12-28 ~23:00 EST
+
+> Genre packs, starter lexicon, haptics/motion, rehearsal mode,
+> readability across board/screenplay/export/cloud/music/Word Lab.
+
+## [1.3.0] — Overnight M10-M15 wave 1 (queued) — 2026-12-28 ~22:50 EST
+
+> Detailed plan (38k words); foundation/data-safety, rhyme color
+> engine, dictionary quick-search, knowledge lenses, story engine,
+> poem forms/journal depth, readability standard + Tools hub UI,
+> plugin manifest validator. vitest 1514/1514, verify-apk 8/8.
+
+## [1.2.1] — Device bug fix (queued) — 2026-12-28 ~22:31 EST
+
+> Jane device test: Pure Focus "forces itself open" + no camera
+> tracking on the typing spot. Root causes: chrome auto-hide ran in
+> the normal canvas (all controls vanished 1.2s after typing, and
+> re-hid after Pure Focus exit so exit never stuck); cursor
+> tracking only ran in Pure Focus on doc changes, nothing tracked
+> normal-canvas typing, selection moves, or keyboard resize.
+> Fixes: auto-hide gated to stage-light Focus Mode only
+> (shouldAutoHideChrome, 2.5s); shared cursor camera in the editor
+> (src/editor/camera.ts) — band tracking in normal canvas,
+> typewriter in Pure Focus, coalesced rAF, instant scroll while
+> typing, re-track on keyboard/viewport resize and focus.
+> Reader Mode audited: own teleprompter/section scroll, no typing
+> surface, unaffected. vitest 1208/1208 (13 new camera/chrome
+> regression tests), tsc clean, verify-apk 8/8, versionCode 13.
+> APK releases/VersoPad-1.2.1-debug.apk 13,358,440 bytes sha256
+> 818113b80fd3f2c8636f1f44923db20f62f250b61bdff49231b97d3455f6706d.
+> Installs over 1.2.0. Push queued for Jane approval.
+
 ## [1.2.0] — Final checkpoint (queued) — 2026-12-28 ~19:15 EST
 
 > Error boundary + lazy recovery; WordNet streaming memory;
