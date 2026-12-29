@@ -47,7 +47,8 @@ describe("responsive breakpoint system is shared (600/840 + short-height)", () =
     expect(tokens).toContain("@media (min-width: 840px)");
     expect(tokens).toContain("@media (max-height: 500px)");
     // Fluid type + touch target grow with Android font scale (rem).
-    expect(tokens).toContain("--vp-touch-target: max(44px, 2.75rem)");
+    expect(tokens).toContain("--vp-touch-target: max(48px, 3rem)");
+    expect(tokens).toContain("--vp-pad-target: max(48px, 3rem)");
     expect(tokens).toMatch(/--vp-text-base: clamp\(1rem,/);
   });
   it("global layout rules use the same compact/medium/expanded contract", () => {
@@ -94,15 +95,15 @@ describe("phone-fit: no fixed width can overflow a 320px phone", () => {
     }
     expect(offenders).toEqual([]);
   });
-  it("shared controls take the 44px touch token", () => {
+  it("shared controls take the 48px touch token", () => {
     const global = read("src/design/global.css");
     for (const cls of [".vp-btn", ".vp-icon-btn", ".vp-input"]) {
       const block = global.slice(global.indexOf(`${cls} {`));
       expect(block.slice(0, 400), cls).toContain("var(--vp-touch-target)");
     }
-    expect(read("src/creative/panelUi.tsx")).toContain("TOUCH_TARGET_PX = 44");
+    expect(read("src/creative/panelUi.tsx")).toContain("TOUCH_TARGET_PX = 48");
   });
-  it("no sub-44px inline targets anywhere (G13-T1 inline half closed)", () => {
+  it("no sub-48px inline targets anywhere (identity overhaul closed the 44 cohort)", () => {
     // H2: the CanvasScreen:38 / LibraryScreen:40 allowlist entries
     // were stale (IA fixed the library tabs; canvas inline targets
     // are 44) — removed so any regression fails. The remaining
@@ -112,7 +113,7 @@ describe("phone-fit: no fixed width can overflow a 320px phone", () => {
     for (const file of tsxFiles) {
       for (const m of read(file).matchAll(/minHeight\s*:\s*(\d+)\b/g)) {
         const v = Number(m[1]);
-        if (v > 0 && v < 44) offenders.push(`${file} minHeight:${v}`);
+        if (v > 0 && v < 48) offenders.push(`${file} minHeight:${v}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -123,14 +124,18 @@ describe("phone-fit: no fixed width can overflow a 320px phone", () => {
     expect(global).toContain("env(safe-area-inset-top");
     expect(global).toContain("max-height: var(--vp-sheet-max-height)"); // .vp-sheet
     for (const file of [
-      "src/components/CommandPalette.tsx",
       "src/creative/PresentationView.tsx",
       "src/components/JournalHome.tsx",
-      "src/creative/panelUi.tsx",
       "src/reader/reader.css",
+      // Palette + panelUi styles migrated to panels.css (lane 7):
+      // the safe-area contract lives with the .vp-pad/.vp-pad-overlay
+      // classes those components render.
+      "src/components/panels.css",
     ]) {
       expect(read(file), file).toContain("safe-area-inset-bottom");
     }
+    expect(read("src/components/CommandPalette.tsx")).toContain("vp-pad-overlay");
+    expect(read("src/creative/panelUi.tsx")).toContain("vp-pad__btn");
     // No vh-only heights outside the documented screenplay title-page
     // paddings (audit G13-P7; editor.css retired in J2);
     // dvh/--app-height is the shared pattern.
@@ -372,9 +377,11 @@ describe("J2: focus-trap adoption + editor token hues", () => {
     expect(palette).toContain("initialFocusRef: inputRef");
     expect(palette).toContain('aria-modal="true"');
     expect(palette).not.toContain('case "Escape"');
-    // G13-L2: stale faint fallback retired here too.
+    // G13-L2: stale faint fallback retired here too; palette styles
+    // now live in panels.css on the shared faint token, no fallback hex.
     expect(palette).not.toContain("#6d7284");
-    expect(palette).toContain("var(--vp-color-faint, #868da3)");
+    expect(palette).not.toContain("#868da3");
+    expect(read("src/components/panels.css")).toContain("var(--vp-pad-ink-faint)");
 
     const wordLab = read("src/components/WordLab.tsx");
     expect(wordLab).toContain("useDialogFocusTrap({");
@@ -468,10 +475,12 @@ describe("J2: focus-trap adoption + editor token hues", () => {
         expect(block, `${name} ${token}`).toContain(`${token}:`);
       }
     }
-    // EntityPanel's warn-soft reference now resolves to a real token.
-    expect(read("src/components/EntityPanel.tsx")).toContain(
-      "var(--vp-color-warn-soft, rgba(240,163,94,0.14))",
+    // EntityPanel's warn-soft styling migrated to panels.css and
+    // resolves to the real token with no raw fallback.
+    expect(read("src/components/panels.css")).toContain(
+      "background: var(--vp-color-warn-soft);",
     );
+    expect(read("src/components/EntityPanel.tsx")).not.toContain("rgba(240,163,94");
 
     const hex = (block: string, token: string) =>
       block.match(new RegExp(`${token}:\\s*(#[0-9a-f]{6})`, "i"))![1];

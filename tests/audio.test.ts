@@ -1,6 +1,7 @@
 // Unit tests for src/audio/** + PerformanceStrip (S2, M3).
 // Pure logic runs in Node; browser shells are exercised through fakes,
 // and imports/render must not touch browser APIs.
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1727,7 +1728,7 @@ describe("G2 take export failure paths", () => {
 });
 
 describe("G2 PerformanceStrip responsive contract", () => {
-  it("ships >=44px targets, wrapping rows and small/large breakpoints", () => {
+  it("ships >=48px targets, wrapping rows and small/large breakpoints (panels.css)", () => {
     const html = renderToString(
       createElement(PerformanceStrip, {
         metadata: { bpm: 92, timeSignature: "12/8" },
@@ -1737,15 +1738,24 @@ describe("G2 PerformanceStrip responsive contract", () => {
         activeSectionLabel: "Verse 1",
       }),
     );
-    // Touch targets: buttons/selects/inputs and beat dots all >=44px.
-    expect(html).toContain("min-height:48px");
-    expect(html).toContain(".vp-perf__beat{width:48px;height:48px");
-    expect(html).not.toContain("min-height:40px");
+    // Styles migrated from an embedded <style> string to panels.css
+    // (identity lane 7); the contract is asserted there, and the
+    // rendered strip must not carry embedded CSS any more.
+    expect(html).not.toContain("<style");
+    const panelsCss = readFileSync(
+      new URL("../src/components/panels.css", import.meta.url),
+      "utf8",
+    );
+    // Touch targets: buttons/selects/inputs and beat dots all >=48px
+    // (--vp-pad-target floors at 48px in tokens.css).
+    expect(panelsCss).toMatch(/\.vp-perf__btn \{[^}]*min-height: var\(--vp-pad-target\);[^}]*min-width: var\(--vp-pad-target\);/);
+    expect(panelsCss).toMatch(/\.vp-perf__beat \{[^}]*width: 48px;[^}]*height: 48px;/);
+    expect(panelsCss).not.toContain("min-height: 40px");
     // Wrap/stack instead of clipping at 320px and large font scales.
-    expect(html).toContain("flex-wrap:wrap");
-    expect(html).toContain("overflow-wrap:anywhere");
-    expect(html).toContain("@media (max-width:380px)");
-    expect(html).toContain("@media (min-width:700px)");
+    expect(panelsCss).toMatch(/\.vp-perf__row \{[^}]*flex-wrap: wrap;/);
+    expect(panelsCss).toContain("overflow-wrap: anywhere");
+    expect(panelsCss).toContain("@media (max-width: 380px)");
+    expect(panelsCss).toContain("@media (min-width: 700px)");
     // 12/8 renders twelve beat targets (they wrap onto multiple lines).
     expect(html.match(/aria-label="Beat \d/g)).toHaveLength(12);
   });

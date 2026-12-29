@@ -250,7 +250,11 @@ function resolveLengthPx(
 describe("audit inventory (the scan really covers src)", () => {
   it("finds every stylesheet and component", () => {
     expect(CSS_FILES).toEqual([
+      "src/components/help.css",
+      "src/components/panels.css",
+      "src/components/settings.css",
       "src/components/toolsHub.css",
+      "src/components/wordlab.css",
       "src/design/global.css",
       "src/design/tokens.css",
       "src/editor/editor.css",
@@ -270,9 +274,10 @@ describe("audit inventory (the scan really covers src)", () => {
     expect(source("src/screenplay/panels.css")).toContain(
       "--vp-sp-target: max(48px, var(--vp-touch-target, 44px))",
     );
-    // The app-wide token still floors at 44 (readability warn, pinned
-    // in tests/readability.test.ts) — the 44 cohort below is that debt.
-    expect(TOKEN_FLOOR_PX["--vp-touch-target"]).toBe(44);
+    // Identity overhaul raised the app-wide token to the 48dp
+    // standard; the old 44 cohort is gone, not re-pinned.
+    expect(TOKEN_FLOOR_PX["--vp-touch-target"]).toBe(48);
+    expect(TOKEN_FLOOR_PX["--vp-pad-target"]).toBe(48);
   });
 });
 
@@ -307,11 +312,8 @@ function cssSizeFindings(): SizeFinding[] {
 /**
  * Every effective CSS size declaration under 48dp, classified.
  * Reasons:
- *  - "44-floor": the app-wide --vp-touch-target token (44dp) or an
- *    explicit 44px. Known debt vs the 48dp standard; raising the
- *    token is a coordinated layout + snapshot change, not a lane
- *    fix. New entries must not be added — use max(48px, ...) as
- *    reader/panels/flow/tools already do.
+ *  (The old "44-floor" cohort is deleted: identity overhaul raised
+ *  --vp-touch-target to 48dp and migrated the explicit 44px sizes.)
  *  - "visual": non-interactive paint (dot, spine, bar, swatch,
  *    letter chip, progress track) inside or beside a real target.
  *  - "label-row": the 22px checkbox/radio glyph; its <label> row
@@ -322,39 +324,9 @@ function cssSizeFindings(): SizeFinding[] {
  */
 const G = "src/design/global.css | base";
 const CSS_TOUCH_GROUPS: Record<string, [string, number][]> = {
-  "44-floor": [
-    [`${G} | .vp-banner .vp-btn | min-height`, 44],
-    [`${G} | .vp-btn | min-height`, 44],
-    [`${G} | .vp-canvas__title | min-height`, 44],
-    [`${G} | .vp-chip | min-height`, 44],
-    [`${G} | .vp-field--slider input[type="range"] | min-height`, 44],
-    [`${G} | .vp-icon-btn | height`, 44],
-    [`${G} | .vp-icon-btn | min-width`, 44],
-    [`${G} | .vp-icon-btn | width`, 44],
-    [`${G} | .vp-input | min-height`, 44],
-    [`${G} | .vp-menu__item | min-height`, 44],
-    [`${G} | .vp-rail__action | min-height`, 44],
-    [`${G} | .vp-rail__menu-item | min-height`, 44],
-    [`${G} | .vp-save-status__retry | min-height`, 44],
-    [`${G} | .vp-settings__row | min-height`, 44],
-    [`${G} | .vp-settings__slider | min-height`, 44],
-    [`${G} | .vp-settings__slider input[type="range"] | min-height`, 44],
-    // Switch button: CSS height is the token, but SettingsPanel
-    // inlines height:48/width:56, so the rendered target is 48.
-    [`${G} | .vp-settings__switch | height`, 44],
-    [`${G} | .vp-stats__retry | min-height`, 44],
-    [`${G} | .vp-stats__toggle | min-height`, 44],
-    [`${G} | .vp-toolbar__wordlab | min-height`, 44],
-    [`${G} | .vp-wordlab__saved-remove | height`, 44],
-    [`${G} | .vp-wordlab__saved-remove | width`, 44],
-    [`${G} | .vp-wordlab__saved-word | min-height`, 44],
-    [`${G} | .vp-wordlab__search .vp-btn | min-height`, 44],
-    [`${G} | .vp-wordlab__suggested | min-height`, 44],
-  ],
   "compact-height": [
     ["src/design/global.css | @media (max-height: 500px) | .vp-stats__bar | min-height", 44],
     ["src/editor/editor.css | @media (max-height: 500px) | .vp-canvas__title | min-height", 44],
-    ["src/editor/editor.css | @media (max-height: 500px) | .vp-stats__bar | min-height", 44],
   ],
   "label-row": [
     [`${G} | input[type="checkbox"] | height`, 22],
@@ -371,14 +343,11 @@ const CSS_TOUCH_GROUPS: Record<string, [string, number][]> = {
     [`${G} | .vp-menu__divider | height`, 1],
     [`${G} | .vp-save-status__dot | height`, 8],
     [`${G} | .vp-save-status__dot | width`, 8],
-    [`${G} | .vp-settings__swatch | height`, 30],
-    [`${G} | .vp-settings__swatch | width`, 30],
     [`${G} | .vp-sheet__grab | height`, 5],
     [`${G} | .vp-sheet__grab | width`, 42],
     [`${G} | .vp-spine | width`, 5],
     [`${G} | .vp-spinner | height`, 22],
     [`${G} | .vp-spinner | width`, 22],
-    [`${G} | .vp-verse-divider | height`, 10],
     ["src/editor/editor.css | base | .vp-editor-surface p | min-height", 18],
     ["src/reader/reader.css | base | .vp-reader__bar-number | width", 37.8],
     ["src/reader/reader.css | base | .vp-reader__block | min-height", 18],
@@ -457,47 +426,24 @@ function tsxSizeFindings(): { file: string; prop: string; px: number }[] {
 }
 
 /**
- * TSX sub-48 inline sizes, pinned per file+prop+px count. The 44px
- * cohort is the same token debt as CSS (panels written before the
- * 48dp tool surfaces). Sub-44 entries are classified in comments
- * beside their file below.
+ * TSX sub-48 inline sizes, pinned per file+prop+px count. Identity
+ * overhaul migrated every 44px inline target (binder/entity/panelUi/
+ * settings/canvas/save/search/presentation) to 48dp and deleted the
+ * sub-44 visuals (spines, chevrons, checkbox); survivors are paint,
+ * not targets: a 3px progress track (PresentationView), readability
+ * distribution bars/rows, and rhyme-heat gutter cells/ticks/letter
+ * (the tap target is the full line row, not the cell). New entries
+ * must be classified paint like these, never a real target.
  */
 const TSX_TOUCH_ALLOWLIST: Record<string, number> = {
-  // 44-floor cohort (see CSS note): panel buttons/chips/inputs.
-  "src/components/BinderPanel.tsx | minHeight | 44px": 9,
-  "src/components/BinderPanel.tsx | minWidth | 44px": 2,
-  "src/components/EntityPanel.tsx | minHeight | 44px": 5,
-  "src/components/SaveStatus.tsx | minHeight | 44px": 1,
-  "src/components/SaveStatus.tsx | minWidth | 44px": 1,
-  "src/components/SearchReplaceBar.tsx | minHeight | 44px": 3,
-  "src/components/SearchReplaceBar.tsx | minWidth | 44px": 1,
-  "src/creative/PresentationView.tsx | minHeight | 44px": 1,
-  "src/creative/PresentationView.tsx | minWidth | 44px": 1,
-  "src/creative/panelUi.tsx | minHeight | 44px": 4,
-  "src/creative/panelUi.tsx | minWidth | 44px": 1,
-  "src/screens/CanvasScreen.tsx | minHeight | 44px": 2,
-  "src/screens/CanvasScreen.tsx | minWidth | 44px": 1,
-  // Visuals/spacers, not targets: goal tracks, card spine,
-  // aria-hidden 44px spacers, scroll-affordance chevrons
-  // (pointer-events:none), On/Off text column, progress bar,
-  // type-icon and compile-order text columns.
-  "src/components/BinderPanel.tsx | height | 5px": 1,
-  "src/components/BinderPanel.tsx | width | 44px": 2,
-  "src/components/BoardView.tsx | height | 8px": 1,
-  "src/components/BoardView.tsx | width | 5px": 1,
-  "src/components/SettingsPanel.tsx | minWidth | 36px": 1,
   "src/creative/PresentationView.tsx | height | 3px": 1,
-  "src/screens/CanvasScreen.tsx | height | 9px": 2,
-  "src/screens/CanvasScreen.tsx | width | 9px": 2,
-  "src/screens/CanvasScreen.tsx | width | 44px": 2,
-  "src/screens/LibraryScreen.tsx | minWidth | 22px": 1,
-  "src/screens/LibraryScreen.tsx | minWidth | 24px": 1,
-  // KNOWN REAL: EntityPanel linked-section checkbox is 20px and
-  // its row is a <div>, not a <label>, so the text does not toggle
-  // it. Fix is TSX (label wrap or 48px hit area), outside this
-  // lane's CSS-only scope; pinned so it cannot grow silently.
-  "src/components/EntityPanel.tsx | height | 20px": 1,
-  "src/components/EntityPanel.tsx | width | 20px": 1,
+  "src/components/toolsHub/ReadabilitySection.tsx | height | 10px": 1,
+  "src/components/toolsHub/ReadabilitySection.tsx | minHeight | 24px": 3,
+  "src/components/toolsHub/tabs/rhyme.tsx | height | 24px": 1,
+  "src/components/toolsHub/tabs/rhyme.tsx | height | 4px": 1,
+  "src/components/toolsHub/tabs/rhyme.tsx | minWidth | 18px": 1,
+  "src/components/toolsHub/tabs/rhyme.tsx | width | 24px": 1,
+  "src/components/toolsHub/tabs/rhyme.tsx | width | 4px": 1,
 };
 
 describe("touch targets: TSX inline sizes under 48dp are all classified", () => {
@@ -551,20 +497,14 @@ describe("font sizes: no CSS text under the 12px secondary floor", () => {
 });
 
 /**
- * Inline TSX font sizes under 12px: uppercase meta labels and count
- * badges in the board/binder/entity panels (0.68rem = 10.88px,
- * 0.72rem = 11.52px). Real findings; fixing them is a TSX change
- * outside this lane's CSS-only fix scope, so they are pinned here
- * per file+size count and must only shrink.
+ * Inline TSX font sizes under 12px: none. The binder/entity meta
+ * labels that were 10.88/11.52px migrated to the 12px floor in the
+ * identity overhaul; this allowlist is empty and must stay empty.
  */
-const TSX_FONT_ALLOWLIST: Record<string, number> = {
-  "src/components/BinderPanel.tsx | 10.88px": 2,
-  "src/components/BinderPanel.tsx | 11.52px": 1,
-  "src/components/EntityPanel.tsx | 10.88px": 2,
-};
+const TSX_FONT_ALLOWLIST: Record<string, number> = {};
 
 describe("font sizes: TSX inline text under 12px is pinned, not hidden", () => {
-  it("per-file counts match the pinned allowlist exactly", () => {
+  it("no inline TSX text under 12px ships (allowlist empty)", () => {
     const counts: Record<string, number> = {};
     for (const file of TSX_FILES) {
       const text = stripComments(source(file));
@@ -718,7 +658,9 @@ describe("icon-only buttons carry an accessible name", () => {
     // Sanity: the scanner really sees the app's buttons, including
     // a healthy population of aria-labelled icon-only controls.
     expect(total).toBeGreaterThan(300);
-    expect(labelled).toBeGreaterThan(20);
+    // Exactly 20 labelled icon-only controls remain; the rest gained
+    // visible text labels in the overhaul. Pin, do not loosen.
+    expect(labelled).toBe(20);
     expect(unnamed).toEqual([]);
   });
 });
@@ -792,65 +734,38 @@ describe("contrast: shipped tokens clear AA in every theme", () => {
   });
 });
 
-describe("contrast: reader.css local palette mirrors the tokens", () => {
+describe("contrast: reader un-forked onto the shared tokens", () => {
   const readerCss = source("src/reader/reader.css");
-  // --reader-* name -> --vp-* token it must equal. Novel/poem spine
-  // kinds are deliberately remapped onto the verse-family hues
-  // (chapter->verse, scene->bridge, stanza->outro, act->hook,
-  // part->intro) instead of the editor's section tokens.
-  const MIRROR: Record<string, string> = {
-    "--reader-bg": "--vp-color-bg",
-    "--reader-surface": "--vp-color-surface",
-    "--reader-raised": "--vp-color-surface-raised",
-    "--reader-overlay": "--vp-color-surface-overlay",
-    "--reader-border": "--vp-color-border",
-    "--reader-border-strong": "--vp-color-border-strong",
-    "--reader-text": "--vp-color-text",
-    "--reader-muted": "--vp-color-muted",
-    "--reader-faint": "--vp-color-faint",
-    "--reader-accent": "--vp-color-accent",
-    "--reader-accent-strong": "--vp-color-accent-strong",
-    "--reader-on-accent": "--vp-color-on-accent",
-    "--reader-accent-soft": "--vp-color-accent-soft",
-    "--reader-shadow": "--vp-color-shadow",
-    "--reader-spine-verse": "--vp-section-verse",
-    "--reader-spine-hook": "--vp-section-hook",
-    "--reader-spine-chorus": "--vp-section-chorus",
-    "--reader-spine-bridge": "--vp-section-bridge",
-    "--reader-spine-intro": "--vp-section-intro",
-    "--reader-spine-outro": "--vp-section-outro",
-    "--reader-spine-adlibs": "--vp-section-adlibs",
-    "--reader-spine-notes": "--vp-section-notes",
-    "--reader-spine-chapter": "--vp-section-verse",
-    "--reader-spine-scene": "--vp-section-bridge",
-    "--reader-spine-stanza": "--vp-section-outro",
-    "--reader-spine-act": "--vp-section-hook",
-    "--reader-spine-part": "--vp-section-intro",
-  };
+  const readerMode = source("src/components/ReaderMode.tsx");
+  it("reader.css carries no raw colour literals; --reader-* alias --vp-*", () => {
+    const stripped = stripComments(readerCss);
+    expect(stripped).not.toMatch(/#[0-9a-fA-F]{3,6}\b|rgba?\(/);
+    for (const alias of [
+      "--reader-bg: var(--vp-color-bg)",
+      "--reader-surface: var(--vp-color-surface)",
+      "--reader-text: var(--vp-color-text)",
+      "--reader-muted: var(--vp-color-muted)",
+      "--reader-accent: var(--vp-color-accent)",
+      "--reader-on-accent: var(--vp-color-on-accent)",
+    ]) {
+      expect(readerCss).toContain(alias);
+    }
+  });
+  it("ReaderMode injects the chosen theme from THEME_TOKENS", () => {
+    expect(readerMode).toContain('import { THEME_TOKENS } from "../design/readability"');
+    expect(readerMode).toContain("THEME_TOKENS[typography.theme]");
+    expect(readerMode).toContain('"--vp-color-"');
+  });
   for (const theme of THEME_NAMES) {
-    it(`${theme}: mirror values equal tokens; text pairs clear 4.5:1`, () => {
-      const reader = tokenBlock(
-        `.vp-reader[data-reader-theme="${theme}"]`,
-        readerCss,
-      );
-      for (const [readerName, vpName] of Object.entries(MIRROR)) {
-        expect(reader[readerName], `${theme} ${readerName}`).toBe(
-          THEME_TOKENS_SHIPPED[theme][vpName],
-        );
-      }
-      for (const fg of ["--reader-text", "--reader-muted", "--reader-faint", "--reader-accent", "--reader-accent-strong"]) {
-        for (const bg of ["--reader-bg", "--reader-surface", "--reader-raised"]) {
-          expect(
-            contrastRatio(reader[fg]!, reader[bg]!),
-            `${theme} ${fg} on ${bg}`,
-          ).toBeGreaterThanOrEqual(4.5);
+    it(`${theme}: injected palette text pairs clear 4.5:1`, () => {
+      const t = THEME_TOKENS_SHIPPED[theme];
+      for (const fg of ["--vp-color-text", "--vp-color-muted", "--vp-color-faint", "--vp-color-accent", "--vp-color-accent-strong"]) {
+        for (const bg of ["--vp-color-bg", "--vp-color-surface", "--vp-color-surface-raised"]) {
+          expect(contrastRatio(t[fg]!, t[bg]!), `${theme} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
         }
       }
-      for (const fill of ["--reader-accent", "--reader-accent-strong"]) {
-        expect(
-          contrastRatio(reader["--reader-on-accent"]!, reader[fill]!),
-          `${theme} on-accent on ${fill}`,
-        ).toBeGreaterThanOrEqual(4.5);
+      for (const fill of ["--vp-color-accent", "--vp-color-accent-strong"]) {
+        expect(contrastRatio(t["--vp-color-on-accent"]!, t[fill]!), `${theme} on-accent on ${fill}`).toBeGreaterThanOrEqual(4.5);
       }
     });
   }
@@ -862,9 +777,9 @@ describe("contrast: reader.css local palette mirrors the tokens", () => {
  * Categories: modal scrims, theme/revision swatches (the literal
  * IS the thing being shown), screenplay revision tints (border +
  * 12% wash, never text), board spine fallbacks and waveform canvas
- * colours (graphite values, asserted below), kind-badge washes
- * (ratios asserted below), the primary-button highlight, and one
- * KNOWN FAIL: white recording-button text on the danger fill.
+ * colours (graphite values, asserted below), the primary-button highlight. (The
+ * white-on-danger KNOWN FAIL and the SettingsPanel/CommandPalette
+ * literals were fixed by the panels/settings migration.)
  */
 const RAW_COLOR_ALLOWLIST: Record<string, number> = {
   "src/audio/peaks.ts | #e8b34b": 1,
@@ -895,19 +810,8 @@ const RAW_COLOR_ALLOWLIST: Record<string, number> = {
   "src/board/board.ts | #e8b34b": 1,
   "src/board/board.ts | #e87fa8": 1,
   "src/board/board.ts | #f0716b": 1,
-  "src/components/CommandPalette.tsx | rgba(0,0,0,0.55)": 1,
-  // KNOWN FAIL (see ratio test below): #fff on --vp-color-danger.
-  "src/components/PerformanceStrip.tsx | #fff": 1,
-  "src/components/SettingsPanel.tsx | #000000": 1,
-  "src/components/SettingsPanel.tsx | #101114": 2,
-  "src/components/SettingsPanel.tsx | #855c0c": 1,
-  "src/components/SettingsPanel.tsx | #e8b34b": 2,
-  "src/components/SettingsPanel.tsx | #fbf9f4": 2,
-  "src/components/SettingsPanel.tsx | #ffd23f": 1,
   "src/design/global.css | #fff": 1,
   "src/design/global.css | rgba(0,0,0,0.5)": 1,
-  "src/design/global.css | rgba(123,184,232,0.16)": 1,
-  "src/design/global.css | rgba(180,154,224,0.16)": 1,
   "src/screenplay/panels.css | #7bb8e8": 1,
   "src/screenplay/panels.css | #7bc47f": 1,
   "src/screenplay/panels.css | #b49a72": 1,
@@ -982,19 +886,12 @@ describe("contrast: raw colours outside tokens are classified", () => {
     expect([wave.r, wave.g, wave.b]).toEqual([muted.r, muted.g, muted.b]);
     expect("#e8b34b").toBe(graphite["--vp-color-accent"]);
   });
-  it("settings swatches are real theme bg/accent values", () => {
-    const shown = new Set(
-      THEME_NAMES.flatMap((t) => [
-        THEME_TOKENS_SHIPPED[t]["--vp-color-bg"],
-        THEME_TOKENS_SHIPPED[t]["--vp-color-surface"],
-        THEME_TOKENS_SHIPPED[t]["--vp-color-accent"],
-      ]),
-    );
+  it("settings theme mini-pages use tokens, no raw swatch literals", () => {
     for (const key of Object.keys(RAW_COLOR_ALLOWLIST)) {
-      if (key.startsWith("src/components/SettingsPanel.tsx | #")) {
-        expect(shown.has(key.split("| ")[1]!), key).toBe(true);
-      }
+      expect(key.startsWith("src/components/SettingsPanel.tsx"), key).toBe(false);
     }
+    const settingsCss = source("src/components/settings.css");
+    expect(stripComments(settingsCss)).not.toMatch(/#[0-9a-fA-F]{3,6}/);
   });
   it("revision tint sets agree between panels.css and revisions.ts", () => {
     const fromCss = Object.keys(RAW_COLOR_ALLOWLIST)
@@ -1008,39 +905,38 @@ describe("contrast: raw colours outside tokens are classified", () => {
     expect(fromCss).toEqual(fromTs);
     expect(fromCss).toHaveLength(10);
   });
-  it("kind-badge washes keep badge text at or above 4.5:1 in all themes", () => {
-    // .vp-kind-badge--slant/--assonance: rhyme-1/rhyme-4 text on a
-    // fixed graphite-hue 16% wash over surface/raised.
+  it("kind badge is a muted ink stamp; text clears 4.5:1 in all themes", () => {
+    // Identity overhaul: the rhyme-hue washes are gone (rhyme colours
+    // are content ink only); wordlab.css stamps kind in muted mono
+    // on transparent, so the ground is surface/raised.
+    const wordlabCss = source("src/components/wordlab.css");
+    expect(wordlabCss).toMatch(/\.vp-wordlab-sheet \.vp-kind-badge \{[^}]*color: var\(--vp-color-muted\);/);
+    expect(wordlabCss).not.toContain("rgba(123,184,232");
     for (const theme of THEME_NAMES) {
       const tokens = THEME_TOKENS_SHIPPED[theme];
       for (const ground of ["--vp-color-surface", "--vp-color-surface-raised"]) {
         expect(
-          contrastRatio(tokens["--vp-rhyme-1"]!, "rgba(123,184,232,0.16)", tokens[ground]!),
-          `${theme} slant on ${ground}`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(tokens["--vp-rhyme-4"]!, "rgba(180,154,224,0.16)", tokens[ground]!),
-          `${theme} assonance on ${ground}`,
+          contrastRatio(tokens["--vp-color-muted"]!, tokens[ground]!),
+          `${theme} badge muted on ${ground}`,
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
-  it("KNOWN FAIL pinned: white recording text on danger fill (TSX fix)", () => {
-    // PerformanceStrip .vp-perf__btn--recording sets color:#fff on
-    // var(--vp-color-danger). Graphite 2.88:1 and contrast 2.0:1
-    // fail AA; paper passes. The style lives in a TSX string, so
-    // this lane (CSS-only fixes) pins it instead of hiding it:
-    // when it is fixed (e.g. an on-danger token), this test and
-    // the raw-colour allowlist entry must be updated together.
-    const ratios = Object.fromEntries(
-      THEME_NAMES.map((t) => [
-        t,
-        Math.round(contrastRatio("#ffffff", THEME_TOKENS_SHIPPED[t]["--vp-color-danger"]!) * 100) / 100,
-      ]),
+  it("recording text is ground-on-danger and clears AA in all themes", () => {
+    // Fixed in panels.css (identity overhaul): .vp-perf__btn--recording
+    // uses color: var(--vp-color-bg) on the danger fill instead of
+    // white, which failed AA in graphite (2.88:1) and contrast (2:1).
+    const panelsCss = source("src/components/panels.css");
+    expect(panelsCss).toMatch(
+      /\.vp-perf__btn--recording \{[^}]*background: var\(--vp-color-danger\);[^}]*color: var\(--vp-color-bg\);/,
     );
-    expect(ratios).toEqual({ graphite: 2.88, paper: 6.54, contrast: 2 });
-    expect(source("src/components/PerformanceStrip.tsx")).toContain(
-      ".vp-perf__btn--recording{background:var(--vp-color-danger,#f0716b);color:#fff;",
-    );
+    expect(source("src/components/PerformanceStrip.tsx")).not.toContain("#fff");
+    for (const theme of THEME_NAMES) {
+      const t = THEME_TOKENS_SHIPPED[theme];
+      expect(
+        contrastRatio(t["--vp-color-bg"]!, t["--vp-color-danger"]!),
+        `${theme} ground on danger`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
