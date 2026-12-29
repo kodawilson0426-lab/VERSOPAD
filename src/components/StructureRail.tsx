@@ -13,6 +13,8 @@ import { ArrowDownIcon, ArrowUpIcon, CheckIcon, PlusIcon } from "../icons";
 
 interface StructureRailProps {
   sections: SectionInfo[];
+  /** Section containing the caret: amber ink line (current position). */
+  currentId?: string | null;
   onJump: (id: string) => void;
   onAdd: (kind: SectionKind) => void;
   onMove: (id: string, direction: -1 | 1) => void;
@@ -21,6 +23,7 @@ interface StructureRailProps {
 
 export function StructureRail({
   sections,
+  currentId = null,
   onJump,
   onAdd,
   onMove,
@@ -79,6 +82,9 @@ export function StructureRail({
           overscrollBehaviorX: "contain",
         }}
       >
+        <span className="vp-rail__contents-label" aria-hidden={true}>
+          Contents
+        </span>
         {sections.length === 0 && (
           <span className="vp-rail__empty">
             No sections yet — add one to structure your piece.
@@ -91,8 +97,10 @@ export function StructureRail({
             role="listitem"
             className={
               "vp-chip" +
-              (section.id === selectedId ? " vp-chip--selected" : "")
+              (section.id === selectedId ? " vp-chip--selected" : "") +
+              (section.id === currentId ? " vp-chip--current" : "")
             }
+            aria-current={section.id === currentId ? "true" : undefined}
             style={
               {
                 "--vp-chip-spine": `var(--vp-section-${section.kind})`,
@@ -116,6 +124,9 @@ export function StructureRail({
             </span>
             <span className="vp-chip__kind">
               {sectionKindLabel(section.kind)}
+            </span>
+            <span className="vp-chip__tally" aria-hidden={true}>
+              {section.lineCount}
             </span>
           </button>
         ))}

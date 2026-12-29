@@ -47,7 +47,7 @@ export function SearchReplaceBar({
 
   return (
     <div
-      className="vp-searchbar"
+      className="vp-searchbar vp-searchbar--margin"
       role="search"
       aria-label="Search and replace"
       style={{
@@ -98,7 +98,7 @@ export function SearchReplaceBar({
         <button
           type="button"
           className="vp-btn"
-          style={{ flex: "1 1 120px", minHeight: 44 }}
+          style={{ flex: "1 1 120px", minHeight: 48 }}
           onClick={() => run(false)}
         >
           Replace one
@@ -106,7 +106,7 @@ export function SearchReplaceBar({
         <button
           type="button"
           className="vp-btn vp-btn--primary"
-          style={{ flex: "1 1 120px", minHeight: 44 }}
+          style={{ flex: "1 1 120px", minHeight: 48 }}
           onClick={() => run(true)}
         >
           Replace all
@@ -114,7 +114,7 @@ export function SearchReplaceBar({
         <button
           type="button"
           className="vp-icon-btn"
-          style={{ minWidth: 44, minHeight: 44, flexShrink: 0 }}
+          style={{ minWidth: 48, minHeight: 48, flexShrink: 0 }}
           onClick={onClose}
           aria-label="Close search and replace"
         >

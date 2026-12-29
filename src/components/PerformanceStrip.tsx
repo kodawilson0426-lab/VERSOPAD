@@ -14,6 +14,9 @@
 // plaintext beat is badged "Not encrypted" with an Encrypt action.
 // recordDisabledReason remains the hard-off gate when no encrypted
 // access is wired (the beat then plays but is never saved plaintext).
+// Identity (lane 7): margin pulse + take cards in panels.css —
+// tempo marks in the pad margin, takes as index cards, record as
+// one act; subordinate to the page, never a DAW strip.
 // Coordinator wiring:
 //   <PerformanceStrip metadata={doc.metadata}
 //     onMetadataChange={saveMetadata} documentId={doc.id}
@@ -60,6 +63,7 @@ import {
   type Subdivision,
   type VoiceTake,
 } from "../audio";
+import "./panels.css";
 
 export interface PerformanceStripProps {
   metadata: DocumentMetadata;
@@ -107,92 +111,6 @@ export interface PerformanceStripProps {
    */
   privateTakes?: PrivateTakeAccess;
 }
-
-const STRIP_CSS = `
-/* Responsive contract (Jane: all Android phones/tablets/foldables,
-   portrait + landscape, system font scales; Note10+ is one reference):
-   every row/group wraps, every touch target is >=48px (48dp), nothing has a
-   fixed width that can overflow a 320px viewport, and large-font text
-   grows controls vertically instead of clipping. Verified by layout
-   arithmetic at 320x568, 360x640, 412x915, 800x1280 and 915x412
-   landscape (see docs/lanes/G2-audio.md); no horizontal scroll. */
-.vp-perf,.vp-perf *{box-sizing:border-box}
-.vp-perf{border:1px solid var(--vp-color-border,#2b2e38);border-radius:var(--vp-radius-lg,16px);
- background:var(--vp-color-surface,#17181d);color:var(--vp-color-text,#eceef4);
- padding:var(--vp-space-3,12px);display:flex;flex-direction:column;gap:var(--vp-space-3,12px);
- font-family:var(--vp-font-ui,system-ui,sans-serif);font-size:var(--vp-text-sm,.875rem);
- max-width:100%;min-width:0}
-.vp-perf__row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--vp-space-2,8px);min-width:0}
-.vp-perf__title{font-size:var(--vp-text-base,1rem);font-weight:700;letter-spacing:.02em;margin-right:auto;overflow-wrap:anywhere}
-.vp-perf__group{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:100%}
-.vp-perf__label{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-sm,.875rem);
- font-weight:600;line-height:1.45;overflow-wrap:anywhere}
-.vp-perf__heading{font-size:var(--vp-text-base,1rem);font-weight:700;line-height:1.45;
- margin:0;overflow-wrap:anywhere}
-.vp-perf__hint{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-sm,.875rem);
- line-height:1.45;margin:0;overflow-wrap:anywhere;min-width:0}
-.vp-perf__btn{min-height:48px;min-width:48px;padding:6px 14px;border-radius:var(--vp-radius-md,12px);
- border:1px solid var(--vp-color-border,#2b2e38);
- background:var(--vp-color-surface-raised,#1f2129);color:inherit;font:inherit;font-weight:600;cursor:pointer;
- overflow-wrap:anywhere}
-.vp-perf__btn:disabled{opacity:.5;cursor:default}
-.vp-perf__btn:focus-visible,.vp-perf__beat:focus-visible,.vp-perf__canvas:focus-visible,
-.vp-perf__select:focus-visible,.vp-perf__num:focus-visible,
-.vp-perf__slider:focus-visible{outline:2px solid var(--vp-color-accent,#e8b34b);outline-offset:2px}
-.vp-perf__btn--primary{background:var(--vp-color-accent,#e8b34b);border-color:var(--vp-color-accent,#e8b34b);
- color:var(--vp-color-on-accent,#211806)}
-.vp-perf__btn--record{border-color:var(--vp-color-danger,#f0716b);color:var(--vp-color-danger,#f0716b)}
-.vp-perf__btn--recording{background:var(--vp-color-danger,#f0716b);color:#fff;border-color:var(--vp-color-danger,#f0716b)}
-.vp-perf__btn[aria-pressed="true"]{background:var(--vp-color-accent-soft,rgba(232,179,75,.14));
- border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__select,.vp-perf__num{min-height:48px;min-width:48px;border-radius:var(--vp-radius-md,12px);
- border:1px solid var(--vp-color-border,#2b2e38);background:var(--vp-color-surface,#17181d);
- color:inherit;font:inherit;padding:6px 8px;max-width:100%;min-width:0}
-.vp-perf__num{width:72px;text-align:center}
-.vp-perf__num--time{width:64px}
-.vp-perf__rename{flex:1 1 140px;min-width:0}
-.vp-perf__slider{accent-color:var(--vp-color-accent,#e8b34b);height:48px;min-width:48px;
- flex:1 1 110px;max-width:340px;margin:0}
-.vp-perf__beats{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
-/* 48px touch target with a 22px visual dot centered inside it. */
-.vp-perf__beat{width:48px;height:48px;border:0;background:transparent;cursor:pointer;
- padding:0;position:relative;flex:0 0 auto}
-.vp-perf__beat::before{content:"";position:absolute;inset:13px;border-radius:999px;
- border:2px solid var(--vp-color-border-strong,#3a3e4c)}
-.vp-perf__beat--accent::before{border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__beat--on::before{background:var(--vp-color-accent,#e8b34b)}
-.vp-perf__beat--on-soft::before{background:var(--vp-color-muted,#9ba1b1)}
-.vp-perf__canvas{width:100%;max-width:100%;height:64px;display:block;border-radius:var(--vp-radius-md,12px);
- background:var(--vp-color-bg,#101114);cursor:pointer;touch-action:manipulation}
-.vp-perf__muted{color:var(--vp-color-muted,#9ba1b1);line-height:1.45;overflow-wrap:anywhere;min-width:0}
-.vp-perf__error{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid var(--vp-color-danger,#f0716b);
- background:var(--vp-color-danger-soft,rgba(240,113,107,.13));border-radius:var(--vp-radius-md,12px);padding:8px 12px}
-.vp-perf__error>span{overflow-wrap:anywhere;min-width:0}
-.vp-perf__level{height:8px;border-radius:999px;background:var(--vp-color-bg,#101114);overflow:hidden;flex:1 1 80px;min-width:0}
-.vp-perf__level-fill{height:100%;background:var(--vp-color-success,#7bc47f);transition:width 90ms linear}
-.vp-perf__takes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:0}
-.vp-perf__take{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;
- border:1px solid var(--vp-color-border,#2b2e38);border-radius:var(--vp-radius-md,12px);padding:6px 10px}
-.vp-perf__take>span{overflow-wrap:anywhere;min-width:0}
-.vp-perf__take--current{border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__badge{font-size:var(--vp-text-sm,.875rem);line-height:1.45;color:var(--vp-color-accent,#e8b34b);
- border:1px solid var(--vp-color-accent,#e8b34b);border-radius:999px;padding:1px 8px;overflow-wrap:anywhere}
-.vp-perf__hidden{display:none}
-/* Small phones / folded cover screens / split-screen panes. */
-@media (max-width:380px){
- .vp-perf{padding:10px;gap:10px}
- .vp-perf__btn{padding:6px 10px}
- .vp-perf__num{width:64px}
- .vp-perf__num--time{width:58px}
- .vp-perf__canvas{height:56px}
-}
-/* Tablets / unfolded foldables / landscape: keep sliders and the
-   waveform from stretching absurdly; rows simply fit on fewer lines. */
-@media (min-width:700px){
- .vp-perf__slider{max-width:300px}
- .vp-perf__canvas{height:72px}
-}
-`;
 
 export function PerformanceStrip({
   metadata,
@@ -1129,7 +1047,6 @@ export function PerformanceStrip({
 
   return (
     <section className="vp-perf" aria-label={voiceNotes ? "Voice notes" : "Performance"}>
-      <style>{STRIP_CSS}</style>
 
       <div className="vp-perf__row">
         <span className="vp-perf__title">{voiceNotes ? "Voice notes" : "Performance"}</span>
@@ -1188,7 +1105,7 @@ export function PerformanceStrip({
 
       {error && (
         <div className="vp-perf__error" role="alert">
-          <span style={{ flex: 1 }}>{error}</span>
+          <span className="vp-perf__error-text">{error}</span>
           <button type="button" className="vp-perf__btn" aria-label="Dismiss error message" onClick={() => setError(null)}>
             Dismiss
           </button>
@@ -1293,7 +1210,7 @@ export function PerformanceStrip({
             ))}
           </select>
         </span>
-        <span className="vp-perf__group" style={{ flex: 1, minWidth: 150 }}>
+        <span className="vp-perf__group vp-perf__group--grow">
           <label className="vp-perf__label" htmlFor="vp-perf-swing">
             {`Swing ${Math.round(swing * 100)}%`}
           </label>
@@ -1323,7 +1240,7 @@ export function PerformanceStrip({
             <option value={4}>4</option>
           </select>
         </span>
-        <span aria-live="polite" aria-atomic="true" style={{ fontWeight: 600, minWidth: 110 }}>
+        <span aria-live="polite" aria-atomic="true" className="vp-perf__readout">
           {countingIn && metronomeOn
             ? `Count-in ${countInBeat}/${timeSignature.numerator}`
             : linePosition && linePosition.lineIndex >= 0
@@ -1368,7 +1285,7 @@ export function PerformanceStrip({
         >
           {beatName || beatLockReason ? "Replace beat" : "Import beat"}
         </button>
-        <span className="vp-perf__muted" style={{ flex: 1, minWidth: 120 }}>
+        <span className="vp-perf__muted vp-perf__muted--grow">
           {beatName ||
             (beatLockReason === "locked"
               ? "Private beat saved — unlock this document to play it."
@@ -1502,7 +1419,7 @@ export function PerformanceStrip({
             Set B here
           </button>
         </span>
-        <span className="vp-perf__group" style={{ flex: 1, minWidth: 160 }}>
+        <span className="vp-perf__group vp-perf__group--grow">
           <label className="vp-perf__label" htmlFor="vp-perf-rate">
             Beat speed {rate.toFixed(2)}× (1.00× is normal)
           </label>
@@ -1551,7 +1468,7 @@ export function PerformanceStrip({
             <span className="vp-perf__level" aria-hidden="true">
               <span
                 className="vp-perf__level-fill"
-                style={{ display: "block", width: `${Math.round(recordLevel * 100)}%` }}
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0, recordLevel))})` }}
               />
             </span>
           </>
@@ -1578,25 +1495,25 @@ export function PerformanceStrip({
       </div>
 
       {recordStatus && (
-        <p className="vp-perf__muted" style={{ margin: 0 }} aria-live="polite">
+        <p className="vp-perf__muted vp-perf__muted--flush" aria-live="polite">
           {recordStatus}
         </p>
       )}
 
       {exportStatus && (
-        <p className="vp-perf__muted" style={{ margin: 0 }} aria-live="polite">
+        <p className="vp-perf__muted vp-perf__muted--flush" aria-live="polite">
           {exportStatus}
         </p>
       )}
 
       {!privateTakes && !recordDisabledReason && takes.length > 0 && (
-        <p className="vp-perf__muted" style={{ margin: 0 }}>
+        <p className="vp-perf__muted vp-perf__muted--flush">
           Takes are stored unencrypted on this device, like this document.
         </p>
       )}
 
       {visibleTakes.length === 0 ? (
-        <p className="vp-perf__muted" style={{ margin: 0 }}>
+        <p className="vp-perf__muted vp-perf__muted--flush">
           {onlyThisSection
             ? voiceNotes
               ? "No voice notes pinned to this section yet."
@@ -1646,7 +1563,7 @@ export function PerformanceStrip({
                 </span>
               ) : (
                 <>
-                  <span style={{ fontWeight: 600 }}>{take.name}</span>
+                  <span className="vp-perf__take-name">{take.name}</span>
                   <button
                     type="button" className="vp-perf__btn"
                     aria-label={`Rename ${take.name}`}
@@ -1660,12 +1577,12 @@ export function PerformanceStrip({
                   </button>
                 </>
               )}
-              <span className="vp-perf__muted">{formatDurationMs(take.durationMs)}</span>
+              <span className="vp-perf__readout">{formatDurationMs(take.durationMs)}</span>
               <span className="vp-perf__muted">
                 {new Date(take.createdAt).toLocaleString()}
               </span>
               {take.bpm !== undefined && (
-                <span className="vp-perf__muted">
+                <span className="vp-perf__readout">
                   {take.bpm} BPM{take.timeSignature ? ` · ${take.timeSignature}` : ""}
                   {take.key ? ` · ${take.key}` : ""}
                 </span>
@@ -1693,7 +1610,7 @@ export function PerformanceStrip({
                 </button>
               )}
               <button
-                type="button" className="vp-perf__btn" style={{ marginLeft: "auto" }}
+                type="button" className="vp-perf__btn vp-perf__push-end"
                 disabled={exportingTakeId !== null}
                 aria-label={`Export or share ${take.name}`}
                 onClick={() => void exportTakeHandler(take)}

@@ -8,14 +8,21 @@
  * settings to <html> via applySettings (see
  * docs/lanes/G8-settings-release.md for the contract).
  *
+ * Identity (lane 6, BUILD-PAPER-IDENTITY 7.15): Settings is the
+ * pad's inside front cover — ruled rows under mono section labels,
+ * theme choices shown as mini pages in each theme's own tokens
+ * (from THEME_TOKENS, the snapshot pinned to tokens.css; no swatch
+ * hex is re-typed here), ink checkboxes, ruled sliders with end
+ * labels. Styling lives in settings.css; this file carries no type
+ * overrides, so the panel rejoins the shared scale.
+ *
  * Readability (M14 standard, src/design/readability.ts): plain-language
  * names with a one-line explanation for every setting, grouped
- * headings, body text >= 15px / labels 16px at line-height >= 1.45,
+ * headings, sentence text >= 14px at line-height >= 1.45,
  * full-strength text/muted tokens (both audited >= 4.5:1 on the sheet
  * surface in every theme), state shown in words ("On"/"Off",
  * "Selected") and never by color alone, and every tap target >= 48dp
- * (the shared --vp-touch-target token still floors at 44px, so the
- * 48dp floor is set inline here until the token is raised).
+ * (settings.css floors targets at max(48px, --vp-touch-target)).
  *
  * Accessibility group (wave10 lane2): text size everywhere, contrast,
  * movement amount, vibration feedback, and rhyme colors, from the
@@ -50,7 +57,7 @@ import {
 } from "../creative/pluginManager";
 import type { InstalledPlugin } from "../creative/pluginManager";
 import type { PluginKind, PluginWorkspace } from "../creative/pluginManifest";
-import { CloseIcon } from "../icons";
+import { CheckIcon, CloseIcon, MinusIcon, PlusIcon, SettingsIcon } from "../icons";
 import {
   CONTRAST_OPTIONS,
   DEFAULT_A11Y_SETTINGS,
@@ -70,6 +77,9 @@ import type {
   A11ySettings,
 } from "../design/a11ySettings";
 import { haptics } from "../design/haptics";
+import { THEME_TOKENS } from "../design/readability";
+import type { ThemeName } from "../design/readability";
+import "./settings.css";
 import {
   DEFAULT_SETTINGS,
   FONT_SIZE_RANGE,
@@ -99,86 +109,86 @@ const THEME_OPTIONS: ReadonlyArray<{
   value: ThemePreference;
   label: string;
   note: string;
-  swatch: string;
-  swatchAccent: string;
+  /** Mini page shown in this theme; "system" shows both pages. */
+  mini: ThemeName | "split";
 }> = [
   {
     value: "system",
     label: "Match my phone",
     note: "Light or dark, following your phone",
-    swatch: "linear-gradient(135deg, #101114 50%, #fbf9f4 50%)",
-    swatchAccent: "#e8b34b",
+    mini: "split",
   },
   {
     value: "graphite",
     label: "Dark",
     note: "Graphite, with amber highlights",
-    swatch: "#101114",
-    swatchAccent: "#e8b34b",
+    mini: "graphite",
   },
   {
     value: "paper",
     label: "Light",
     note: "Paper, like a printed lyric sheet",
-    swatch: "#fbf9f4",
-    swatchAccent: "#855c0c",
+    mini: "paper",
   },
   {
     value: "contrast",
     label: "High contrast",
     note: "Black, white, and bright amber",
-    swatch: "#000000",
-    swatchAccent: "#ffd23f",
+    mini: "contrast",
   },
 ];
 
-/* Readability floors, applied inline (see header note). */
-const TOUCH: CSSProperties = { minWidth: 48, minHeight: 48 };
-const HEADING: CSSProperties = {
-  fontSize: "1.0625rem",
-  lineHeight: 1.45,
-  fontWeight: 800,
-  letterSpacing: 0,
-  textTransform: "none",
-  color: "var(--vp-color-text)",
-  margin: 0,
-};
-const EXPLANATION: CSSProperties = {
-  fontSize: "0.9375rem",
-  lineHeight: 1.55,
-  color: "var(--vp-color-muted)",
-  margin: 0,
-};
-const LABEL: CSSProperties = {
-  fontSize: "1rem",
-  lineHeight: 1.45,
-  fontWeight: 700,
-  color: "var(--vp-color-text)",
-};
-const HINT: CSSProperties = {
-  fontSize: "0.9375rem",
-  lineHeight: 1.5,
-  fontWeight: 500,
-  color: "var(--vp-color-muted)",
-};
-const ACTION_BUTTON: CSSProperties = {
-  ...TOUCH,
-  minHeight: 52,
-  fontSize: "1rem",
-  lineHeight: 1.45,
-};
+/**
+ * A mini page in one theme's own tokens: spine tick, margin rule,
+ * serif title, verse lines with rhyme endings inked. Decorative —
+ * the radio's label + note carry the meaning for assistive tech.
+ */
+function MiniPage({ theme }: { theme: ThemeName }) {
+  const tokens = THEME_TOKENS[theme];
+  return (
+    <span
+      className="vp-settings__mini"
+      aria-hidden={true}
+      style={
+        {
+          "--mini-bg": tokens["--vp-color-bg"],
+          "--mini-text": tokens["--vp-color-text"],
+          "--mini-spine": tokens["--vp-section-verse"],
+          "--mini-rhyme": tokens["--vp-rhyme-0"],
+          "--mini-rhyme-b": tokens["--vp-rhyme-1"],
+        } as CSSProperties
+      }
+    >
+      <span className="vp-settings__mini-title">Night drive</span>
+      <span className="vp-settings__mini-line">
+        The hook lands in the{" "}
+        <span className="vp-settings__mini-rhyme">light</span>
+      </span>
+      <span className="vp-settings__mini-line">
+        and the verse keeps its{" "}
+        <span className="vp-settings__mini-rhyme">flight</span>, then{" "}
+        <span className="vp-settings__mini-rhyme vp-settings__mini-rhyme--b">
+          home
+        </span>
+      </span>
+    </span>
+  );
+}
 
 /** Session scroll memory so reopening Settings resumes in place. */
 let savedScrollTop = 0;
 
 function Group({
   id,
+  kicker,
   heading,
   explanation,
   index,
   children,
 }: {
   id: string;
+  /** Mono contents label (INK / PAGE / MARGIN / …), paper 7.15. */
+  kicker: string;
   heading: string;
   explanation: string;
   index: number;
@@ -187,14 +197,17 @@ function Group({
   return (
     <section
       className="vp-settings__group vp-anim-rise-in"
-      style={{ "--vp-i": index, gap: 10 } as CSSProperties}
+      style={{ "--vp-i": index } as CSSProperties}
       aria-labelledby={id}
     >
       <div>
-        <h3 className="vp-settings__legend" id={id} style={HEADING}>
+        <p className="vp-settings__kicker" aria-hidden={true}>
+          {kicker}
+        </p>
+        <h3 className="vp-settings__legend" id={id}>
           {heading}
         </h3>
-        <p style={EXPLANATION}>{explanation}</p>
+        <p className="vp-settings__explanation">{explanation}</p>
       </div>
       {children}
     </section>
@@ -216,29 +229,18 @@ function SwitchRow({
 }) {
   const hintId = `vp-settings-hint-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`;
   return (
-    <div
-      className="vp-settings__row"
-      style={{ minHeight: 64, paddingTop: 8, paddingBottom: 8 }}
-    >
+    <div className="vp-settings__row">
       <span className="vp-settings__row-text">
-        <span className="vp-settings__row-label" style={LABEL}>
-          {label}
-        </span>
-        <span className="vp-settings__row-hint" id={hintId} style={HINT}>
+        <span className="vp-settings__row-label">{label}</span>
+        <span className="vp-settings__row-hint" id={hintId}>
           {hint}
         </span>
       </span>
-      {/* State in words, so it never rests on switch color/position. */}
+      {/* State in words, so it never rests on checkbox ink alone. */}
       <span
+        className="vp-settings__state"
+        data-on={checked}
         aria-hidden={true}
-        style={{
-          ...LABEL,
-          minWidth: "2.25rem",
-          textAlign: "right",
-          color: checked
-            ? "var(--vp-color-accent-strong)"
-            : "var(--vp-color-muted)",
-        }}
       >
         {checked ? "On" : "Off"}
       </span>
@@ -250,7 +252,6 @@ function SwitchRow({
         aria-describedby={hintId}
         disabled={disabled}
         className="vp-settings__switch"
-        style={{ ...TOUCH, width: 56, height: 48 }}
         onClick={() => onToggle(!checked)}
       />
     </div>
@@ -267,6 +268,8 @@ function SliderRow({
   range,
   decreaseLabel,
   increaseLabel,
+  minLabel,
+  maxLabel,
   onValue,
 }: {
   id: string;
@@ -278,6 +281,9 @@ function SliderRow({
   range: { min: number; max: number; step: number };
   decreaseLabel: string;
   increaseLabel: string;
+  /** Ruled end labels under the slider (e.g. Small / Large). */
+  minLabel: string;
+  maxLabel: string;
   onValue: (next: number) => void;
 }) {
   const hintId = `${id}-hint`;
@@ -288,41 +294,23 @@ function SliderRow({
       Number(Math.min(range.max, Math.max(range.min, next)).toFixed(4)),
     );
   };
-  const stepButton: CSSProperties = {
-    ...TOUCH,
-    width: 48,
-    height: 48,
-    flexShrink: 0,
-    borderRadius: "var(--vp-radius-md)",
-    border: "1px solid var(--vp-color-border-strong)",
-    background: "var(--vp-color-surface-raised)",
-    color: "var(--vp-color-text)",
-    fontSize: "1.375rem",
-    lineHeight: 1,
-    fontWeight: 700,
-  };
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <div className="vp-settings__slider-block">
       <label className="vp-settings__row-text" htmlFor={id}>
-        <span className="vp-settings__row-label" style={LABEL}>
-          {label}
-        </span>
-        <span className="vp-settings__row-hint" id={hintId} style={HINT}>
+        <span className="vp-settings__row-label">{label}</span>
+        <span className="vp-settings__row-hint" id={hintId}>
           {hint}
         </span>
       </label>
-      <div
-        className="vp-settings__slider"
-        style={{ minHeight: 48, gap: 8 }}
-      >
+      <div className="vp-settings__slider">
         <button
           type="button"
-          style={stepButton}
+          className="vp-settings__step"
           aria-label={decreaseLabel}
           disabled={value <= range.min}
           onClick={() => stepBy(-1)}
         >
-          −
+          <MinusIcon size={16} />
         </button>
         <input
           id={id}
@@ -333,25 +321,24 @@ function SliderRow({
           value={value}
           aria-describedby={hintId}
           aria-valuetext={spokenValueText}
-          style={{ minHeight: 48 }}
           onChange={(event) => onValue(Number(event.target.value))}
         />
         <button
           type="button"
-          style={stepButton}
+          className="vp-settings__step"
           aria-label={increaseLabel}
           disabled={value >= range.max}
           onClick={() => stepBy(1)}
         >
-          +
+          <PlusIcon size={16} />
         </button>
-        <span
-          className="vp-settings__value"
-          aria-hidden={true}
-          style={{ fontSize: "1rem", lineHeight: 1.45, minWidth: "3.5rem" }}
-        >
+        <span className="vp-settings__value" aria-hidden={true}>
           {valueText}
         </span>
+      </div>
+      <div className="vp-settings__slider-ends" aria-hidden={true}>
+        <span>{minLabel}</span>
+        <span>{maxLabel}</span>
       </div>
     </div>
   );
@@ -455,19 +442,15 @@ function OptionList<T extends string>({
   onSelect: (next: T) => void;
 }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div className="vp-settings__options">
       <span className="vp-settings__row-text">
-        <span className="vp-settings__row-label" style={LABEL}>
-          {label}
-        </span>
-        <span className="vp-settings__row-hint" style={HINT}>
-          {hint}
-        </span>
+        <span className="vp-settings__row-label">{label}</span>
+        <span className="vp-settings__row-hint">{hint}</span>
       </span>
       <div
+        className="vp-settings__option-list"
         role="radiogroup"
         aria-label={label}
-        style={{ display: "flex", flexDirection: "column", gap: 8 }}
       >
         {options.map((option) => {
           const selected = option.id === value;
@@ -477,32 +460,21 @@ function OptionList<T extends string>({
               type="button"
               role="radio"
               aria-checked={selected}
-              style={{
-                ...TOUCH,
-                minHeight: 64,
-                padding: 12,
-                textAlign: "left",
-                fontFamily: "inherit",
-                borderRadius: "var(--vp-radius-md)",
-                border: selected
-                  ? "2px solid var(--vp-color-accent-strong)"
-                  : "1px solid var(--vp-color-border-strong)",
-                background: selected
-                  ? "var(--vp-color-surface-raised)"
-                  : "var(--vp-color-surface)",
-                color: "var(--vp-color-text)",
-              }}
+              className="vp-settings__option"
               onClick={() => onSelect(option.id)}
             >
-              <span style={{ ...LABEL, display: "block" }}>
+              <span className="vp-settings__option-label">
                 {option.label}
                 {selected ? (
-                  <span style={{ color: "var(--vp-color-accent-strong)" }}>
-                    {" ✓ Selected"}
+                  <span
+                    className="vp-settings__stamp"
+                    data-selected={true}
+                  >
+                    <CheckIcon size={12} /> Selected
                   </span>
                 ) : null}
               </span>
-              <span style={{ ...HINT, display: "block" }}>
+              <span className="vp-settings__option-note">
                 {option.explanation}
               </span>
             </button>
@@ -571,46 +543,28 @@ function PluginCard({
 
   return (
     <article
+      className="vp-settings__plugin"
       aria-labelledby={`vp-plugin-title-${domId}`}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        padding: 12,
-        borderRadius: "var(--vp-radius-md)",
-        border: "1px solid var(--vp-color-border-strong)",
-        background: "var(--vp-color-surface-raised)",
-      }}
     >
-      <div
-        className="vp-settings__row"
-        style={{ minHeight: 64, paddingTop: 0, paddingBottom: 0 }}
-      >
+      <div className="vp-settings__row">
         <span className="vp-settings__row-text">
           <span
             className="vp-settings__row-label"
             id={`vp-plugin-title-${domId}`}
-            style={LABEL}
           >
             {plugin.title}
           </span>
-          <span className="vp-settings__row-hint" id={summaryId} style={HINT}>
+          <span className="vp-settings__row-hint" id={summaryId}>
             {manifest
               ? manifest.summary
               : "VersoPad could not check this plugin, so it stays off."}
           </span>
         </span>
-        {/* State in words, so it never rests on switch color/position. */}
+        {/* State in words, so it never rests on checkbox ink alone. */}
         <span
+          className="vp-settings__state"
+          data-on={plugin.enabled && !blocked}
           aria-hidden={true}
-          style={{
-            ...LABEL,
-            minWidth: 48,
-            textAlign: "right",
-            color: plugin.enabled
-              ? "var(--vp-color-accent-strong)"
-              : "var(--vp-color-muted)",
-          }}
         >
           {blocked ? "Blocked" : plugin.enabled ? "On" : "Off"}
         </span>
@@ -622,14 +576,13 @@ function PluginCard({
           aria-describedby={summaryId}
           disabled={blocked}
           className="vp-settings__switch"
-          style={{ ...TOUCH, width: 56, height: 48 }}
           onClick={() => onSetEnabled(!plugin.enabled)}
         />
       </div>
 
-      {meta ? <p style={EXPLANATION}>{meta}</p> : null}
+      {meta ? <p className="vp-settings__explanation">{meta}</p> : null}
       {manifest ? (
-        <p style={EXPLANATION}>
+        <p className="vp-settings__explanation">
           For{" "}
           {manifest.workspaces
             .map((workspace) => PLUGIN_WORKSPACE_LABELS[workspace])
@@ -639,26 +592,26 @@ function PluginCard({
       ) : null}
 
       {asksToReadText ? (
-        <p style={{ ...EXPLANATION, color: "var(--vp-color-text)", fontWeight: 700 }}>
+        <p className="vp-settings__plugin-note">
           Please note: this plugin asks to read the text of the document
           you have open.
         </p>
       ) : null}
 
       {plugin.autoDisabled ? (
-        <p style={{ ...EXPLANATION, color: "var(--vp-color-text)" }}>
+        <p className="vp-settings__status">
           VersoPad turned this plugin off after it caused problems{" "}
           {plugin.sessionErrorCount} times. You can turn it back on above.
         </p>
       ) : null}
 
       {blocked ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <p style={{ ...EXPLANATION, color: "var(--vp-color-text)", fontWeight: 700 }}>
+        <div className="vp-settings__stack">
+          <p className="vp-settings__plugin-note">
             Blocked for safety — this plugin cannot be turned on.
           </p>
           {plugin.quarantineIssues.map((issue, issueIndex) => (
-            <p key={`${issue.code}-${issueIndex}`} style={EXPLANATION}>
+            <p key={`${issue.code}-${issueIndex}`} className="vp-settings__explanation">
               {issue.message}
             </p>
           ))}
@@ -669,13 +622,7 @@ function PluginCard({
             type="button"
             aria-expanded={expanded}
             aria-controls={disclosureId}
-            className="vp-btn vp-btn--ghost"
-            style={{
-              ...ACTION_BUTTON,
-              alignSelf: "stretch",
-              color: "var(--vp-color-text)",
-              border: "1px solid var(--vp-color-border-strong)",
-            }}
+            className="vp-btn vp-btn--ghost vp-settings__action-ghost"
             onClick={onToggleExpanded}
           >
             {expanded
@@ -683,37 +630,34 @@ function PluginCard({
               : "See what this plugin can and cannot do"}
           </button>
           {expanded ? (
-            <div
-              id={disclosureId}
-              style={{ display: "flex", flexDirection: "column", gap: 8 }}
-            >
+            <div id={disclosureId} className="vp-settings__stack">
               <div>
-                <p style={{ ...LABEL, margin: 0 }}>What it can do</p>
+                <p className="vp-settings__label">What it can do</p>
                 {disclosure.can.length > 0 ? (
-                  <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                  <ul className="vp-settings__plugin-list-lines">
                     {disclosure.can.map((line) => (
-                      <li key={line} style={EXPLANATION}>
+                      <li key={line} className="vp-settings__explanation">
                         {line}
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p style={EXPLANATION}>
+                  <p className="vp-settings__explanation">
                     It asks for no access to your writing at all.
                   </p>
                 )}
               </div>
               <div>
-                <p style={{ ...LABEL, margin: 0 }}>What it can never do</p>
-                <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                <p className="vp-settings__label">What it can never do</p>
+                <ul className="vp-settings__plugin-list-lines">
                   {disclosure.cannot.map((line) => (
-                    <li key={line} style={EXPLANATION}>
+                    <li key={line} className="vp-settings__explanation">
                       {line}
                     </li>
                   ))}
                 </ul>
               </div>
-              <p style={EXPLANATION}>
+              <p className="vp-settings__explanation">
                 You saw this same list when the plugin was installed.
                 Turning the plugin off stops VersoPad using it.
               </p>
@@ -764,14 +708,15 @@ function PluginsGroup({ index }: { index: number }) {
   return (
     <Group
       id="vp-settings-plugins-heading"
+      kicker="Keep"
       heading="Plugins"
       explanation="Extra packs, like word lists, prompt decks, or export styles. Plugins can't run code yet — a plugin is only information that VersoPad itself reads, so it cannot reach the internet, open your files, or work in the background."
       index={index}
     >
       {plugins.length === 0 ? (
         <>
-          <p style={EXPLANATION}>{PLUGIN_MANAGER_EMPTY_MESSAGE}</p>
-          <p style={EXPLANATION}>
+          <p className="vp-settings__explanation">{PLUGIN_MANAGER_EMPTY_MESSAGE}</p>
+          <p className="vp-settings__explanation">
             There is no plugin store in VersoPad yet, and you do not need
             one to write. If a plugin is ever installed, it will be listed
             here with exactly what it can and cannot do, and you can turn
@@ -780,7 +725,7 @@ function PluginsGroup({ index }: { index: number }) {
         </>
       ) : (
         <>
-          <p style={EXPLANATION}>
+          <p className="vp-settings__explanation">
             {plugins.length === 1
               ? "1 plugin installed"
               : `${plugins.length} plugins installed`}
@@ -789,7 +734,7 @@ function PluginsGroup({ index }: { index: number }) {
             this phone. Nothing runs when you flip the switch — plugins
             can't run code yet.
           </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="vp-settings__plugin-list">
             {plugins.map((plugin) => (
               <PluginCard
                 key={plugin.id}
@@ -807,16 +752,7 @@ function PluginsGroup({ index }: { index: number }) {
         </>
       )}
       {notice ? (
-        <p
-          role="status"
-          aria-live="polite"
-          style={{
-            fontSize: "0.9375rem",
-            lineHeight: 1.5,
-            color: "var(--vp-color-text)",
-            margin: 0,
-          }}
-        >
+        <p role="status" aria-live="polite" className="vp-settings__status">
           {notice}
         </p>
       ) : null}
@@ -888,7 +824,7 @@ export function SettingsPanel({
     <div className="vp-sheet-backdrop" onClick={onClose}>
       <section
         ref={sheetRef}
-        className="vp-sheet"
+        className="vp-sheet vp-settings-cover"
         role="dialog"
         aria-modal="true"
         aria-labelledby="vp-settings-title"
@@ -897,28 +833,15 @@ export function SettingsPanel({
         <div className="vp-sheet__grab" aria-hidden={true} />
         <header className="vp-sheet__header">
           <h2 className="vp-sheet__title" id="vp-settings-title">
-            Settings
+            <SettingsIcon size={20} /> Settings
           </h2>
-          <span
-            className="vp-sheet__subtitle"
-            style={{ fontSize: "0.9375rem", lineHeight: 1.5 }}
-          >
+          <span className="vp-sheet__subtitle">
             Changes save on this phone and apply right away.
           </span>
           <button
             type="button"
             ref={closeRef}
-            className="vp-icon-btn"
-            style={{
-              ...TOUCH,
-              width: "auto",
-              height: 48,
-              gap: 6,
-              padding: "0 12px",
-              fontSize: "0.9375rem",
-              fontWeight: 700,
-              color: "var(--vp-color-text)",
-            }}
+            className="vp-icon-btn vp-settings__close"
             onClick={onClose}
             aria-label="Close settings"
           >
@@ -934,13 +857,19 @@ export function SettingsPanel({
             savedScrollTop = event.currentTarget.scrollTop;
           }}
         >
+          <div className="vp-settings__cover-motif" aria-hidden={true}>
+            <span />
+            <span />
+            <span />
+          </div>
           <Group
             id="vp-settings-look-heading"
+            kicker="Ink"
             heading="How it looks"
             explanation="Pick the colors VersoPad uses. Your writing does not change."
             index={0}
           >
-            <p style={{ ...LABEL, margin: 0 }}>Color theme</p>
+            <p className="vp-settings__label">Color theme</p>
             <div
               className="vp-settings__themes"
               role="radiogroup"
@@ -955,52 +884,32 @@ export function SettingsPanel({
                     role="radio"
                     aria-checked={selected}
                     className="vp-settings__theme vp-anim-pop-in"
-                    style={
-                      {
-                        "--vp-i": optionIndex,
-                        minHeight: 76,
-                        fontSize: "1rem",
-                        lineHeight: 1.45,
-                        color: "var(--vp-color-text)",
-                      } as CSSProperties
-                    }
+                    style={{ "--vp-i": optionIndex } as CSSProperties}
                     onClick={() => change({ theme: option.value })}
                   >
-                    <span
-                      className="vp-settings__swatch"
-                      aria-hidden={true}
-                      style={
-                        {
-                          background: option.swatch,
-                          "--vp-swatch-accent": option.swatchAccent,
-                        } as CSSProperties
-                      }
-                    />
-                    <span>
-                      {option.label}
-                      <span
-                        className="vp-settings__theme-note"
-                        style={{
-                          fontSize: "0.875rem",
-                          lineHeight: 1.45,
-                          color: "var(--vp-color-muted)",
-                        }}
-                      >
-                        {option.note}
+                    {option.mini === "split" ? (
+                      <span className="vp-settings__mini-split">
+                        <MiniPage theme="graphite" />
+                        <MiniPage theme="paper" />
+                      </span>
+                    ) : (
+                      <MiniPage theme={option.mini} />
+                    )}
+                    <span className="vp-settings__theme-foot">
+                      <span className="vp-settings__theme-name">
+                        {option.label}
                       </span>
                       <span
-                        style={{
-                          display: "block",
-                          fontSize: "0.875rem",
-                          lineHeight: 1.45,
-                          fontWeight: 700,
-                          color: selected
-                            ? "var(--vp-color-accent-strong)"
-                            : "var(--vp-color-muted)",
-                        }}
+                        className="vp-settings__stamp"
+                        data-selected={selected}
                       >
-                        {selected ? "✓ Selected" : "Tap to use"}
+                        {selected ? (<><CheckIcon size={12} /> Selected</>) : "Tap to use"}
                       </span>
+                    </span>
+                    {/* The note stays for assistive tech; the mini
+                        page does the describing visually. */}
+                    <span className="vp-settings__sr-only">
+                      {option.note}
                     </span>
                   </button>
                 );
@@ -1010,6 +919,7 @@ export function SettingsPanel({
 
           <Group
             id="vp-settings-page-heading"
+            kicker="Page"
             heading="Your writing page"
             explanation="How big your words are, and how much room lines get."
             index={1}
@@ -1024,6 +934,8 @@ export function SettingsPanel({
               range={FONT_SIZE_RANGE}
               decreaseLabel="Make writing text smaller"
               increaseLabel="Make writing text bigger"
+              minLabel="Small"
+              maxLabel="Large"
               onValue={(next) => change({ editorFontSizeRem: next })}
             />
             <SliderRow
@@ -1036,9 +948,11 @@ export function SettingsPanel({
               range={LINE_HEIGHT_RANGE}
               decreaseLabel="Bring lines closer together"
               increaseLabel="Add more space between lines"
+              minLabel="Tight"
+              maxLabel="Roomy"
               onValue={(next) => change({ editorLineHeight: next })}
             />
-            <p style={EXPLANATION}>
+            <p className="vp-settings__explanation">
               Preview — this is how your page will look. The faded line
               shows the dimming helper below.
             </p>
@@ -1060,6 +974,7 @@ export function SettingsPanel({
 
           <Group
             id="vp-settings-helpers-heading"
+            kicker="Margin"
             heading="Writing helpers"
             explanation="Tools that point things out while you write. Turn either off any time."
             index={2}
@@ -1080,6 +995,7 @@ export function SettingsPanel({
 
           <Group
             id="vp-settings-movement-heading"
+            kicker="Movement"
             heading="Movement"
             explanation="How much sheets and buttons move around the screen."
             index={3}
@@ -1107,6 +1023,7 @@ export function SettingsPanel({
 
           <Group
             id="vp-settings-accessibility-heading"
+            kicker="Access"
             heading="Accessibility"
             explanation="Make VersoPad easier to see, read, and use. These choices save on this phone and apply right away."
             index={4}
@@ -1121,6 +1038,8 @@ export function SettingsPanel({
               range={FONT_SCALE_RANGE}
               decreaseLabel="Make all text smaller"
               increaseLabel="Make all text bigger"
+              minLabel="100%"
+              maxLabel="200%"
               onValue={(next) => changeA11y({ fontScale: next })}
             />
             <OptionList
@@ -1158,16 +1077,7 @@ export function SettingsPanel({
               value={a11y.rhymeColorMode}
               onSelect={(next) => changeA11y({ rhymeColorMode: next })}
             />
-            <p
-              role="status"
-              aria-live="polite"
-              style={{
-                fontSize: "0.9375rem",
-                lineHeight: 1.5,
-                color: "var(--vp-color-text)",
-                margin: 0,
-              }}
-            >
+            <p role="status" aria-live="polite" className="vp-settings__status">
               Right now: {a11ySummary}.
             </p>
           </Group>
@@ -1176,29 +1086,20 @@ export function SettingsPanel({
 
           <Group
             id="vp-settings-help-heading"
+            kicker="About"
             heading="Help and starting over"
             explanation="Read the short guide again, or put every setting back how VersoPad started."
             index={6}
           >
             <div className="vp-settings__actions">
               {onOpenHelp ? (
-                <button
-                  type="button"
-                  className="vp-btn"
-                  style={ACTION_BUTTON}
-                  onClick={onOpenHelp}
-                >
+                <button type="button" className="vp-btn" onClick={onOpenHelp}>
                   Open help guide
                 </button>
               ) : null}
               <button
                 type="button"
-                className="vp-btn vp-btn--ghost"
-                style={{
-                  ...ACTION_BUTTON,
-                  color: "var(--vp-color-text)",
-                  border: "1px solid var(--vp-color-border-strong)",
-                }}
+                className="vp-btn vp-btn--ghost vp-settings__action-ghost"
                 onClick={() => {
                   onChange({
                     theme: DEFAULT_SETTINGS.theme,
@@ -1217,7 +1118,7 @@ export function SettingsPanel({
                 Reset all settings
               </button>
             </div>
-            <p style={EXPLANATION}>
+            <p className="vp-settings__explanation">
               Resetting only changes settings, including the
               accessibility choices above. Your writing is never
               touched, and plugins keep their on/off choice.
@@ -1226,12 +1127,7 @@ export function SettingsPanel({
               <p
                 role="status"
                 aria-live="polite"
-                className="vp-sheet__subtitle"
-                style={{
-                  fontSize: "0.9375rem",
-                  lineHeight: 1.5,
-                  color: "var(--vp-color-text)",
-                }}
+                className="vp-settings__status"
               >
                 Done — every setting is back to how VersoPad started.
               </p>

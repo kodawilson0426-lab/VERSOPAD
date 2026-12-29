@@ -10,9 +10,11 @@
  * its message as the clean unlock error; the passphrase field is
  * cleared after every attempt.
  *
- * Styling: inline styles over the existing --vp-* design tokens
- * (src/design/tokens.css) with fallbacks, so the component works
- * wherever the coordinator mounts it. No external assets/icons.
+ * Identity (lane 5): a wall calendar with ink tallies (one tick per
+ * entry that day, amber ring on today, quiet private marks), prompt
+ * as an index card, entries as ruled rows. Classes in
+ * src/screens/library.css, imported here; only the root keeps inline
+ * safe-area padding so the sheet contract travels with the component.
  *
  * Readability (wave3 lane7, M14 standard src/design/readability.ts):
  * plain words for private/encrypted (what it means, where it lives,
@@ -40,6 +42,7 @@ import {
   type JournalEntry,
 } from "../journal/journal";
 import { promptCycleForDate } from "../journal/prompts";
+import "../screens/library.css";
 
 export interface JournalHomeProps {
   entries: JournalEntry[];
@@ -74,155 +77,21 @@ const MONTH_NAMES = [
 ];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-const styles: Record<string, CSSProperties> = {
-  root: {
-    fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
-    color: "var(--vp-color-text, #eceef4)",
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--vp-space-4, 16px)",
-    padding:
-      "var(--vp-space-4, 16px) max(var(--vp-space-4, 16px), env(safe-area-inset-right, 0px)) calc(var(--vp-space-5, 24px) + env(safe-area-inset-bottom, 0px)) max(var(--vp-space-4, 16px), env(safe-area-inset-left, 0px))",
-    maxWidth: "var(--vp-content-max-width, 760px)",
-    minWidth: 0,
-    overflowWrap: "anywhere",
-    margin: "0 auto",
-    boxSizing: "border-box",
-    width: "100%",
-  },
-  headerRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "var(--vp-space-3, 12px)",
-    flexWrap: "wrap",
-  },
-  title: {
-    fontSize: "var(--vp-text-xl, 1.625rem)",
-    lineHeight: 1.25,
-    margin: 0,
-    overflowWrap: "anywhere",
-  },
-  // Secondary copy: 14-15px floor, never the faint token.
-  muted: {
-    color: "var(--vp-color-muted, #9ba1b1)",
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    lineHeight: 1.5,
-  },
-  // Running copy (prompt, entry preview, empty states): 16px+.
-  body: {
-    color: "var(--vp-color-text, #eceef4)",
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.55,
-  },
-  sectionLabel: {
-    color: "var(--vp-color-text, #eceef4)",
-    fontSize: "var(--vp-text-base, 1rem)",
-    fontWeight: 600,
-    lineHeight: 1.4,
-  },
-  card: {
-    background: "var(--vp-color-surface, #17181d)",
-    border: "1px solid var(--vp-color-border, #2b2e38)",
-    borderRadius: "var(--vp-radius-lg, 16px)",
-    padding: "var(--vp-space-4, 16px)",
-  },
-  button: {
-    minHeight: "max(48px, 3rem)",
-    minWidth: "48px",
-    padding: "0 var(--vp-space-4, 16px)",
-    borderRadius: "var(--vp-radius-full, 999px)",
-    border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-    background: "var(--vp-color-surface-raised, #1f2129)",
-    color: "var(--vp-color-text, #eceef4)",
-    cursor: "pointer",
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.4,
-  },
-  primaryButton: {
-    minHeight: "max(48px, 3rem)",
-    minWidth: "48px",
-    padding: "0 var(--vp-space-4, 16px)",
-    borderRadius: "var(--vp-radius-full, 999px)",
-    border: "none",
-    background: "var(--vp-color-accent, #e8b34b)",
-    color: "var(--vp-color-on-accent, #211806)",
-    cursor: "pointer",
-    fontWeight: 600,
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.4,
-  },
-  input: {
-    minHeight: "max(48px, 3rem)",
-    padding: "0 var(--vp-space-3, 12px)",
-    borderRadius: "var(--vp-radius-md, 12px)",
-    border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-    background: "var(--vp-color-surface-raised, #1f2129)",
-    color: "var(--vp-color-text, #eceef4)",
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.5,
-    boxSizing: "border-box",
-    width: "100%",
-  },
-  grid: {
-    display: "grid",
-    // minmax(0,1fr): cells shrink on 320px instead of forcing overflow;
-    // height is 48dp (cellStyle), width is grid-bound (~33px at 320px,
-    // full 48dp+ from ~430px up) — a 7-day week cannot be 7x48dp wide
-    // on a narrow phone without horizontal scrolling.
-    gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
-    gap: "4px",
-  },
-  weekday: {
-    textAlign: "center",
-    color: "var(--vp-color-muted, #9ba1b1)",
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    lineHeight: 1.4,
-    padding: "4px 0",
-    minWidth: 0,
-    overflowWrap: "anywhere",
-  },
-  chipRow: { display: "flex", gap: "8px", flexWrap: "wrap" },
-  error: {
-    color: "var(--vp-color-danger, #f0716b)",
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.5,
-  },
+const journalRootStyle: CSSProperties = {
+  fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
+  color: "var(--vp-color-text, #eceef4)",
+  display: "flex",
+  flexDirection: "column",
+  gap: "12px",
+  padding:
+    "12px max(var(--vp-space-4, 16px), env(safe-area-inset-right, 0px)) calc(var(--vp-space-5, 24px) + env(safe-area-inset-bottom, 0px)) max(var(--vp-space-4, 16px), env(safe-area-inset-left, 0px))",
+  maxWidth: "var(--vp-content-max-width, 760px)",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  margin: "0 auto",
+  boxSizing: "border-box",
+  width: "100%",
 };
-
-function cellStyle(
-  inMonth: boolean,
-  isToday: boolean,
-  selected: boolean,
-): CSSProperties {
-  return {
-    minHeight: "max(48px, 3rem)",
-    borderRadius: "var(--vp-radius-sm, 8px)",
-    border: selected
-      ? "1px solid var(--vp-color-accent, #e8b34b)"
-      : "1px solid transparent",
-    background: selected
-      ? "var(--vp-color-accent-soft, rgba(232,179,75,0.14))"
-      : "transparent",
-    color: inMonth
-      ? "var(--vp-color-text, #eceef4)"
-      : "var(--vp-color-muted, #9ba1b1)",
-    fontWeight: isToday ? 700 : 400,
-    cursor: "pointer",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "2px",
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.3,
-    padding: "2px 0",
-    minWidth: 0,
-    boxSizing: "border-box",
-    transition:
-      "background var(--vp-motion-fast, 140ms ease), border-color var(--vp-motion-fast, 140ms ease)",
-  };
-}
 
 function preview(entry: JournalEntry): string {
   // isLockedEntry, not entry.locked: a private entry whose locked
@@ -337,13 +206,13 @@ export function JournalHome({
   };
 
   return (
-    <section style={styles.root} aria-label="Journal">
-      <div style={styles.headerRow}>
+    <section className="vp-l5-journal" style={journalRootStyle} aria-label="Journal">
+      <div className="vp-l5-journal__row">
         <div>
-          <h2 style={styles.title}>Journal</h2>
+          <h2 className="vp-l5-journal__title">Journal</h2>
           {/* Cumulative totals only: they add up and never reset, so a
               quiet stretch takes nothing away. */}
-          <div style={styles.muted}>
+          <div className="vp-l5-journal__muted">
             {stats.totalEntries} {stats.totalEntries === 1 ? "entry" : "entries"} so
             far · {stats.daysWritten}{" "}
             {stats.daysWritten === 1 ? "day" : "days"} written in total
@@ -358,7 +227,7 @@ export function JournalHome({
           {(stats.currentStreak > 0 ||
             stats.daysWritten > 0 ||
             stats.longestStreak > 1) && (
-            <div style={styles.muted}>
+            <div className="vp-l5-journal__muted">
               {stats.currentStreak > 0
               ? `You've written ${stats.currentStreak} ${
                   stats.currentStreak === 1 ? "day" : "days"
@@ -372,15 +241,15 @@ export function JournalHome({
             </div>
           )}
         </div>
-        <div style={styles.chipRow}>
+        <div className="vp-l5-chip-row">
           {onLockAll && entries.some((e) => e.private && !isLockedEntry(e)) && (
-            <button type="button" style={styles.button} onClick={onLockAll}>
+            <button type="button" className="vp-l5-btn" onClick={onLockAll}>
               Lock private entries now
             </button>
           )}
           <button
             type="button"
-            style={styles.primaryButton}
+            className="vp-l5-btn vp-l5-btn--primary"
             onClick={() => onNewEntry(today)}
           >
             New entry for today
@@ -389,11 +258,11 @@ export function JournalHome({
       </div>
 
       {stats.privateEntries > 0 && (
-        <div style={styles.card}>
-          <div style={{ ...styles.sectionLabel, marginBottom: "6px" }}>
+        <div className="vp-l5-journal__card">
+          <div className="vp-l5-journal__label">
             What "private" means here
           </div>
-          <p style={{ ...styles.body, margin: 0 }}>
+          <p className="vp-l5-journal__body" style={{ margin: 0 }}>
             A private entry is scrambled (encrypted) on this phone and needs
             your passphrase to open — anyone who knows that passphrase can
             open it, so keep it to yourself. While it is locked, it is not
@@ -406,30 +275,23 @@ export function JournalHome({
         </div>
       )}
 
-      <div style={styles.card}>
-        <div style={{ ...styles.sectionLabel, marginBottom: "6px" }}>
+      <div className="vp-l5-journal__card">
+        <div className="vp-l5-journal__label">
           {promptOffset === 0 ? "Prompt for today" : "Another prompt"} ·{" "}
           {prompt.category.replace("-", " ")}
         </div>
-        <p
-          style={{
-            ...styles.body,
-            margin: "0 0 8px",
-            fontSize: "var(--vp-text-lg, 1.1875rem)",
-            fontFamily: "var(--vp-font-body, Georgia, serif)",
-          }}
-        >
+        <p className="vp-l5-journal__prompt">
           {prompt.text}
         </p>
-        <p style={{ ...styles.muted, margin: "0 0 12px" }}>
+        <p className="vp-l5-journal__muted" style={{ margin: "0 0 12px" }}>
           Optional — use it, swap it, or ignore it. Skipping a prompt never
           breaks anything, and prompts don't pile up.
         </p>
-        <div style={styles.chipRow}>
+        <div className="vp-l5-chip-row">
           {onUsePrompt && (
             <button
               type="button"
-              style={styles.button}
+              className="vp-l5-btn"
               onClick={() => onUsePrompt(prompt.text, today)}
             >
               Start an entry with this prompt
@@ -437,7 +299,7 @@ export function JournalHome({
           )}
           <button
             type="button"
-            style={styles.button}
+            className="vp-l5-btn"
             aria-label="Show a different prompt"
             onClick={() => setPromptOffset((o) => o + 1)}
           >
@@ -446,11 +308,11 @@ export function JournalHome({
         </div>
       </div>
 
-      <div style={styles.card} aria-label="Writing over the last 14 days">
-        <div style={{ ...styles.sectionLabel, marginBottom: "6px" }}>
+      <div className="vp-l5-journal__card" aria-label="Writing over the last 14 days">
+        <div className="vp-l5-journal__label">
           Last 14 days
         </div>
-        <div style={{ ...styles.muted, marginBottom: "6px" }}>
+        <div className="vp-l5-journal__muted">
           {writing.totalWords.toLocaleString()} words in entries that aren't
           private · written on {writing.activeDays} of the last 14 days
           {writing.averageWordsPerWritingDay > 0
@@ -463,13 +325,8 @@ export function JournalHome({
         <div
           role="img"
           aria-label={`Words per day, last 14 days. ${writing.label}`}
-          style={{
-            display: "flex",
-            alignItems: "flex-end",
-            gap: "3px",
-            height: "64px",
-            minWidth: 0,
-          }}
+          className="vp-l5-chart"
+          style={{ height: "64px" }}
         >
           {writing.days.map((day) => (
             <div
@@ -477,57 +334,48 @@ export function JournalHome({
               title={`${friendlyDate(day.dateKey)}: ${day.words} words counted, ${day.entries} ${
                 day.entries === 1 ? "entry" : "entries"
               }${day.privateEntries > 0 ? ` (${day.privateEntries} private — encrypted, so its words are not counted)` : ""}`}
+              className={
+                day.dateKey === today
+                  ? "vp-l5-chart__bar vp-l5-chart__bar--today"
+                  : day.entries > 0
+                    ? "vp-l5-chart__bar"
+                    : "vp-l5-chart__bar vp-l5-chart__bar--empty"
+              }
               style={{
-                flex: "1 1 0",
-                minWidth: 0,
                 height: `${Math.max(day.words > 0 ? 8 : 3, Math.round((day.words / maxDayWords) * 100))}%`,
-                borderRadius: "3px 3px 0 0",
-                background:
-                  day.dateKey === today
-                    ? "var(--vp-color-accent, #e8b34b)"
-                    : day.entries > 0
-                      ? "var(--vp-color-accent-soft, rgba(232,179,75,0.35))"
-                      : "var(--vp-color-border, #2b2e38)",
               }}
             />
           ))}
         </div>
-        <div
-          style={{
-            ...styles.muted,
-            display: "flex",
-            justifyContent: "space-between",
-            marginTop: "6px",
-          }}
-        >
+        <div className="vp-l5-journal__row vp-l5-journal__muted">
           <span>
             {writing.days[0] ? shortDate(writing.days[0].dateKey) : ""}
           </span>
           <span>today</span>
         </div>
-        <div style={{ ...styles.muted, marginTop: "6px" }}>{writing.label}</div>
-        <div style={{ ...styles.muted, marginTop: "6px" }}>
+        <div className="vp-l5-journal__muted">{writing.label}</div>
+        <div className="vp-l5-journal__muted">
           Quiet days are fine — this chart only adds up, it never takes
           anything away.
         </div>
       </div>
 
-      <div style={styles.card}>
-        <div style={styles.headerRow}>
+      <div className="vp-l5-journal__card">
+        <div className="vp-l5-journal__row">
           <button
             type="button"
-            style={styles.button}
+            className="vp-l5-btn"
             aria-label="Show the previous month"
             onClick={() => shiftMonth(-1)}
           >
             ‹ Previous
           </button>
-          <strong style={styles.sectionLabel}>
+          <strong className="vp-l5-journal__label">
             {MONTH_NAMES[viewMonth - 1]} {viewYear}
           </strong>
           <button
             type="button"
-            style={styles.button}
+            className="vp-l5-btn"
             aria-label="Show the next month"
             onClick={() => shiftMonth(1)}
           >
@@ -538,7 +386,7 @@ export function JournalHome({
             viewMonth !== Number(today.slice(5, 7))) && (
             <button
               type="button"
-              style={styles.button}
+              className="vp-l5-btn"
               onClick={() => {
                 setViewYear(Number(today.slice(0, 4)));
                 setViewMonth(Number(today.slice(5, 7)));
@@ -550,9 +398,9 @@ export function JournalHome({
             </button>
           )}
         </div>
-        <div style={{ ...styles.grid, marginTop: "12px" }} role="grid" aria-label="Journal calendar">
+        <div className="vp-l5-calendar" role="grid" aria-label="Journal calendar">
           {WEEKDAYS.map((d) => (
-            <div key={d} style={styles.weekday} aria-hidden="true">
+            <div key={d} className="vp-l5-calendar__weekday" aria-hidden="true">
               {d}
             </div>
           ))}
@@ -560,7 +408,11 @@ export function JournalHome({
             <button
               key={cell.dateKey}
               type="button"
-              style={cellStyle(cell.inMonth, cell.isToday, cell.dateKey === selectedDate)}
+              className={[
+                "vp-l5-calendar__cell",
+                cell.inMonth ? "" : "vp-l5-calendar__cell--out",
+                cell.isToday ? "vp-l5-calendar__cell--today" : "",
+              ].filter(Boolean).join(" ")}
               aria-label={`${friendlyDate(cell.dateKey)}${
                 cell.entryCount
                   ? `, ${cell.entryCount} ${cell.entryCount === 1 ? "entry" : "entries"}`
@@ -579,16 +431,12 @@ export function JournalHome({
               }}
             >
               <span>{cell.day}</span>
-              <span
-                aria-hidden="true"
-                style={{
-                  fontSize: "0.75rem",
-                  lineHeight: 1,
-                  color: "var(--vp-color-accent, #e8b34b)",
-                  visibility: cell.entryCount > 0 ? "visible" : "hidden",
-                }}
-              >
-                {cell.hasLocked ? "◆" : "●"}
+              <span className="vp-l5-calendar__tally" aria-hidden="true">
+                {cell.entryCount > 0
+                  ? cell.hasLocked
+                    ? "◆"
+                    : "|".repeat(Math.min(4, cell.entryCount))
+                  : "\u00a0"}
               </span>
             </button>
           ))}
@@ -596,7 +444,7 @@ export function JournalHome({
       </div>
 
       <input
-        style={styles.input}
+        className="vp-l5-input"
         type="search"
         value={query}
         placeholder="Search entries that aren't locked…"
@@ -605,23 +453,12 @@ export function JournalHome({
       />
 
       {tags.length > 0 && (
-        <div style={styles.chipRow} aria-label="Tags">
+        <div className="vp-l5-chip-row" aria-label="Tags">
           {tags.slice(0, 12).map(({ tag, count }) => (
             <button
               key={tag}
               type="button"
-              style={{
-                ...styles.button,
-                minHeight: "max(48px, 3rem)",
-                minWidth: "48px",
-                overflowWrap: "anywhere",
-                ...(activeTag === tag
-                  ? {
-                      background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-                      borderColor: "var(--vp-color-accent, #e8b34b)",
-                    }
-                  : {}),
-              }}
+              className="vp-l5-chip"
               aria-label={`${
                 activeTag === tag ? "Stop showing only" : "Show only"
               } entries tagged ${tag} (${count} ${count === 1 ? "entry" : "entries"})`}
@@ -634,21 +471,21 @@ export function JournalHome({
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-        <div style={styles.sectionLabel}>
+      <div className="vp-l5-stack">
+        <div className="vp-l5-journal__label">
           {searching
             ? `${visible.length} ${visible.length === 1 ? "match" : "matches"} in entries that aren't locked`
             : `Entries on ${friendlyDate(selectedDate)}${activeTag ? ` tagged #${activeTag}` : ""}`}
         </div>
         {searching && (
-          <div style={styles.muted}>
+          <div className="vp-l5-journal__muted">
             Locked private entries are never searched — unlock one first if
             what you're looking for might be inside it.
           </div>
         )}
         {visible.length === 0 && (
-          <div style={styles.card}>
-            <p style={{ ...styles.body, margin: "0 0 12px" }}>
+          <div className="vp-l5-journal__card">
+            <p className="vp-l5-journal__body" style={{ margin: "0 0 12px" }}>
               {searching
                 ? "No matches in your open entries. Locked private entries are never searched, so a match could still be hiding in one of those."
                 : "Nothing here for this day — that's fine. Add something only if you want to; an empty day costs you nothing."}
@@ -656,7 +493,7 @@ export function JournalHome({
             {!searching && (
               <button
                 type="button"
-                style={styles.primaryButton}
+                className="vp-l5-btn vp-l5-btn--primary"
                 onClick={() => onNewEntry(selectedDate)}
               >
                 Write an entry for this day
@@ -665,50 +502,43 @@ export function JournalHome({
           </div>
         )}
         {visible.map(({ entry, snippet }) => (
-          <article key={entry.id} style={styles.card}>
-            <div style={styles.headerRow}>
-              <strong
-                style={{
-                  ...styles.sectionLabel,
-                  fontSize: "var(--vp-text-lg, 1.1875rem)",
-                  minWidth: 0,
-                  overflowWrap: "anywhere",
-                }}
-              >
+          <article key={entry.id} className="vp-l5-entry">
+            <div className="vp-l5-journal__row">
+              <strong className="vp-l5-entry__title">
                 {isLockedEntry(entry)
                   ? "Private entry — locked"
                   : entry.title || "Untitled entry"}
               </strong>
-              <span style={styles.muted}>
+              <span className="vp-l5-journal__muted">
                 {new Date(entry.createdAt).toLocaleTimeString([], {
                   hour: "numeric",
                   minute: "2-digit",
                 })}
               </span>
             </div>
-            <p style={{ ...styles.body, margin: "8px 0", overflowWrap: "anywhere" }}>
+            <p className="vp-l5-journal__body" style={{ margin: "8px 0", overflowWrap: "anywhere" }}>
               {snippet || preview(entry)}
             </p>
             {entry.private && !isLockedEntry(entry) && (
-              <div style={{ ...styles.muted, marginBottom: "8px" }}>
+              <div className="vp-l5-journal__muted">
                 Private entry, unlocked for now. The saved copy stays
                 encrypted on this phone.
               </div>
             )}
             {!isLockedEntry(entry) && entryTags(entry).length > 0 && (
-              <div style={{ ...styles.muted, marginBottom: "8px" }}>
+              <div className="vp-l5-journal__muted">
                 {entryTags(entry).map((t) => `#${t}`).join(" ")}
               </div>
             )}
             {isLockedEntry(entry) ? (
               unlockingId === entry.id ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <label style={styles.sectionLabel} htmlFor={`vp-journal-pass-${entry.id}`}>
+                <div className="vp-l5-stack">
+                  <label className="vp-l5-journal__label" htmlFor={`vp-journal-pass-${entry.id}`}>
                     Passphrase for this private entry
                   </label>
                   <input
                     id={`vp-journal-pass-${entry.id}`}
-                    style={styles.input}
+                    className="vp-l5-input"
                     type="password"
                     value={passphrase}
                     placeholder="Type your passphrase"
@@ -721,14 +551,14 @@ export function JournalHome({
                     }}
                   />
                   {unlockError && (
-                    <div style={styles.error} role="alert">
+                    <div className="vp-l5-error" role="alert">
                       {unlockError}
                     </div>
                   )}
-                  <div style={styles.chipRow}>
+                  <div className="vp-l5-chip-row">
                     <button
                       type="button"
-                      style={styles.primaryButton}
+                      className="vp-l5-btn vp-l5-btn--primary"
                       disabled={unlockBusy || passphrase.length === 0}
                       onClick={() => void attemptUnlock(entry.id)}
                     >
@@ -736,7 +566,7 @@ export function JournalHome({
                     </button>
                     <button
                       type="button"
-                      style={styles.button}
+                      className="vp-l5-btn"
                       disabled={unlockBusy}
                       onClick={() => {
                         setUnlockingId(null);
@@ -747,7 +577,7 @@ export function JournalHome({
                       Cancel
                     </button>
                   </div>
-                  <div style={styles.muted}>
+                  <div className="vp-l5-journal__muted">
                     It opens in memory on this phone — the saved copy stays
                     encrypted
                     {autoLockMinutes
@@ -760,7 +590,7 @@ export function JournalHome({
               ) : (
                 <button
                   type="button"
-                  style={styles.button}
+                  className="vp-l5-btn"
                   disabled={!onUnlockEntry}
                   onClick={() => {
                     setUnlockingId(entry.id);
@@ -771,10 +601,10 @@ export function JournalHome({
                 </button>
               )
             ) : (
-              <div style={styles.chipRow}>
+              <div className="vp-l5-chip-row">
                 <button
                   type="button"
-                  style={styles.button}
+                  className="vp-l5-btn"
                   onClick={() => onSelectEntry(entry.id)}
                 >
                   Open entry
@@ -782,7 +612,7 @@ export function JournalHome({
                 {entry.private && onLockEntry && (
                   <button
                     type="button"
-                    style={styles.button}
+                    className="vp-l5-btn"
                     aria-label={`Lock ${entry.title || "this private entry"} again`}
                     onClick={() => onLockEntry(entry.id)}
                   >

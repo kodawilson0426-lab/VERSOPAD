@@ -22,6 +22,7 @@ import {
   type PanelActionResult,
   type PrivateDocumentWarning,
 } from "../creative/panelLogic";
+import "./panels.css";
 import {
   Badge,
   FilterChip,
@@ -30,8 +31,6 @@ import {
   PanelFeedback,
   PanelHeader,
   PrivateDocumentWarningBanner,
-  panelColors,
-  panelStyles,
   usePanelAction,
 } from "../creative/panelUi";
 
@@ -252,7 +251,7 @@ export function InboxPanel({
   };
 
   return (
-    <section aria-label="Idea inbox" className={className} style={panelStyles.root}>
+    <section aria-label="Idea inbox" className={`vp-pad vp-pad--tray${className ? ` ${className}` : ""}`}>
       <PanelHeader
         title="Idea inbox"
         subtitle="Capture lines, scenes, and concepts now; turn the keepers into documents later."
@@ -263,14 +262,14 @@ export function InboxPanel({
       <PanelFeedback message={feedback} />
 
       {onCaptureIdea ? (
-        <div style={panelStyles.card}>
+        <div className="vp-pad__card">
           <div>
-            <label htmlFor="vp-inbox-capture" style={panelStyles.label}>
+            <label htmlFor="vp-inbox-capture" className="vp-pad__label">
               Capture an idea
             </label>
             <textarea
               id="vp-inbox-capture"
-              style={panelStyles.textarea}
+              className="vp-pad__textarea"
               rows={3}
               value={draft}
               placeholder="A hook, a scene, a character, a title…"
@@ -289,18 +288,18 @@ export function InboxPanel({
               }}
             />
             {captureError ? (
-              <p role="alert" style={{ ...panelStyles.feedback, color: panelColors.danger, marginTop: 6 }}>
+              <p role="alert" className="vp-pad__feedback vp-pad__feedback--danger vp-pad__feedback--spaced">
                 {captureError}
               </p>
             ) : null}
           </div>
           <div>
-            <label htmlFor="vp-inbox-tags" style={panelStyles.label}>
+            <label htmlFor="vp-inbox-tags" className="vp-pad__label">
               Tags (optional, comma or space separated)
             </label>
             <input
               id="vp-inbox-tags"
-              style={panelStyles.input}
+              className="vp-pad__input"
               value={draftTags}
               placeholder="song, horror, bridge"
               disabled={anyBusy}
@@ -316,16 +315,16 @@ export function InboxPanel({
               }}
             />
           </div>
-          <div style={panelStyles.row}>
+          <div className="vp-pad__row">
             <PanelButton variant="primary" disabled={anyBusy} onClick={capture}>
               {busy === "capture" ? "Capturing…" : "Capture idea"}
             </PanelButton>
-            <span style={panelStyles.meta}>Ctrl/⌘ + Enter in the idea box also captures.</span>
+            <span className="vp-pad__meta">Ctrl/⌘ + Enter in the idea box also captures.</span>
           </div>
         </div>
       ) : null}
 
-      <div style={panelStyles.row} role="group" aria-label="Filter ideas by status">
+      <div className="vp-pad__row" role="group" aria-label="Filter ideas by status">
         {STATUS_FILTERS.map(({ status, label }) => (
           <FilterChip
             key={status}
@@ -338,12 +337,12 @@ export function InboxPanel({
       </div>
 
       <div>
-        <label htmlFor="vp-inbox-search" style={panelStyles.label}>
+        <label htmlFor="vp-inbox-search" className="vp-pad__label">
           Search ideas
         </label>
         <input
           id="vp-inbox-search"
-          style={panelStyles.input}
+          className="vp-pad__input"
           value={query}
           placeholder="Words or tags…"
           autoComplete="off"
@@ -355,10 +354,10 @@ export function InboxPanel({
       </div>
 
       {filtered.length === 0 ? (
-        <div style={panelStyles.empty}>
+        <div className="vp-pad__empty">
           {query.trim().length > 0 ? (
             <>
-              <p style={{ margin: "0 0 10px" }}>
+              <p className="vp-pad__empty-text">
                 No {statusFilter === "all" ? "" : `${statusFilter} `}ideas match “
                 {query.trim()}”.
               </p>
@@ -370,7 +369,7 @@ export function InboxPanel({
         </div>
       ) : (
         <>
-          <p style={{ ...panelStyles.meta, margin: 0 }} aria-live="polite">
+          <p className="vp-pad__meta vp-pad__meta--plain" aria-live="polite">
             {`Showing ${visible.length} of ${plural(filtered.length, "idea")}`}
           </p>
           {visible.map((idea) => {
@@ -379,8 +378,8 @@ export function InboxPanel({
             const confirmingDelete = confirmDeleteId === idea.id;
             const title = deriveIdeaTitle(idea.text);
             return (
-              <article key={idea.id} style={panelStyles.card}>
-                <div style={panelStyles.row}>
+              <article key={idea.id} className="vp-pad__card">
+                <div className="vp-pad__row">
                   {idea.status === "converted" ? (
                     <Badge tone="accent">
                       {idea.convertedTo === "section"
@@ -389,46 +388,46 @@ export function InboxPanel({
                     </Badge>
                   ) : null}
                   {idea.status === "archived" ? <Badge>Archived</Badge> : null}
-                  <span style={panelStyles.meta} title={formatPanelTimeTitle(idea.createdAt)}>
+                  <span className="vp-pad__meta" title={formatPanelTimeTitle(idea.createdAt)}>
                     {`captured ${formatPanelTime(idea.createdAt, clock)}`}
                   </span>
                   {idea.convertedAt ? (
-                    <span style={panelStyles.meta} title={formatPanelTimeTitle(idea.convertedAt)}>
+                    <span className="vp-pad__meta" title={formatPanelTimeTitle(idea.convertedAt)}>
                       {`converted ${formatPanelTime(idea.convertedAt, clock)}`}
                     </span>
                   ) : null}
                   {idea.tags.map((tag) => (
-                    <span key={tag} style={{ ...panelStyles.meta, color: panelColors.accentStrong }}>
+                    <span key={tag} className="vp-pad__meta vp-pad__meta--ink">
                       {`#${tag}`}
                     </span>
                   ))}
                 </div>
 
-                <p style={panelStyles.bodyText}>{previewText(idea.text, 420)}</p>
+                <p className="vp-pad__body">{previewText(idea.text, 420)}</p>
 
                 {converting && onConvertIdea ? (
                   <div
-                    style={panelStyles.confirmBox}
+                    className="vp-pad__card vp-pad__card--confirm"
                     role="group"
                     aria-label={`Convert idea to document: ${title}`}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setConvertingId(null);
                     }}
                   >
-                    <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                    <p className="vp-pad__body vp-pad__body--sm">
                       Create a document titled “{title}” from this idea? The idea
                       moves to Converted; its full text becomes the document body.
                     </p>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <label
                         htmlFor={`vp-convert-type-${idea.id}`}
-                        style={{ ...panelStyles.label, marginBottom: 0 }}
+                        className="vp-pad__label vp-pad__label--inline"
                       >
                         Document type
                       </label>
                       <select
                         id={`vp-convert-type-${idea.id}`}
-                        style={panelStyles.select}
+                        className="vp-pad__select"
                         value={convertDocType}
                         disabled={anyBusy}
                         onChange={(event) =>
@@ -442,7 +441,7 @@ export function InboxPanel({
                         ))}
                       </select>
                     </div>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <PanelButton
                         variant="primary"
                         disabled={anyBusy}
@@ -462,27 +461,27 @@ export function InboxPanel({
                   </div>
                 ) : sectioning && onConvertIdeaToSection ? (
                   <div
-                    style={panelStyles.confirmBox}
+                    className="vp-pad__card vp-pad__card--confirm"
                     role="group"
                     aria-label={`Add idea as section: ${title}`}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setSectioningId(null);
                     }}
                   >
-                    <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                    <p className="vp-pad__body vp-pad__body--sm">
                       Add “{title}” as a new section of the open document? The
                       idea moves to Converted; its full text becomes the section.
                     </p>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <label
                         htmlFor={`vp-section-kind-${idea.id}`}
-                        style={{ ...panelStyles.label, marginBottom: 0 }}
+                        className="vp-pad__label vp-pad__label--inline"
                       >
                         Section kind
                       </label>
                       <select
                         id={`vp-section-kind-${idea.id}`}
-                        style={panelStyles.select}
+                        className="vp-pad__select"
                         value={sectionKind}
                         disabled={anyBusy}
                         onChange={(event) =>
@@ -496,7 +495,7 @@ export function InboxPanel({
                         ))}
                       </select>
                     </div>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <PanelButton
                         variant="primary"
                         disabled={anyBusy}
@@ -516,18 +515,18 @@ export function InboxPanel({
                   </div>
                 ) : confirmingDelete ? (
                   <div
-                    style={panelStyles.confirmBox}
+                    className="vp-pad__card vp-pad__card--confirm"
                     role="group"
                     aria-label={`Confirm delete of idea: ${title}`}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setConfirmDeleteId(null);
                     }}
                   >
-                    <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                    <p className="vp-pad__body vp-pad__body--sm">
                       Delete “{title}” for good? Archiving keeps it without cluttering
                       the inbox.
                     </p>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <PanelButton
                         variant="danger"
                         disabled={anyBusy}
@@ -546,7 +545,7 @@ export function InboxPanel({
                     </div>
                   </div>
                 ) : (
-                  <div style={panelStyles.row}>
+                  <div className="vp-pad__row">
                     {idea.status === "inbox" && onConvertIdea ? (
                       <PanelButton
                         variant="primary"

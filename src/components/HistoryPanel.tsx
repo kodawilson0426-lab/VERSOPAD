@@ -12,11 +12,12 @@
 // the compact "+2 lines" count kept beside them), and what restoring
 // does before it happens. Changed lines are grouped Was/Now so the
 // reader never has to decode colour or +/- alone. Every tappable
-// target in this panel is >= 48dp; the shared panel chrome still
-// floors at 44dp, so the 48dp floor is applied locally below (same
-// pattern as SettingsPanel/HelpPanel) instead of editing shared code.
+// target in this panel is >= 48dp (the shared .vp-pad classes in
+// panels.css floor every control there). Filed-pages identity: serif
+// snapshot labels, mono tallies, stamps for branch state.
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import "./panels.css";
 import type { DiffSummary, PairedLineDiffs } from "../creative/diff";
 import {
   formatPanelTime,
@@ -33,10 +34,6 @@ import {
   PanelError,
   PanelFeedback,
   PrivateDocumentWarningBanner,
-  chipStyle,
-  panelButtonStyle,
-  panelColors,
-  panelStyles,
   usePanelAction,
   type PanelButtonVariant,
 } from "../creative/panelUi";
@@ -111,9 +108,7 @@ type PendingAction =
   | { kind: "delete"; snapshotId: string }
   | null;
 
-/* ---- 48dp local chrome (shared panelUi floors at 44dp) ---- */
-
-const TOUCH_48: CSSProperties = { minHeight: 48, minWidth: 48 };
+/* ---- 48dp local chrome (shared .vp-pad classes) ---- */
 
 function HistoryButton({
   children,
@@ -131,7 +126,7 @@ function HistoryButton({
   return (
     <button
       type="button"
-      style={{ ...panelButtonStyle(variant, disabled), ...TOUCH_48 }}
+      className={`vp-pad__btn${variant === "secondary" ? "" : ` vp-pad__btn--${variant}`}`}
       disabled={disabled}
       aria-label={ariaLabel}
       onClick={onClick}
@@ -155,7 +150,7 @@ function HistoryChip({
   return (
     <button
       type="button"
-      style={{ ...chipStyle(active), ...TOUCH_48 }}
+      className="vp-pad__chip"
       aria-pressed={active}
       aria-label={ariaLabel}
       onClick={onClick}
@@ -164,9 +159,6 @@ function HistoryChip({
     </button>
   );
 }
-
-const input48: CSSProperties = { ...panelStyles.input, minHeight: 48 };
-const select48: CSSProperties = { ...panelStyles.select, minHeight: 48 };
 
 /* ---- plain-language time + change descriptions (display only) ---- */
 
@@ -230,20 +222,6 @@ function plainChangeSentences(diff: DiffSummary): string[] {
   }
   return sentences;
 }
-
-const sectionHeading: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  fontWeight: 650,
-  lineHeight: 1.45,
-};
-
-const helperText: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.55,
-  color: panelColors.muted,
-};
 
 export function HistoryPanel({
   snapshots,
@@ -376,11 +354,11 @@ export function HistoryPanel({
   };
 
   return (
-    <section aria-label="Version history" className={className} style={panelStyles.root}>
-      <div style={panelStyles.header}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h2 style={panelStyles.title}>Version history</h2>
-          <p style={panelStyles.subtitle}>
+    <section aria-label="Version history" className={`vp-pad vp-pad--filed${className ? ` ${className}` : ""}`}>
+      <div className="vp-pad__header">
+        <div className="vp-pad__header-text">
+          <h2 className="vp-pad__title">Version history</h2>
+          <p className="vp-pad__subtitle">
             {documentTitle
               ? `Saved copies of “${documentTitle}”, grouped by branch. `
               : "Saved copies of this document, grouped by branch. "}
@@ -393,13 +371,7 @@ export function HistoryPanel({
             type="button"
             aria-label="Close Version history"
             onClick={onClose}
-            style={{
-              ...panelButtonStyle("ghost", false),
-              ...TOUCH_48,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-            }}
+            className="vp-pad__close"
           >
             <CloseIcon size={20} />
             Close
@@ -411,20 +383,20 @@ export function HistoryPanel({
       <PanelFeedback message={feedback} />
 
       {onCreateSnapshot ? (
-        <div style={panelStyles.card}>
-          <h3 style={sectionHeading}>Save a copy of how it reads right now</h3>
-          <p style={helperText}>
+        <div className="vp-pad__card">
+          <h3 className="vp-pad__section-title">Save a copy of how it reads right now</h3>
+          <p className="vp-pad__helper">
             A snapshot saves the current title and text exactly as they are.
             Taking one does not change your document — it just gives you a
             version you can come back to.
           </p>
           <div>
-            <label htmlFor="vp-history-label" style={panelStyles.label}>
+            <label htmlFor="vp-history-label" className="vp-pad__label">
               Name for this saved copy (optional)
             </label>
             <input
               id="vp-history-label"
-              style={input48}
+              className="vp-pad__input"
               value={labelDraft}
               maxLength={120}
               placeholder="Before the rewrite…"
@@ -438,15 +410,15 @@ export function HistoryPanel({
               }}
             />
           </div>
-          <div style={panelStyles.row}>
+          <div className="vp-pad__row">
             {branchNames.length > 1 ? (
               <>
-                <label htmlFor="vp-history-branch" style={{ ...panelStyles.label, marginBottom: 0 }}>
+                <label htmlFor="vp-history-branch" className="vp-pad__label vp-pad__label--inline">
                   Save it on branch
                 </label>
                 <select
                   id="vp-history-branch"
-                  style={select48}
+                  className="vp-pad__select"
                   value={selectedCreateBranch}
                   disabled={anyBusy}
                   onChange={(event) => setCreateBranch(event.target.value)}
@@ -472,12 +444,12 @@ export function HistoryPanel({
       ) : null}
 
       {groups.length > 1 ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <p style={helperText}>
+        <div className="vp-pad__stack">
+          <p className="vp-pad__helper">
             A branch is a separate line of saved copies — for example, a
             different ending kept apart from your main version. Show:
           </p>
-          <div style={panelStyles.row} role="group" aria-label="Show snapshots from branch">
+          <div className="vp-pad__row" role="group" aria-label="Show snapshots from branch">
           <HistoryChip
             label={`All branches (${snapshots.length})`}
             active={effectiveBranchFilter === null}
@@ -497,7 +469,7 @@ export function HistoryPanel({
       ) : null}
 
       {snapshots.length === 0 ? (
-        <div style={panelStyles.empty}>
+        <div className="vp-pad__empty">
           No snapshots yet — there is no saved copy to restore.
           {onCreateSnapshot
             ? " Take one before a big rewrite and you can always come back to the version you have now."
@@ -505,20 +477,14 @@ export function HistoryPanel({
         </div>
       ) : (
         shownGroups.map((group) => (
-          <div key={group.name} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ ...panelStyles.row, gap: 8 }}>
-              <h3
-                style={{
-                  margin: 0,
-                  fontSize: "var(--vp-text-base, 1rem)",
-                  fontWeight: 650,
-                }}
-              >
+          <div key={group.name} className="vp-pad__stack vp-pad__stack--lg">
+            <div className="vp-pad__row">
+              <h3 className="vp-pad__section-title">
                 {group.name}
               </h3>
               {group.isMain ? <Badge tone="accent">Main branch</Badge> : null}
               {activeBranchName === group.name ? <Badge>Current</Badge> : null}
-              <span style={panelStyles.meta}>
+              <span className="vp-pad__meta">
                 {`${plural(group.snapshotCount, "saved copy", "saved copies")}${
                   group.updatedAt > 0
                     ? ` · newest saved ${formatPanelTime(group.updatedAt, clock)} (${exactSavedTime(group.updatedAt)})`
@@ -526,27 +492,27 @@ export function HistoryPanel({
                 }`}
               </span>
               {activeBranchName === group.name ? (
-                <span style={panelStyles.meta}>
+                <span className="vp-pad__meta">
                   You are working on this branch now.
                 </span>
               ) : null}
             </div>
 
             {group.snapshots.length === 0 ? (
-              <div style={panelStyles.empty}>No saved copies on this branch yet.</div>
+              <div className="vp-pad__empty">No saved copies on this branch yet.</div>
             ) : (
               group.snapshots.map((snapshot) => {
                 const diff = diffSummaries?.get(snapshot.id);
                 const isPending = pending?.snapshotId === snapshot.id;
                 return (
-                  <article key={snapshot.id} style={panelStyles.card}>
-                    <div style={{ ...panelStyles.row, alignItems: "baseline" }}>
-                      <strong style={{ fontSize: "var(--vp-text-base, 1rem)", overflowWrap: "anywhere" }}>
+                  <article key={snapshot.id} className="vp-pad__card">
+                    <div className="vp-pad__row vp-pad__row--baseline">
+                      <strong className="vp-pad__plan-title">
                         {snapshot.label}
                       </strong>
                       {snapshot.isBranchHead ? <Badge tone="accent">Branch head</Badge> : null}
                     </div>
-                    <p style={helperText}>
+                    <p className="vp-pad__helper">
                       Saved{" "}
                       <time
                         dateTime={
@@ -567,7 +533,7 @@ export function HistoryPanel({
                         : ""}
                       .
                     </p>
-                    <div style={panelStyles.meta}>
+                    <div className="vp-pad__meta">
                       <span>
                         {`This copy: ${plural(snapshot.wordCount, "word")} · ${plural(snapshot.lineCount, "line")}`}
                       </span>
@@ -581,14 +547,14 @@ export function HistoryPanel({
                       <div
                         role="group"
                         aria-label={`What changed since ${snapshot.label}`}
-                        style={{ display: "flex", flexDirection: "column", gap: 4 }}
+                        className="vp-pad__stack vp-pad__stack--sm"
                       >
-                        <h4 style={sectionHeading}>
+                        <h4 className="vp-pad__section-title">
                           What changed since this snapshot
                         </h4>
-                        <p style={helperText}>
+                        <p className="vp-pad__helper">
                           {plainChangeSentences(diff).join(" ")}{" "}
-                          <span style={panelStyles.meta}>
+                          <span className="vp-pad__meta">
                             {diff.identical
                               ? "Matches current text"
                               : `Current vs this: ${diff.summaryText}`}
@@ -597,7 +563,7 @@ export function HistoryPanel({
                       </div>
                     ) : null}
                     {snapshot.note ? (
-                      <p style={{ ...panelStyles.bodyText, color: panelColors.muted, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                      <p className="vp-pad__body vp-pad__body--sm vp-pad__body--muted">
                         {snapshot.note}
                       </p>
                     ) : null}
@@ -605,15 +571,15 @@ export function HistoryPanel({
                       <div
                         role="group"
                         aria-label={`Changed lines since ${snapshot.label}`}
-                        style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}
+                        className="vp-pad__stack"
                       >
-                        <h4 style={sectionHeading}>
+                        <h4 className="vp-pad__section-title">
                           {`Changed lines — showing ${Math.min(3, wordDiffs.get(snapshot.id)!.pairs.length)} of ${
                             wordDiffs.get(snapshot.id)!.pairs.length +
                             wordDiffs.get(snapshot.id)!.truncatedPairs
                           } edited ${wordDiffs.get(snapshot.id)!.pairs.length + wordDiffs.get(snapshot.id)!.truncatedPairs === 1 ? "line" : "lines"}`}
                         </h4>
-                        <p style={helperText}>
+                        <p className="vp-pad__helper">
                           Each line is shown twice: <strong>Was</strong> is how
                           it reads in this saved copy (struck-through words are
                           gone now), <strong>Now</strong> is how it reads in
@@ -624,27 +590,15 @@ export function HistoryPanel({
                         {wordDiffs.get(snapshot.id)!.pairs.slice(0, 3).map((pair) => (
                           <div
                             key={`${pair.aIndex}-${pair.bIndex}`}
-                            style={{
-                              border: `1px solid ${panelColors.border}`,
-                              borderRadius: "var(--vp-radius-sm, 8px)",
-                              padding: "8px 10px",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 4,
-                              minWidth: 0,
-                            }}
+                            className="vp-pad__diff-pair"
                           >
-                            <span style={panelStyles.meta}>
+                            <span className="vp-pad__meta">
                               {pair.bIndex >= 0
                                 ? `Line ${pair.bIndex + 1} in your current text`
                                 : "Changed line"}
                             </span>
                             <p
-                              style={{
-                                ...panelStyles.bodyText,
-                                fontSize: "var(--vp-text-sm, 0.875rem)",
-                                overflowWrap: "anywhere",
-                              }}
+                              className="vp-pad__body vp-pad__body--sm"
                             >
                               <strong>Was: </strong>
                               {pair.words.ops
@@ -655,11 +609,7 @@ export function HistoryPanel({
                                   ) : (
                                     <del
                                       key={opIndex}
-                                      style={{
-                                        color: panelColors.danger,
-                                        background: panelColors.dangerSoft,
-                                        textDecoration: "line-through",
-                                      }}
+                                      className="vp-pad__del"
                                     >
                                       {op.text}
                                     </del>
@@ -667,11 +617,7 @@ export function HistoryPanel({
                                 )}
                             </p>
                             <p
-                              style={{
-                                ...panelStyles.bodyText,
-                                fontSize: "var(--vp-text-sm, 0.875rem)",
-                                overflowWrap: "anywhere",
-                              }}
+                              className="vp-pad__body vp-pad__body--sm"
                             >
                               <strong>Now: </strong>
                               {pair.words.ops
@@ -682,10 +628,7 @@ export function HistoryPanel({
                                   ) : (
                                     <ins
                                       key={opIndex}
-                                      style={{
-                                        color: panelColors.success,
-                                        textDecoration: "underline",
-                                      }}
+                                      className="vp-pad__ins"
                                     >
                                       {op.text}
                                     </ins>
@@ -698,7 +641,7 @@ export function HistoryPanel({
                           Math.min(3, wordDiffs.get(snapshot.id)!.pairs.length) +
                           wordDiffs.get(snapshot.id)!.truncatedPairs >
                         0 ? (
-                          <span style={panelStyles.meta}>
+                          <span className="vp-pad__meta">
                             {`${wordDiffs.get(snapshot.id)!.pairs.length - Math.min(3, wordDiffs.get(snapshot.id)!.pairs.length) + wordDiffs.get(snapshot.id)!.truncatedPairs} more edited lines are not shown here — the counts above still cover all of them.`}
                           </span>
                         ) : null}
@@ -707,7 +650,7 @@ export function HistoryPanel({
 
                     {!isPending &&
                     (onRestoreSnapshot || onBranchFromSnapshot || onDeleteSnapshot) ? (
-                      <div style={panelStyles.row}>
+                      <div className="vp-pad__row">
                         {onRestoreSnapshot ? (
                           <HistoryButton
                             disabled={anyBusy}
@@ -740,7 +683,7 @@ export function HistoryPanel({
                       </div>
                     ) : null}
                     {!isPending && onRestoreSnapshot ? (
-                      <p style={helperText}>
+                      <p className="vp-pad__helper">
                         Restore makes your document match this saved copy
                         again. Nothing changes until you confirm on the next
                         step.
@@ -749,17 +692,17 @@ export function HistoryPanel({
 
                     {isPending && pending.kind === "restore" ? (
                       <div
-                        style={panelStyles.confirmBox}
+                        className="vp-pad__card vp-pad__card--confirm"
                         role="group"
                         aria-label={`Confirm restore of ${snapshot.label}`}
                         onKeyDown={(event) => {
                           if (event.key === "Escape") setPending(null);
                         }}
                       >
-                        <h4 style={sectionHeading}>
+                        <h4 className="vp-pad__section-title">
                           Restore this saved copy?
                         </h4>
-                        <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                        <p className="vp-pad__body vp-pad__body--sm">
                           “{snapshot.label}” was saved{" "}
                           {formatPanelTime(snapshot.createdAt, clock)}
                           {exactSavedTime(snapshot.createdAt)
@@ -769,7 +712,7 @@ export function HistoryPanel({
                           your current title and text with that copy, exactly
                           as it was then.
                         </p>
-                        <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)", color: panelColors.muted }}>
+                        <p className="vp-pad__body vp-pad__body--sm vp-pad__body--muted">
                           {diff
                             ? diff.identical
                               ? "Its text already matches your current text, so only the title may change."
@@ -779,7 +722,7 @@ export function HistoryPanel({
                             ? "Before anything is replaced, your current version is saved as a new snapshot — so you can undo this restore by restoring that one."
                             : "Your current version will not be saved automatically. If you might want it back, cancel and take a snapshot of it first."}
                         </p>
-                        <div style={panelStyles.row}>
+                        <div className="vp-pad__row">
                           <HistoryButton
                             variant="primary"
                             disabled={anyBusy}
@@ -797,7 +740,7 @@ export function HistoryPanel({
 
                     {isPending && pending.kind === "branch" ? (
                       <div
-                        style={panelStyles.confirmBox}
+                        className="vp-pad__card vp-pad__card--confirm"
                         role="group"
                         aria-label={`Branch from ${snapshot.label}`}
                         onKeyDown={(event) => {
@@ -805,12 +748,12 @@ export function HistoryPanel({
                         }}
                       >
                         <div>
-                          <label htmlFor={`vp-branch-name-${snapshot.id}`} style={panelStyles.label}>
+                          <label htmlFor={`vp-branch-name-${snapshot.id}`} className="vp-pad__label">
                             Name for the new branch
                           </label>
                           <input
                             id={`vp-branch-name-${snapshot.id}`}
-                            style={input48}
+                            className="vp-pad__input"
                             value={branchNameDraft}
                             maxLength={60}
                             placeholder="darker-ending"
@@ -828,11 +771,11 @@ export function HistoryPanel({
                             }}
                           />
                           {branchNameError ? (
-                            <p role="alert" style={{ ...panelStyles.feedback, color: panelColors.danger, marginTop: 6 }}>
+                            <p role="alert" className="vp-pad__feedback vp-pad__feedback--danger vp-pad__feedback--spaced">
                               {branchNameError}
                             </p>
                           ) : (
-                            <p style={{ ...panelStyles.subtitle, marginTop: 6 }}>
+                            <p className="vp-pad__helper">
                               A branch is a separate line of saved copies. The
                               new one starts from “{snapshot.label}” so you can
                               take that version in a different direction —
@@ -841,7 +784,7 @@ export function HistoryPanel({
                             </p>
                           )}
                         </div>
-                        <div style={panelStyles.row}>
+                        <div className="vp-pad__row">
                           <HistoryButton
                             variant="primary"
                             disabled={anyBusy}
@@ -859,15 +802,15 @@ export function HistoryPanel({
 
                     {isPending && pending.kind === "delete" ? (
                       <div
-                        style={panelStyles.confirmBox}
+                        className="vp-pad__card vp-pad__card--confirm"
                         role="group"
                         aria-label={`Confirm delete of ${snapshot.label}`}
                         onKeyDown={(event) => {
                           if (event.key === "Escape") setPending(null);
                         }}
                       >
-                        <h4 style={sectionHeading}>Delete this saved copy?</h4>
-                        <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                        <h4 className="vp-pad__section-title">Delete this saved copy?</h4>
+                        <p className="vp-pad__body vp-pad__body--sm">
                           “{snapshot.label}” (saved{" "}
                           {formatPanelTime(snapshot.createdAt, clock)}
                           {exactSavedTime(snapshot.createdAt)
@@ -877,7 +820,7 @@ export function HistoryPanel({
                           able to restore it. Your current document is not
                           changed.
                         </p>
-                        <div style={panelStyles.row}>
+                        <div className="vp-pad__row">
                           <HistoryButton
                             variant="danger"
                             disabled={anyBusy}

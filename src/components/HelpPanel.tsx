@@ -9,13 +9,17 @@
  * Help. Dismissing is just onClose; the coordinator persists the
  * dismissal so it does not nag, and reopening never resets anything.
  *
+ * Identity (lane 6, BUILD-PAPER-IDENTITY 7.16): the printed manual
+ * leaf — contents index of ruled rows with mono tallies, numbered
+ * sections, serif headings, sans answers. Styling in help.css; no
+ * inline type overrides, so Help rejoins the shared scale.
+ *
  * Readability (M14 standard, src/design/readability.ts): plain-language
- * grouped headings, body text 16px / secondary 15px at line-height
+ * grouped headings, body text 15px / secondary 14px at line-height
  * >= 1.5, full-strength text token for body copy (audited >= 4.5:1 on
- * the sheet surface in every theme), jump-to-topic buttons so the
- * sheet is scannable instead of one long scroll, and every tap target
- * >= 48dp (set inline; the shared --vp-touch-target token still
- * floors at 44px).
+ * the sheet surface in every theme), a contents index so the sheet
+ * is scannable instead of one long scroll, and every tap target
+ * >= 48dp (help.css floors targets at max(48px, --vp-touch-target)).
  *
  * Resumption: reopening Help in the same session returns to the scroll
  * position the writer left, so checking Settings and coming back does
@@ -37,6 +41,7 @@ import { useEffect, useRef } from "react";
 import type { CSSProperties } from "react";
 import { useDialogFocusTrap } from "../creative/panelUi";
 import { CloseIcon, LogoMark } from "../icons";
+import "./help.css";
 
 export interface HelpPanelProps {
   open: boolean;
@@ -121,35 +126,6 @@ const TOOLS_TABS: ReadonlyArray<{
   },
 ];
 
-/* Readability floors, applied inline (see header note). */
-const TOUCH: CSSProperties = { minWidth: 48, minHeight: 48 };
-const HEADING: CSSProperties = {
-  fontSize: "1.125rem",
-  lineHeight: 1.45,
-  fontWeight: 800,
-  color: "var(--vp-color-text)",
-  margin: 0,
-};
-const BODY: CSSProperties = {
-  fontSize: "1rem",
-  lineHeight: 1.6,
-  color: "var(--vp-color-text)",
-  margin: 0,
-};
-const SUBHEADING: CSSProperties = {
-  fontSize: "1rem",
-  lineHeight: 1.45,
-  fontWeight: 800,
-  color: "var(--vp-color-text)",
-  margin: 0,
-};
-const SECONDARY: CSSProperties = {
-  fontSize: "0.9375rem",
-  lineHeight: 1.55,
-  color: "var(--vp-color-muted)",
-  margin: 0,
-};
-
 const TOPICS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "vp-help-write-heading", label: "What you can write" },
   { id: "vp-help-tools-heading", label: "Tools hub" },
@@ -203,7 +179,7 @@ export function HelpPanel({
     <div className="vp-sheet-backdrop" onClick={onClose}>
       <section
         ref={sheetRef}
-        className="vp-sheet"
+        className="vp-sheet vp-help-leaf"
         role="dialog"
         aria-modal="true"
         aria-labelledby="vp-help-title"
@@ -214,26 +190,13 @@ export function HelpPanel({
           <h2 className="vp-sheet__title" id="vp-help-title">
             {firstRun ? "Welcome to VersoPad" : "Help"}
           </h2>
-          <span
-            className="vp-sheet__subtitle"
-            style={{ fontSize: "0.9375rem", lineHeight: 1.5 }}
-          >
+          <span className="vp-sheet__subtitle">
             A writing studio that lives on your phone
           </span>
           <button
             type="button"
             ref={closeRef}
-            className="vp-icon-btn"
-            style={{
-              ...TOUCH,
-              width: "auto",
-              height: 48,
-              gap: 6,
-              padding: "0 12px",
-              fontSize: "0.9375rem",
-              fontWeight: 700,
-              color: "var(--vp-color-text)",
-            }}
+            className="vp-icon-btn vp-help__close"
             onClick={onClose}
             aria-label="Close help"
           >
@@ -251,51 +214,49 @@ export function HelpPanel({
         >
           <div className="vp-help__mark vp-anim-pop-in" aria-hidden={true}>
             <LogoMark size={44} />
+            <span className="vp-help__motif">
+              <span />
+              <span />
+              <span />
+            </span>
           </div>
 
-          <p style={SECONDARY}>
+          <p className="vp-help__intro">
             Short answers about writing, the tools, and privacy.
             Reading this changes nothing — close it and reopen it, and
             you will be back at the same spot.
           </p>
 
-          <nav
-            aria-label="Help topics"
-            style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-          >
-            {TOPICS.map((topic) => (
+          <nav aria-label="Help topics" className="vp-help__contents">
+            {TOPICS.map((topic, topicIndex) => (
               <button
                 key={topic.id}
                 type="button"
-                className="vp-btn"
-                style={{
-                  ...TOUCH,
-                  padding: "0 16px",
-                  fontSize: "0.9375rem",
-                  lineHeight: 1.45,
-                  color: "var(--vp-color-text)",
-                }}
+                className="vp-help__contents-item"
                 onClick={() => jumpTo(topic.id)}
               >
+                <span className="vp-help__contents-number" aria-hidden={true}>
+                  {String(topicIndex + 1).padStart(2, "0")}
+                </span>
                 {topic.label}
               </button>
             ))}
           </nav>
 
           <div className="vp-help__section vp-anim-rise-in" style={{ "--vp-i": 0 } as CSSProperties}>
-            <h3 className="vp-help__heading" style={HEADING}>
+            <h3 className="vp-help__heading">
               Your writing stays on this phone
             </h3>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               VersoPad is <strong>local-first</strong>: no account, no ads,
               no tracking, and it works fully offline. Your words are
               stored on this device. Analysis — rhymes, syllables, the
               thesaurus — runs from dictionaries bundled in the app, so
               nothing you write is sent anywhere to be “checked”.
             </p>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               <strong>New here?</strong> Start a piece, write a few
-              lines, then tap <strong>Tools</strong> while writing.
+              lines, then tap <strong>Binder</strong> while writing.
               That is where the rhyme, lens, and word tools live. You
               never have to use them — the page works on its own.
             </p>
@@ -306,11 +267,10 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-write-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               What you can write
             </h3>
-            <p style={SECONDARY}>
+            <p className="vp-help__secondary">
               Pick a kind when you start a piece. You can change your
               mind later — the tools follow the kind.
             </p>
@@ -319,55 +279,25 @@ export function HelpPanel({
                 <li
                   key={type.name}
                   className="vp-help__type vp-anim-rise-in"
-                  style={
-                    {
-                      "--vp-i": typeIndex,
-                      minHeight: 48,
-                      paddingTop: 10,
-                      paddingBottom: 10,
-                      alignItems: "stretch",
-                    } as CSSProperties
-                  }
+                  style={{ "--vp-i": typeIndex } as CSSProperties}
                 >
                   <span
                     className="vp-help__spine vp-spine"
                     aria-hidden={true}
                     style={{ "--vp-spine": type.spine } as CSSProperties}
                   />
-                  <span
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 2,
-                      minWidth: 0,
-                    }}
-                  >
-                    <span
-                      className="vp-help__type-name"
-                      style={{
-                        fontSize: "1rem",
-                        lineHeight: 1.45,
-                        minWidth: 0,
-                        color: "var(--vp-color-text)",
-                      }}
-                    >
+                  <span className="vp-help__type-text">
+                    <span className="vp-help__type-name">
                       {type.name}
                     </span>
-                    <span
-                      className="vp-help__type-desc"
-                      style={{
-                        fontSize: "0.9375rem",
-                        lineHeight: 1.55,
-                        color: "var(--vp-color-muted)",
-                      }}
-                    >
+                    <span className="vp-help__type-desc">
                       {type.desc}
                     </span>
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Every piece is built from <strong>sections</strong> you can
               reorder. Focus mode dims everything except where you are,
               and saved earlier versions keep old drafts safe to branch
@@ -380,12 +310,11 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-tools-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               The Tools hub
             </h3>
-            <p className="vp-help__body" style={BODY}>
-              While writing, tap <strong>Tools</strong>. One sheet holds
+            <p className="vp-help__body">
+              While writing, tap <strong>Binder</strong>. One sheet holds
               six tools, each named in plain words with a line saying
               what it does. Opening a tool never rewrites your piece —
               tools describe and suggest, and you decide what goes in.
@@ -395,48 +324,18 @@ export function HelpPanel({
                 <li
                   key={tab.name}
                   className="vp-help__type vp-anim-rise-in"
-                  style={
-                    {
-                      "--vp-i": tabIndex,
-                      minHeight: 48,
-                      paddingTop: 10,
-                      paddingBottom: 10,
-                      alignItems: "stretch",
-                    } as CSSProperties
-                  }
+                  style={{ "--vp-i": tabIndex } as CSSProperties}
                 >
                   <span
                     className="vp-help__spine vp-spine"
                     aria-hidden={true}
                     style={{ "--vp-spine": tab.spine } as CSSProperties}
                   />
-                  <span
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 2,
-                      minWidth: 0,
-                    }}
-                  >
-                    <span
-                      className="vp-help__type-name"
-                      style={{
-                        fontSize: "1rem",
-                        lineHeight: 1.45,
-                        minWidth: 0,
-                        color: "var(--vp-color-text)",
-                      }}
-                    >
+                  <span className="vp-help__type-text">
+                    <span className="vp-help__type-name">
                       {tab.name}
                     </span>
-                    <span
-                      className="vp-help__type-desc"
-                      style={{
-                        fontSize: "0.9375rem",
-                        lineHeight: 1.55,
-                        color: "var(--vp-color-muted)",
-                      }}
-                    >
+                    <span className="vp-help__type-desc">
                       {tab.desc}
                     </span>
                   </span>
@@ -450,11 +349,10 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-rhyme-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Rhyme colors
             </h3>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Lines that end in rhyming sounds share a color, like{" "}
               <span className="vp-rhyme vp-rhyme--0 vp-rhyme-in">light</span>{" "}
               and{" "}
@@ -462,7 +360,7 @@ export function HelpPanel({
               Same color means same rhyme family, so you can see your
               pattern at a glance while you write.
             </p>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Color is never the only clue. In the Tools hub’s{" "}
               <strong>Rhyme scheme</strong>, each family also has a
               letter — A, B, C, and so on — and its own underline
@@ -470,7 +368,7 @@ export function HelpPanel({
               there means that line ending does not rhyme with any
               other line yet.
             </p>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Two honest limits: the Rhyme scheme view works from
               spelling, so it is an estimate — check it with your ear.
               And for words the pronunciation dictionary does not know,
@@ -485,12 +383,11 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-lenses-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Lenses and genres
             </h3>
-            <h4 style={SUBHEADING}>What a lens is</h4>
-            <p className="vp-help__body" style={BODY}>
+            <h4 className="vp-help__subheading">What a lens is</h4>
+            <p className="vp-help__body">
               A lens is one tradition’s way of noticing — rap flow,
               blues form, the sonnet, classical rhetoric, and many
               more, grouped under music and language theory, forms and
@@ -499,7 +396,7 @@ export function HelpPanel({
               the Tools hub’s Knowledge lenses and its notes about your
               lines appear; turn it off and its notes go away.
             </p>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Lenses describe, they never grade. There is no score and
               no “wrong”. Each lens also shows why it notices what it
               does, what it assumes, where it may not fit your writing,
@@ -510,8 +407,8 @@ export function HelpPanel({
               works the same way for story shape: traditions side by
               side, none of them the correct one.
             </p>
-            <h4 style={SUBHEADING}>Starting from a genre</h4>
-            <p className="vp-help__body" style={BODY}>
+            <h4 className="vp-help__subheading">Starting from a genre</h4>
+            <p className="vp-help__body">
               Not sure which lenses to try? “Start from a genre” turns
               on a few at once — rap / hip-hop, pop, country, blues,
               jazz, gospel, rock / metal, EDM / dance, musical
@@ -528,12 +425,11 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-dictionary-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Dictionary and Word Lab
             </h3>
-            <h4 style={SUBHEADING}>Word finder, in the Tools hub</h4>
-            <p className="vp-help__body" style={BODY}>
+            <h4 className="vp-help__subheading">Word finder, in the Tools hub</h4>
+            <p className="vp-help__body">
               A quick spelling search over a list of common words plus
               the words already in your piece. Search all ways, or
               narrow it to “starts with”, “close spelling” (typos
@@ -541,8 +437,8 @@ export function HelpPanel({
               each word matched. It does <strong>not</strong> show
               definitions, and it never invents words.
             </p>
-            <h4 style={SUBHEADING}>Word Lab, for deeper word work</h4>
-            <p className="vp-help__body" style={BODY}>
+            <h4 className="vp-help__subheading">Word Lab, for deeper word work</h4>
+            <p className="vp-help__body">
               Word Lab searches by sound and meaning:{" "}
               <strong>Rhymes</strong> from the bundled pronunciation
               dictionary, <strong>Same meaning</strong>,{" "}
@@ -554,7 +450,7 @@ export function HelpPanel({
               your cursor or copies it — the sheet says which before
               you tap.
             </p>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               For names and slang the dictionary misses, you can teach
               VersoPad your own pronunciation in Word Lab, so rhymes
               can find them. Until then, results for unknown words are
@@ -568,11 +464,10 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-privacy-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Private means private
             </h3>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               A private entry is scrambled (encrypted) on this phone with a
               key from your passphrase, and anyone who knows that passphrase
               can open it. The library shows it as “Private entry” instead
@@ -590,11 +485,10 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-backup-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Backups and sync, honestly
             </h3>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Nothing leaves this phone unless you send it. You can
               export pieces (text, Markdown, Word, PDF, EPUB, Fountain,
               JSON) through the share sheet, export a
@@ -614,11 +508,10 @@ export function HelpPanel({
               className="vp-help__heading"
               id="vp-help-yours-heading"
               tabIndex={-1}
-              style={HEADING}
             >
               Make it yours
             </h3>
-            <p className="vp-help__body" style={BODY}>
+            <p className="vp-help__body">
               Settings has dark, light, and high-contrast themes, writing
               text size and line spacing, section dimming, rhyme colors,
               and less movement. It can also reopen this guide, and
@@ -628,30 +521,13 @@ export function HelpPanel({
 
           <div className="vp-help__footer">
             {onOpenSettings ? (
-              <button
-                type="button"
-                className="vp-btn"
-                style={{
-                  ...TOUCH,
-                  minHeight: 52,
-                  fontSize: "1rem",
-                  lineHeight: 1.45,
-                  color: "var(--vp-color-text)",
-                }}
-                onClick={onOpenSettings}
-              >
+              <button type="button" className="vp-btn" onClick={onOpenSettings}>
                 Open settings
               </button>
             ) : null}
             <button
               type="button"
               className="vp-btn vp-btn--primary"
-              style={{
-                ...TOUCH,
-                minHeight: 52,
-                fontSize: "1rem",
-                lineHeight: 1.45,
-              }}
               onClick={onClose}
             >
               {firstRun ? "Start writing" : "Done"}

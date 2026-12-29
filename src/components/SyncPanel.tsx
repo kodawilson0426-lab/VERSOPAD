@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import "./panels.css";
 import * as bridgeNs from "../native/bridge";
 import {
   addSavedWord,
@@ -2244,12 +2244,11 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
   const secureStoreResetCard = (
     <div
-      style={cardStyle}
-      className="vp-anim-panel-in"
+      className="vp-anim-panel-in vp-pad__card"
       aria-label="Clear saved sign-ins"
     >
-      <h2 style={headingStyle}>Saved sign-ins can't be read?</h2>
-      <p style={hintStyle}>
+      <h2 className="vp-pad__section-title">Saved sign-ins can't be read?</h2>
+      <p className="vp-pad__hint">
         {secureStoreResetNeeded
           ? "This device's secure-storage key changed or was damaged, so your saved sync passwords and sign-ins can no longer be read. Clearing them lets you enter them again. "
           : "If saved sync passwords or sign-ins ever become unreadable (for example after a device security change), clearing them here lets you enter them again. "}
@@ -2260,24 +2259,24 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         sent to or deleted from any server or cloud account.
       </p>
       {resetError && (
-        <p style={errorStyle} role="alert">
+        <p className="vp-pad__error-text" role="alert">
           {resetError}
         </p>
       )}
       {resetNotice && (
-        <p style={noticeStyle} role="status">
+        <p className="vp-pad__notice" role="status">
           {resetNotice}
         </p>
       )}
       {resetPhase === "armed" || resetPhase === "resetting" ? (
         <>
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             This permanently clears every saved password and sign-in
             listed above, on this device only. You'll need to enter
             passwords and sign in again. Your documents and backups stay
             exactly as they are.
           </p>
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             <button
               type="button"
               className="vp-btn"
@@ -2299,7 +2298,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           </div>
         </>
       ) : (
-        <div style={actionsStyle}>
+        <div className="vp-pad__row vp-pad__row--end">
           <button
             type="button"
             className="vp-btn"
@@ -2319,8 +2318,8 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
   /* ---------------- Render ---------------- */
 
   return (
-    <section ref={trapRootRef} aria-label="Backup and sync" style={panelStyle}>
-      <p style={hintStyle}>
+    <section ref={trapRootRef} aria-label="Backup and sync" className="vp-pad vp-pad--ledger">
+      <p className="vp-pad__hint">
         Optional, and your writing stays on this device unless you
         choose otherwise below. Every backup here is one encrypted
         (locked) .versopad-backup file: it is locked with your
@@ -2334,9 +2333,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       {secureStoreResetSurfaced && secureStoreResetCard}
 
       {/* Export */}
-      <div style={cardStyle}>
-        <h2 style={headingStyle}>Save a backup file (encrypted)</h2>
-        <p style={hintStyle}>
+      <div className="vp-pad__card">
+        <h2 className="vp-pad__section-title">Save a backup file (encrypted)</h2>
+        <p className="vp-pad__hint">
           Format: one .versopad-backup file holding your whole library —
           every document, private entries still locked with their own
           passphrases, saved words, and pronunciation fixes. Where it
@@ -2365,7 +2364,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           autoComplete="new-password"
           aria-label="Repeat that passphrase"
         />
-        <p style={hintStyle}>
+        <p className="vp-pad__hint">
           {exportAssessment
             ? `${exportAssessment.label}. ${exportAssessment.hint} `
             : ""}
@@ -2375,16 +2374,16 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           passphrases after you restore.
         </p>
         {exportError && (
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             {exportError}
           </p>
         )}
         {exportNotice && (
-          <p style={noticeStyle} role="status">
+          <p className="vp-pad__notice" role="status">
             {exportNotice}
           </p>
         )}
-        <div style={actionsStyle}>
+        <div className="vp-pad__row vp-pad__row--end">
           {pendingShare && (
             <button
               type="button"
@@ -2407,9 +2406,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       </div>
 
       {/* Import */}
-      <div style={cardStyle}>
-        <h2 style={headingStyle}>Restore from a backup file</h2>
-        <p style={hintStyle}>
+      <div className="vp-pad__card">
+        <h2 className="vp-pad__section-title">Restore from a backup file</h2>
+        <p className="vp-pad__hint">
           Choose a .versopad-backup file you saved earlier (up to 10 MB
           in this build) and enter the passphrase that locked it. You
           then review exactly what would change on this device before
@@ -2417,13 +2416,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           never deleted.
         </p>
         {importError && (
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             {importError}
           </p>
         )}
         {picked ? (
           <>
-            <p style={hintStyle}>
+            <p className="vp-pad__hint">
               “{picked.name}” — the file says it was created{" "}
               {new Date(picked.header.createdAt).toLocaleString()}. That
               date isn't checked until your passphrase unlocks the file.
@@ -2437,7 +2436,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               autoComplete="current-password"
               aria-label="Passphrase that locked this backup"
             />
-            <div style={actionsStyle}>
+            <div className="vp-pad__row vp-pad__row--end">
               <button
                 type="button"
                 className="vp-btn"
@@ -2461,7 +2460,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             </div>
           </>
         ) : (
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             <button
               type="button"
               className="vp-btn vp-btn--primary"
@@ -2476,35 +2475,35 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
       {/* Import review */}
       {applyError && (
-        <p style={errorStyle} role="alert">
+        <p className="vp-pad__error-text" role="alert">
           {applyError}
         </p>
       )}
       {applyNotice && (
-        <p style={noticeStyle} role="status">
+        <p className="vp-pad__notice" role="status">
           {applyNotice}
         </p>
       )}
       {pendingPlan && (
-        <div style={cardStyle} aria-label="Review restore changes">
-          <h2 style={headingStyle}>Review changes — {pendingPlan.sourceLabel}</h2>
-          <p style={hintStyle}>{summarizeImportPlan(pendingPlan.plan)}</p>
-          <p style={hintStyle}>
+        <div className="vp-pad__card" aria-label="Review restore changes">
+          <h2 className="vp-pad__section-title">Review changes — {pendingPlan.sourceLabel}</h2>
+          <p className="vp-pad__hint">{summarizeImportPlan(pendingPlan.plan)}</p>
+          <p className="vp-pad__hint">
             Nothing changes until you tap “Apply chosen changes” at the
             bottom. New and changed documents are only brought in if
             checked. Where both copies changed, this device's copy is
             kept unless you choose the backup copy. Documents that exist
             only on this device are always kept.
           </p>
-          <ul style={planListStyle}>
+          <ul className="vp-pad__plan-list">
             {pendingPlan.plan.entries.map((entry) => (
-              <li key={entry.id} style={planRowStyle}>
-                <span style={planTitleStyle}>
+              <li key={entry.id} className="vp-pad__plan-row">
+                <span className="vp-pad__plan-title">
                   {entry.incoming.metadata?.private === true
                     ? `${PRIVATE_TITLE} (private)`
                     : entry.incoming.title || "Untitled"}
                 </span>
-                <span style={planMetaStyle}>
+                <span className="vp-pad__plan-meta">
                   {entry.classification === "new"
                     ? "New"
                     : entry.classification === "changed"
@@ -2523,7 +2522,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 </span>
                 {(entry.classification === "new" ||
                   entry.classification === "changed") && (
-                  <label style={choiceStyle}>
+                  <label className="vp-pad__choice">
                     <input
                       type="checkbox"
                       checked={selectedIds[entry.id] !== false}
@@ -2542,8 +2541,8 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   </label>
                 )}
                 {entry.classification === "conflict" && (
-                  <span style={choiceGroupStyle} role="radiogroup" aria-label={`Conflict choice for ${entry.incoming.title}`}>
-                    <label style={choiceStyle}>
+                  <span className="vp-pad__choice-group" role="radiogroup" aria-label={`Conflict choice for ${entry.incoming.title}`}>
+                    <label className="vp-pad__choice">
                       <input
                         type="radio"
                         name={`conflict-${entry.id}`}
@@ -2557,7 +2556,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                       />
                       <span>Keep mine</span>
                     </label>
-                    <label style={choiceStyle}>
+                    <label className="vp-pad__choice">
                       <input
                         type="radio"
                         name={`conflict-${entry.id}`}
@@ -2578,16 +2577,16 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           </ul>
           {pendingPlan.plan.overrideConflicts.length > 0 && (
             <>
-              <h3 style={subHeadingStyle}>Pronunciation fixes that differ</h3>
-              <ul style={planListStyle}>
+              <h3 className="vp-pad__subhead">Pronunciation fixes that differ</h3>
+              <ul className="vp-pad__plan-list">
                 {pendingPlan.plan.overrideConflicts.map((conflict) => (
-                  <li key={conflict.word} style={planRowStyle}>
-                    <span style={planTitleStyle}>{conflict.word}</span>
-                    <span style={planMetaStyle}>
+                  <li key={conflict.word} className="vp-pad__plan-row">
+                    <span className="vp-pad__plan-title">{conflict.word}</span>
+                    <span className="vp-pad__plan-meta">
                       On this device it sounds like: {conflict.local} · In the backup: {conflict.incoming}
                     </span>
-                    <span style={choiceGroupStyle}>
-                      <label style={choiceStyle}>
+                    <span className="vp-pad__choice-group">
+                      <label className="vp-pad__choice">
                         <input
                           type="radio"
                           name={`override-${conflict.word}`}
@@ -2601,7 +2600,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                         />
                         <span>Keep mine</span>
                       </label>
-                      <label style={choiceStyle}>
+                      <label className="vp-pad__choice">
                         <input
                           type="radio"
                           name={`override-${conflict.word}`}
@@ -2621,7 +2620,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               </ul>
             </>
           )}
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             <button
               type="button"
               className="vp-btn"
@@ -2645,18 +2644,18 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       {/* Private entries waiting for their own passphrase */}
       {privateQueue.length > 0 && (
         <form
-          style={cardStyle}
+          className="vp-pad__card"
           aria-label="Finish importing a private entry"
           onSubmit={(event) => {
             event.preventDefault();
             void submitPrivateQueue();
           }}
         >
-          <h2 style={headingStyle}>
+          <h2 className="vp-pad__section-title">
             Private entry import
             {privateQueue.length > 1 ? ` (1 of ${privateQueue.length})` : ""}
           </h2>
-          <p style={hintStyle}>
+          <p className="vp-pad__hint">
             This backup contains a private entry that is locked with
             its own passphrase. Enter that passphrase to bring it onto
             this device; it arrives as a new document and stays locked.
@@ -2672,11 +2671,11 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             aria-label="Passphrase for the imported private entry"
           />
           {privateError && (
-            <p style={errorStyle} role="alert">
+            <p className="vp-pad__error-text" role="alert">
               {privateError}
             </p>
           )}
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             <button
               type="button"
               className="vp-btn"
@@ -2701,9 +2700,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       )}
 
       {/* WebDAV */}
-      <div style={cardStyle}>
-        <h2 style={headingStyle}>Sync to your own server (WebDAV)</h2>
-        <p style={hintStyle}>
+      <div className="vp-pad__card">
+        <h2 className="vp-pad__section-title">Sync to your own server (WebDAV)</h2>
+        <p className="vp-pad__hint">
           For Nextcloud, OpenCloud, ownCloud, or any WebDAV server you
           control. What is sent: the same encrypted .versopad-backup
           file as above, locked on this device before it leaves — your
@@ -2711,7 +2710,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           only the server address you enter below, over HTTPS (required;
           for Nextcloud, an app password is recommended).
         </p>
-        <p style={hintStyle}>
+        <p className="vp-pad__hint">
           Your server password is saved in Android's secure storage on
           this device — never as readable text and never inside a
           backup. The server address, username, and last-sync details
@@ -2720,7 +2719,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           {lastSyncLabel ? ` Last sync: ${lastSyncLabel}.` : ""}
         </p>
         {!hasNativeTransport && (
-          <p style={hintStyle}>
+          <p className="vp-pad__hint">
             Heads-up: this build cannot yet talk to servers the
             reliable way, so many servers will refuse the connection,
             and the Android build still needs its network permission
@@ -2774,23 +2773,23 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           aria-label="Backup passphrase for server sync"
         />
         {davError && (
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             {davError}
           </p>
         )}
         {davNotice && (
-          <p style={noticeStyle} role="status">
+          <p className="vp-pad__notice" role="status">
             {davNotice}
           </p>
         )}
         {probeInfo?.exists && (
-          <p style={hintStyle}>
+          <p className="vp-pad__hint">
             Backup saved on your server: {formatByteSize(probeInfo.size)},
             encrypted — reading it needs your passphrase
             {probeInfo.lastModified ? ` · last changed ${probeInfo.lastModified}` : ""}
           </p>
         )}
-        <div style={actionsStyle}>
+        <div className="vp-pad__row vp-pad__row--end">
           <button
             type="button"
             className="vp-btn"
@@ -2818,9 +2817,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         </div>
 
         {davConflict && (
-          <div style={conflictStyle} role="alertdialog" aria-label="Server sync conflict">
-            <h3 style={subHeadingStyle}>Two different copies — both kept for now</h3>
-            <p style={hintStyle}>
+          <div className="vp-pad__card vp-pad__card--confirm" role="alertdialog" aria-label="Server sync conflict">
+            <h3 className="vp-pad__subhead">Two different copies — both kept for now</h3>
+            <p className="vp-pad__hint">
               {davConflict.reason} The server copy
               {conflictHeader
                 ? ` was created ${new Date(conflictHeader.createdAt).toLocaleString()}`
@@ -2833,7 +2832,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               as an encrypted file, or replace it with this device's
               library.
             </p>
-            <div style={actionsStyle}>
+            <div className="vp-pad__row vp-pad__row--end">
               <button
                 type="button"
                 className="vp-btn vp-btn--primary"
@@ -2859,7 +2858,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 Cancel — change nothing
               </button>
             </div>
-            <label style={choiceStyle}>
+            <label className="vp-pad__choice">
               <input
                 type="checkbox"
                 checked={confirmOverwrite}
@@ -2871,7 +2870,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 does not change.
               </span>
             </label>
-            <div style={actionsStyle}>
+            <div className="vp-pad__row vp-pad__row--end">
               <button
                 type="button"
                 className="vp-btn"
@@ -2886,9 +2885,9 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
       </div>
 
       {/* Providers */}
-      <div style={cardStyle}>
-        <h2 style={headingStyle}>Sync to a cloud account you control</h2>
-        <p style={hintStyle}>
+      <div className="vp-pad__card">
+        <h2 className="vp-pad__section-title">Sync to a cloud account you control</h2>
+        <p className="vp-pad__hint">
           Optional: keep the same encrypted .versopad-backup file in
           your own Google Drive, Dropbox, Firebase project, or
           self-hosted PocketBase server. It is locked on this device
@@ -2905,22 +2904,22 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           stays on this device only.
         </p>
         {providerLoadError && (
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             {providerLoadError}
           </p>
         )}
         {providerError && (
-          <p style={errorStyle} role="alert">
+          <p className="vp-pad__error-text" role="alert">
             {providerError}
           </p>
         )}
         {providerNotice && (
-          <p style={noticeStyle} role="status">
+          <p className="vp-pad__notice" role="status">
             {providerNotice}
           </p>
         )}
         {providerBusy && (
-          <p style={hintStyle} role="status">
+          <p className="vp-pad__hint" role="status">
             {providerBusy.stage}
           </p>
         )}
@@ -2958,17 +2957,23 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 ? "Storage name saved — add your Firebase API key below"
                 : "Setup needed — not ready yet";
           return (
-            <div key={status.id} style={providerCardStyle}>
-              <span style={planTitleStyle}>{status.displayName}</span>
-              <span style={planMetaStyle}>{statusLabel}</span>
+            <div key={status.id} className="vp-pad__card vp-pad__card--raised">
+              <span className="vp-pad__row vp-pad__row--baseline">
+                <span className="vp-pad__plan-title">{status.displayName}</span>
+                <span
+                  className={`vp-pad__stamp${status.connected ? " vp-pad__stamp--accent" : status.configured ? "" : " vp-pad__stamp--warn"}`}
+                >
+                  {statusLabel}
+                </span>
+              </span>
               {status.setupNeeded &&
                 !(id === "firebase" && firebaseBucketSaved) && (
-                  <p style={hintStyle}>{status.setupNeeded}</p>
+                  <p className="vp-pad__hint">{status.setupNeeded}</p>
                 )}
               {id === "firebase" &&
                 firebaseBucketSaved &&
                 !secretSaved.firebase && (
-                  <p style={hintStyle}>
+                  <p className="vp-pad__hint">
                     Your Firebase storage name (bucket) is saved.
                     Sign-in also needs your project's web API key
                     (Firebase console → Project settings) — enter it in
@@ -2981,7 +2986,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   </p>
                 )}
               {providerProbeLines[id] && (
-                <p style={hintStyle}>{providerProbeLines[id]}</p>
+                <p className="vp-pad__hint">{providerProbeLines[id]}</p>
               )}
               {id === "firebase" && status.configured && !status.connected && (
                 <>
@@ -3005,7 +3010,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                     autoComplete="current-password"
                     aria-label="Firebase password"
                   />
-                  <p style={hintStyle}>
+                  <p className="vp-pad__hint">
                     Sign in with email and password to your own
                     Firebase project (turn on Email/Password under
                     Authentication there first). Your sign-in is kept in
@@ -3013,7 +3018,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                   </p>
                 </>
               )}
-              <div style={actionsStyle}>
+              <div className="vp-pad__row vp-pad__row--end">
                 {!status.configured && (
                   <button type="button" className="vp-btn" disabled>
                     Connect (setup needed first)
@@ -3091,11 +3096,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
         })}
 
         {/* PocketBase (E1): self-hosted, same flow/conflict dialog. */}
-        <div style={providerCardStyle}>
-          <span style={planTitleStyle}>
-            {pocketBaseStatus?.displayName ?? "PocketBase (self-hosted)"}
-          </span>
-          <span style={planMetaStyle}>
+        <div className="vp-pad__card vp-pad__card--raised">
+          <span className="vp-pad__row vp-pad__row--baseline">
+            <span className="vp-pad__plan-title">
+              {pocketBaseStatus?.displayName ?? "PocketBase (self-hosted)"}
+            </span>
+            <span
+              className={`vp-pad__stamp${pocketBaseStatus?.connected ? " vp-pad__stamp--accent" : pocketBaseStatus?.configured ? "" : " vp-pad__stamp--warn"}`}
+            >
             {pocketBaseStatus?.connected
               ? pocketBaseAccount
                 ? `Connected as ${pocketBaseAccount}`
@@ -3103,12 +3111,13 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               : pocketBaseStatus?.configured
                 ? "Set up — not signed in yet"
                 : "Setup needed — not ready yet"}
+            </span>
           </span>
           {pocketBaseStatus && !pocketBaseStatus.configured && (
-            <p style={hintStyle}>{pocketBaseStatus.setupNeeded}</p>
+            <p className="vp-pad__hint">{pocketBaseStatus.setupNeeded}</p>
           )}
           {providerProbeLines.pocketbase && (
-            <p style={hintStyle}>{providerProbeLines.pocketbase}</p>
+            <p className="vp-pad__hint">{providerProbeLines.pocketbase}</p>
           )}
           {pocketBaseStatus?.configured && !pocketBaseStatus.connected && (
             <>
@@ -3132,7 +3141,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 autoComplete="current-password"
                 aria-label="PocketBase account password"
               />
-              <p style={hintStyle}>
+              <p className="vp-pad__hint">
                 This signs in to your own server only. Your sign-in is
                 kept in Android's secure storage on this device and this
                 password is never stored. It is a different password
@@ -3141,7 +3150,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               </p>
             </>
           )}
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             {pocketBaseStatus && !pocketBaseStatus.configured && (
               <button type="button" className="vp-btn" disabled>
                 Connect (setup needed first)
@@ -3194,7 +3203,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               </>
             )}
           </div>
-          <label style={fieldLabelStyle} htmlFor="vp-pocketbase-url">
+          <label className="vp-pad__field-label" htmlFor="vp-pocketbase-url">
             Your PocketBase server address (HTTPS)
           </label>
           <input
@@ -3211,7 +3220,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             placeholder="https://sync.example.com"
             autoComplete="off"
           />
-          <label style={fieldLabelStyle} htmlFor="vp-pocketbase-collection">
+          <label className="vp-pad__field-label" htmlFor="vp-pocketbase-collection">
             Storage collection name (leave blank for the default)
           </label>
           <input
@@ -3228,14 +3237,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
             placeholder="bundles"
             autoComplete="off"
           />
-          <p style={hintStyle}>
+          <p className="vp-pad__hint">
             Self-hosting steps are in server/README.md (layout in
             server/schema.md). Your server stores one encrypted backup
             file per account and nothing else — no titles, no readable
             text, no passphrase. Changing the server address clears the
             previous sign-in.
           </p>
-          <div style={actionsStyle}>
+          <div className="vp-pad__row vp-pad__row--end">
             <button
               type="button"
               className="vp-btn"
@@ -3249,12 +3258,12 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
 
         {providerConflict && (
           <div
-            style={conflictStyle}
+            className="vp-pad__card vp-pad__card--confirm"
             role="alertdialog"
             aria-label={`${providerConflict.displayName} sync conflict`}
           >
-            <h3 style={subHeadingStyle}>Two different copies — both kept for now</h3>
-            <p style={hintStyle}>
+            <h3 className="vp-pad__subhead">Two different copies — both kept for now</h3>
+            <p className="vp-pad__hint">
               {providerConflict.reason} The {providerConflict.displayName}{" "}
               copy
               {providerConflictHeader
@@ -3265,7 +3274,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
               as an encrypted file, or replace it with this device's
               library.
             </p>
-            <div style={actionsStyle}>
+            <div className="vp-pad__row vp-pad__row--end">
               <button
                 type="button"
                 className="vp-btn vp-btn--primary"
@@ -3291,7 +3300,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 Cancel — change nothing
               </button>
             </div>
-            <label style={choiceStyle}>
+            <label className="vp-pad__choice">
               <input
                 type="checkbox"
                 checked={confirmProviderOverwrite}
@@ -3305,7 +3314,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
                 change.
               </span>
             </label>
-            <div style={actionsStyle}>
+            <div className="vp-pad__row vp-pad__row--end">
               <button
                 type="button"
                 className="vp-btn"
@@ -3320,14 +3329,14 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           </div>
         )}
 
-        <h3 style={subHeadingStyle}>Cloud setup (saved on this device only)</h3>
-        <p style={hintStyle}>
+        <h3 className="vp-pad__subhead">Cloud setup (saved on this device only)</h3>
+        <p className="vp-pad__hint">
           These are the sign-in details from your own Google, Dropbox,
           or Firebase project. Nothing here is sent anywhere until you
           tap Connect or Sign in above, and your writing is only ever
           sent as the encrypted backup file.
         </p>
-        <label style={fieldLabelStyle} htmlFor="vp-drive-client">
+        <label className="vp-pad__field-label" htmlFor="vp-drive-client">
           Google Drive client ID (from your Google Cloud project)
         </label>
         <input
@@ -3343,7 +3352,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-drive-redirect">
+        <label className="vp-pad__field-label" htmlFor="vp-drive-redirect">
           Google Drive return address after sign-in (redirect URI)
         </label>
         <input
@@ -3362,7 +3371,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-drive-secret">
+        <label className="vp-pad__field-label" htmlFor="vp-drive-secret">
           Google Drive client secret (only if your sign-in type requires one)
         </label>
         <input
@@ -3383,7 +3392,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-dropbox-key">
+        <label className="vp-pad__field-label" htmlFor="vp-dropbox-key">
           Dropbox app key (from your Dropbox app)
         </label>
         <input
@@ -3399,7 +3408,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-dropbox-redirect">
+        <label className="vp-pad__field-label" htmlFor="vp-dropbox-redirect">
           Dropbox return address after sign-in (redirect URI)
         </label>
         <input
@@ -3415,7 +3424,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-dropbox-secret">
+        <label className="vp-pad__field-label" htmlFor="vp-dropbox-secret">
           Dropbox app secret (leave blank — sign-in works without it)
         </label>
         <input
@@ -3436,7 +3445,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-firebase-bucket">
+        <label className="vp-pad__field-label" htmlFor="vp-firebase-bucket">
           Firebase storage name (bucket)
         </label>
         <input
@@ -3453,7 +3462,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           placeholder="your-project.appspot.com"
           autoComplete="off"
         />
-        <label style={fieldLabelStyle} htmlFor="vp-firebase-apikey">
+        <label className="vp-pad__field-label" htmlFor="vp-firebase-apikey">
           Firebase web API key (from your project settings)
         </label>
         <input
@@ -3474,7 +3483,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           }
           autoComplete="off"
         />
-        <p style={hintStyle}>
+        <p className="vp-pad__hint">
           Client IDs, return addresses, and the storage name are saved
           on this device only. Secret keys and the Firebase API key, if
           you enter them, go into Android's secure storage when you
@@ -3482,7 +3491,7 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           types that need no secret at all, and leave those fields
           blank.
         </p>
-        <div style={actionsStyle}>
+        <div className="vp-pad__row vp-pad__row--end">
           <button
             type="button"
             className="vp-btn vp-btn--primary"
@@ -3497,197 +3506,23 @@ export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) 
           error has surfaced it at the top. */}
       {!secureStoreResetSurfaced && (
         <details>
-          <summary style={advancedSummaryStyle}>
+          <summary className="vp-pad__summary">
             Advanced — saved sign-ins and passwords
           </summary>
-          <div style={{ marginTop: 10 }}>{secureStoreResetCard}</div>
+          <div className="vp-pad__advanced-body">{secureStoreResetCard}</div>
         </details>
       )}
     </section>
   );
 }
 
-/* Inline styles over the graphite/amber design tokens, matching the
- * Library screen's approach (no shared stylesheet edits in this lane).
- *
- * Responsive contract (Jane: all Android phones/tablets/foldables,
- * landscape + portrait, font scales; Note10+ is one reference):
- * the panel is a single stacking column inside the Library screen's
- * centered max-width (760px) container, so cards are full-width on
- * phones (320-412px), capped and centered on tablets/foldables
- * (800px+) and landscape — no fixed widths anywhere, actions wrap,
- * inputs are width:100% with border-box, text is rem-based (scales
- * with system font size; body copy >= 0.9rem), long URLs/paths wrap
- * anywhere, and every tappable target is >= 48dp (panel raises the
- * --vp-touch-target token vp-btn/vp-input size from; choice labels
- * and the Advanced summary are 48px below). Verified by static layout audit at
- * 320x568 / 360x640 / 412x915 / 800x1280 / 915x412 landscape in
- * docs/lanes/G7-cloud-verify.md; on-device visual check is Jane's. */
-
-const panelStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 16,
-  width: "100%",
-  minWidth: 0,
-  // 48dp minimum touch targets in this panel: vp-btn/vp-input size
-  // from --vp-touch-target, so raising the token here (inherited by
-  // every button/input below) lifts them all without touching the
-  // shared stylesheet or any behavior.
-  ["--vp-touch-target" as string]: "max(48px, 3rem)",
-};
-
-const cardStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 10,
-  minWidth: 0,
-  padding: 16,
-  borderRadius: "var(--vp-radius-md, 12px)",
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface, #17181d)",
-};
-
-const headingStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "1.125rem",
-  lineHeight: 1.35,
-  color: "var(--vp-color-text, #eceef4)",
-};
-
-const subHeadingStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "1rem",
-  lineHeight: 1.4,
-  color: "var(--vp-color-accent, #e8b34b)",
-};
-
-const hintStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "0.9375rem",
-  lineHeight: 1.55,
-  color: "var(--vp-color-muted, #9ba1b1)",
-  // Setup text contains long unbroken URLs/paths; never clip them
-  // on a 320px phone or at large font scales.
-  overflowWrap: "anywhere",
-};
-
-const errorStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "0.9375rem",
-  lineHeight: 1.5,
-  color: "var(--vp-color-danger, #f0716b)",
-  overflowWrap: "anywhere",
-};
-
-const noticeStyle: CSSProperties = {
-  margin: 0,
-  fontSize: "0.9375rem",
-  lineHeight: 1.5,
-  color: "var(--vp-color-accent, #e8b34b)",
-  overflowWrap: "anywhere",
-};
-
-const actionsStyle: CSSProperties = {
-  display: "flex",
-  gap: 8,
-  flexWrap: "wrap",
-  justifyContent: "flex-end",
-};
-
-const planListStyle: CSSProperties = {
-  listStyle: "none",
-  margin: 0,
-  padding: 0,
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-  // Cap by viewport too: in landscape (e.g. 915x412) a fixed 420px
-  // list would exceed the screen height.
-  maxHeight: "min(420px, 60dvh)",
-  overflowY: "auto",
-};
-
-const planRowStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 4,
-  padding: "10px 12px",
-  borderRadius: "var(--vp-radius-md, 10px)",
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-};
-
-const planTitleStyle: CSSProperties = {
-  fontSize: "1rem",
-  lineHeight: 1.4,
-  fontWeight: 600,
-  color: "var(--vp-color-text, #eceef4)",
-  overflowWrap: "anywhere",
-};
-
-const planMetaStyle: CSSProperties = {
-  fontSize: "0.9rem",
-  lineHeight: 1.5,
-  color: "var(--vp-color-muted, #9ba1b1)",
-  overflowWrap: "anywhere",
-};
-
-const choiceStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  // The label is the tap target for the checkbox/radio inside it;
-  // keep the whole row at the 48dp minimum on every device.
-  minHeight: 48,
-  paddingBlock: 6,
-  fontSize: "1rem",
-  lineHeight: 1.45,
-  color: "var(--vp-color-text, #eceef4)",
-  cursor: "pointer",
-  overflowWrap: "anywhere",
-};
-
-const choiceGroupStyle: CSSProperties = {
-  display: "flex",
-  gap: 16,
-  flexWrap: "wrap",
-};
-
-const conflictStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 10,
-  padding: 12,
-  borderRadius: "var(--vp-radius-md, 10px)",
-  border: "1px solid var(--vp-color-accent, #e8b34b)",
-  background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-};
-
-const providerCardStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 6,
-  padding: "10px 12px",
-  borderRadius: "var(--vp-radius-md, 10px)",
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-};
-
-const advancedSummaryStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  minHeight: 48,
-  paddingBlock: 6,
-  fontSize: "1rem",
-  fontWeight: 600,
-  color: "var(--vp-color-text, #eceef4)",
-  cursor: "pointer",
-};
-
-const fieldLabelStyle: CSSProperties = {
-  fontSize: "0.9375rem",
-  lineHeight: 1.45,
-  fontWeight: 600,
-  color: "var(--vp-color-text, #eceef4)",
-};
+/* Ledger identity in panels.css (.vp-pad--ledger): ruled rows,
+ * serif pad titles, mono tallies, stamps for state; amber only on
+ * the active act. Responsive contract kept: single stacking column
+ * inside the Library screen's centered max-width container, cards
+ * full-width on phones (320-412px), capped and centered on
+ * tablets/foldables and landscape — no fixed widths, actions wrap,
+ * inputs width:100% border-box, rem text, long URLs/paths wrap
+ * anywhere, every tappable target >= 48dp (the ledger root raises
+ * --vp-touch-target for vp-btn/vp-input; choice labels and the
+ * Advanced summary are 48px rows in panels.css). */

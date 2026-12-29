@@ -1,0 +1,202 @@
+/*
+ * VersoPad Help — the printed manual leaf (identity lane 6).
+ * Original CSS, extracted from HelpPanel inline styles; type
+ * rejoins the shared scale. Scoped under .vp-help-leaf so it
+ * refines the shared sheet primitives in global.css without
+ * editing them.
+ *
+ * Identity (BUILD-PAPER-IDENTITY 7.16): contents index of ruled
+ * rows with mono tallies (no pill nav), numbered sections with
+ * serif headings, sans answers at a readable 15px, spine ticks on
+ * contents rows. Amber is for the mark and live states only.
+ * Sentence text >= 14px, targets >= 48dp, audited token contrast.
+ */
+
+.vp-help-leaf {
+  --help-font-mono: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+  border-radius: 10px 10px 0 0;
+}
+
+.vp-help-leaf .vp-sheet__title {
+  font-family: var(--vp-font-body);
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.vp-help-leaf .vp-sheet__subtitle {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+}
+.vp-help-leaf .vp-sheet__scroll {
+  gap: var(--vp-space-5);
+  counter-reset: vp-help-section;
+}
+.vp-help__close {
+  min-width: max(48px, var(--vp-touch-target));
+  min-height: max(48px, var(--vp-touch-target));
+  width: auto;
+  height: 48px;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--vp-color-text);
+}
+
+/* Cover mark + verse-line motif, left-aligned like a title leaf. */
+.vp-help-leaf .vp-help__mark {
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--vp-space-4);
+}
+.vp-help__motif {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 auto;
+  max-width: 7.5rem;
+}
+.vp-help__motif span {
+  border-top: 2px solid var(--vp-color-border-strong);
+}
+.vp-help__motif span:nth-child(2) {
+  max-width: 68%;
+  border-top-color: var(--vp-color-accent);
+}
+.vp-help__motif span:nth-child(3) {
+  max-width: 84%;
+}
+.vp-help__intro {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--vp-color-muted);
+}
+
+/* Contents index: ruled rows, mono tallies, two columns. */
+.vp-help__contents {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: var(--vp-space-4);
+}
+.vp-help__contents-item {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-2);
+  min-height: max(48px, var(--vp-touch-target));
+  padding: var(--vp-space-2) 0;
+  border: none;
+  border-top: 1px solid var(--vp-color-border);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--vp-color-text);
+}
+.vp-help__contents-item:active {
+  color: var(--vp-color-accent-strong);
+}
+.vp-help__contents-number {
+  flex: none;
+  font-family: var(--help-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--vp-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 380px) {
+  .vp-help__contents {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Numbered manual sections: mono tally, serif heading, hairline. */
+.vp-help-leaf .vp-help__section {
+  gap: var(--vp-space-2);
+  padding-top: var(--vp-space-3);
+  border-top: 1px solid var(--vp-color-border);
+  counter-increment: vp-help-section;
+}
+.vp-help-leaf .vp-help__heading {
+  font-family: var(--vp-font-body);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--vp-color-text);
+}
+.vp-help-leaf .vp-help__heading::before {
+  content: counter(vp-help-section, decimal-leading-zero) "  ";
+  font-family: var(--help-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--vp-color-muted);
+  vertical-align: 0.18em;
+}
+.vp-help__subheading {
+  margin: var(--vp-space-2) 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--vp-color-text);
+}
+.vp-help-leaf .vp-help__body {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--vp-color-text);
+}
+.vp-help__secondary {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--vp-color-muted);
+}
+
+/* Contents rows for kinds/tools: spine tick, name, quiet desc. */
+.vp-help-leaf .vp-help__type {
+  align-items: stretch;
+  min-height: max(48px, var(--vp-touch-target));
+  padding: var(--vp-space-2) 0;
+  border-bottom: 1px solid var(--vp-color-border);
+}
+.vp-help-leaf .vp-help__spine {
+  flex: 0 0 3px;
+  border-radius: 1px;
+}
+.vp-help__type-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vp-help-leaf .vp-help__type-name {
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--vp-color-text);
+}
+.vp-help-leaf .vp-help__type-desc {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--vp-color-muted);
+}
+
+/* Footer acts de-pilled. */
+.vp-help-leaf .vp-help__footer .vp-btn {
+  min-height: 52px;
+  border-radius: 6px;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--vp-color-text);
+}
+.vp-help-leaf .vp-help__footer .vp-btn--primary {
+  color: var(--vp-color-on-accent);
+}

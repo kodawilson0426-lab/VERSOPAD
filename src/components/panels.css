@@ -1,0 +1,1377 @@
+/*
+ * VersoPad panels — "The Pad" identity (docs/BUILD-PAPER-IDENTITY.md
+ * §2, §7.10, §7.13, §7.17–7.19, §7.22; lane 7 panels migration).
+ *
+ * One shared class grammar for Sync (Keep ledger), History (filed
+ * pages), Clipboard / Inbox (clipping + unfiled trays), CommandPalette
+ * (contents index), GlobalSearch (margin-note rows), EntityPanel
+ * (card catalogue), PerformanceStrip (margin pulse + take cards) and
+ * the shared chrome in src/creative/panelUi.tsx.
+ *
+ * Identity rules applied here:
+ *  - The margin is the instrument rail: every panel root carries the
+ *    pad's double margin rule down its left edge; meta/tallies/stamps
+ *    are instrument mono, titles are display serif, sentences are UI
+ *    sans (§2.3). No chrome text above the serif title step (§2.4).
+ *  - Amber ink means active/live/selected and nothing else (§2.2):
+ *    active chip/tab, current take, recording, focus, primary act.
+ *    Headings and notices are never amber decoration.
+ *  - Pills are abolished (§2.5): controls radius 6, cards 8, sheets
+ *    10. The only fully round marks are true dots (beat pulse,
+ *    record dot) drawn as pseudo-element paint inside 48dp targets.
+ *  - Lists are ruled rows / index cards, not generic dark cards
+ *    (§5.2): hairline seams, mono meta at the margin, stamps for
+ *    state on the object (§2.5).
+ *  - Density (§4): furniture shrinks (12px mono floor — the standing
+ *    readability floor wins over the paper's 11px sketch), writing
+ *    does not; every target stays >= 48dp, padding carries the
+ *    target while type carries the information.
+ *  - Motion (§6): token durations only (they zero under reduced
+ *    motion), transform/opacity only, no bounce on tap.
+ *
+ * Imported by each panel component (all lazy chunks), never by
+ * panelUi.tsx itself — panelUi is in the initial graph for the focus
+ * trap, and panels.css must not join the initial CSS budget.
+ * Colours come only from the contrast-audited --vp-color-* tokens.
+ */
+
+/* ---------- Panel root: the page with its margin rule ---------- */
+
+.vp-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: var(--vp-content-max-width);
+  min-width: 0;
+  margin-inline: auto;
+  box-sizing: border-box;
+  /* Room for the margin rule; content starts on the page side of it. */
+  padding-left: 14px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  color: var(--vp-color-text);
+  font-family: var(--vp-font-ui);
+  overflow-wrap: anywhere;
+  /* Double ruled margin line, functional: instruments end, page
+     begins. Painted as background so it spans scrolled content. */
+  background-image: linear-gradient(
+    90deg,
+    var(--vp-pad-seam-strong) 0 1px,
+    transparent 1px 4px,
+    var(--vp-pad-seam) 4px 5px,
+    transparent 5px
+  );
+}
+/* Sync ledger: global vp-btn/vp-input size from --vp-touch-target;
+   raise the token so every control in the ledger is >= 48dp. */
+.vp-pad--ledger {
+  --vp-touch-target: max(48px, 3rem);
+  max-width: none;
+  margin-inline: 0;
+}
+.vp-pad--ledger .vp-btn,
+.vp-pad--ledger .vp-input {
+  border-radius: var(--vp-pad-radius-control);
+}
+
+/* ---------- Header: serif title, verse-line motif ---------- */
+
+.vp-pad__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--vp-pad-seam);
+}
+.vp-pad__header-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vp-pad__title {
+  margin: 0;
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-pad-text-display);
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.vp-pad__subtitle {
+  margin: 2px 0 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+  color: var(--vp-pad-ink-quiet);
+}
+.vp-pad__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--vp-pad-target);
+  min-width: var(--vp-pad-target);
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--vp-pad-radius-control);
+  background: transparent;
+  color: var(--vp-pad-ink-quiet);
+  font: inherit;
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.vp-pad__close:active {
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-color-text);
+}
+
+/* ---------- Type roles ---------- */
+
+.vp-pad__section-title {
+  margin: 0;
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-pad-text-section);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+/* Instrument label: mono caps, quiet; amber only when active. */
+.vp-pad__subhead,
+.vp-pad__label {
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 600;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+  color: var(--vp-pad-ink-faint);
+}
+.vp-pad__subhead {
+  margin: 0;
+  line-height: 1.45;
+}
+.vp-pad__label {
+  display: block;
+  margin-bottom: 6px;
+}
+.vp-pad__label--inline {
+  margin-bottom: 0;
+}
+.vp-pad__field-label {
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--vp-color-text);
+}
+.vp-pad__hint,
+.vp-pad__helper {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad__body {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vp-pad__body--sm {
+  font-size: var(--vp-text-sm);
+}
+.vp-pad__body--muted {
+  color: var(--vp-pad-ink-quiet);
+}
+/* Margin tally: mono meta, dense and quiet (§4.2). */
+.vp-pad__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad__meta--plain {
+  margin: 0;
+}
+.vp-pad__meta--faint {
+  color: var(--vp-pad-ink-faint);
+}
+.vp-pad__meta--ink {
+  color: var(--vp-color-accent-strong);
+}
+.vp-pad__notice {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-success);
+  overflow-wrap: anywhere;
+}
+.vp-pad__error-text {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-danger);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Layout rows / stacks ---------- */
+
+.vp-pad__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vp-pad__row--baseline {
+  align-items: baseline;
+}
+.vp-pad__row--end {
+  justify-content: flex-end;
+}
+.vp-pad__row--spaced {
+  margin-top: 8px;
+}
+.vp-pad__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.vp-pad__stack--sm {
+  gap: 4px;
+}
+.vp-pad__stack--lg {
+  gap: 10px;
+}
+.vp-pad__grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vp-pad__spacer {
+  flex: 1 1 auto;
+}
+
+/* ---------- Index cards, filed pages, trays ---------- */
+
+.vp-pad__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--vp-pad-surface-page);
+  border: 1px solid var(--vp-pad-seam);
+  /* Card spine: the edge you would pick the card up by. */
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-card);
+}
+/* Filed page (History): the sheet beneath peeks out at the foot. */
+.vp-pad--filed .vp-pad__card {
+  box-shadow:
+    0 1px 0 var(--vp-pad-seam),
+    0 3px 0 -1px var(--vp-pad-surface-raised);
+}
+.vp-pad__card--confirm {
+  background: var(--vp-color-accent-soft);
+  border-color: var(--vp-color-accent);
+  border-left-color: var(--vp-color-accent);
+}
+.vp-pad__card--raised {
+  background: var(--vp-pad-surface-raised);
+}
+/* Empty tray / blank leaf: ruled lines + one serif line (§7.21). */
+.vp-pad__empty {
+  padding: 16px 14px;
+  border: 1px dashed var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-card);
+  background-image: repeating-linear-gradient(
+    180deg,
+    transparent 0 27px,
+    var(--vp-pad-seam) 27px 28px
+  );
+  color: var(--vp-pad-ink-quiet);
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-text-base);
+  line-height: 1.55;
+  text-align: center;
+}
+.vp-pad__empty-text {
+  margin: 0 0 10px;
+}
+
+/* ---------- Controls: de-pilled, 48dp, ink for active ---------- */
+
+.vp-pad__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--vp-pad-target);
+  min-width: var(--vp-pad-target);
+  padding: 8px 14px;
+  border: 1px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-color-text);
+  font: inherit;
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background var(--vp-pad-motion-ink),
+    border-color var(--vp-pad-motion-ink),
+    opacity var(--vp-pad-motion-ink),
+    transform var(--vp-pad-motion-ink);
+}
+.vp-pad__btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.vp-pad__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vp-pad__btn--primary {
+  background: var(--vp-color-accent);
+  border-color: var(--vp-color-accent);
+  color: var(--vp-color-on-accent);
+}
+.vp-pad__btn--primary:active:not(:disabled) {
+  background: var(--vp-color-accent-strong);
+}
+.vp-pad__btn--danger {
+  background: transparent;
+  border-color: var(--vp-color-danger);
+  color: var(--vp-color-danger);
+}
+.vp-pad__btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--vp-pad-ink-quiet);
+}
+/* Filter = margin stamp tab, never a pill. Active is inked amber
+   with an ink underline; the label stays a sentence-size sans. */
+.vp-pad__chip {
+  min-height: var(--vp-pad-target);
+  min-width: var(--vp-pad-target);
+  padding: 6px 12px;
+  border: 1px solid var(--vp-pad-seam);
+  border-radius: var(--vp-pad-radius-control);
+  background: transparent;
+  color: var(--vp-pad-ink-quiet);
+  font: inherit;
+  font-size: var(--vp-text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background var(--vp-pad-motion-ink),
+    color var(--vp-pad-motion-ink),
+    border-color var(--vp-pad-motion-ink);
+}
+.vp-pad__chip[aria-pressed="true"] {
+  background: var(--vp-color-accent-soft);
+  border-color: var(--vp-color-accent);
+  box-shadow: inset 0 -2px 0 var(--vp-color-accent);
+  color: var(--vp-color-accent-strong);
+  font-weight: 650;
+}
+/* Stamp: state on the object (§2.5) — mono caps, bordered, slight
+   rotation. Tones are semantic ink, small. */
+.vp-pad__stamp {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-stamp);
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-pad-ink-quiet);
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  transform: rotate(-1deg);
+}
+.vp-pad__stamp--accent {
+  background: var(--vp-color-accent-soft);
+  border-color: var(--vp-color-accent);
+  color: var(--vp-color-accent-strong);
+}
+.vp-pad__stamp--danger {
+  background: var(--vp-color-danger-soft);
+  border-color: var(--vp-color-danger);
+  color: var(--vp-color-danger);
+}
+.vp-pad__stamp--warn {
+  background: var(--vp-color-warn-soft);
+  border-color: var(--vp-color-warn);
+  color: var(--vp-color-warn);
+  transform: rotate(1deg);
+}
+
+/* ---------- Fields ---------- */
+
+.vp-pad__input,
+.vp-pad__textarea,
+.vp-pad__select {
+  box-sizing: border-box;
+  min-height: var(--vp-pad-target);
+  padding: 10px 12px;
+  border: 1px solid var(--vp-pad-seam);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-color-text);
+  font: inherit;
+  font-size: var(--vp-text-base);
+}
+.vp-pad__input,
+.vp-pad__textarea {
+  width: 100%;
+}
+.vp-pad__textarea {
+  line-height: 1.5;
+  resize: vertical;
+  max-height: 40dvh;
+}
+.vp-pad__select {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-size: var(--vp-text-sm);
+}
+.vp-pad__input:focus,
+.vp-pad__textarea:focus,
+.vp-pad__select:focus {
+  border-color: var(--vp-color-accent);
+  outline: none;
+}
+.vp-pad__input::placeholder,
+.vp-pad__textarea::placeholder {
+  color: var(--vp-pad-ink-faint);
+}
+
+/* ---------- Banners, errors, feedback ---------- */
+
+.vp-pad__error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vp-color-danger);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-color-danger-soft);
+  color: var(--vp-color-danger);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+}
+.vp-pad__feedback {
+  margin: 0;
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-color-success);
+}
+.vp-pad__feedback--danger {
+  color: var(--vp-color-danger);
+}
+.vp-pad__feedback--spaced {
+  margin-top: 6px;
+}
+.vp-pad__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--vp-color-danger);
+  border-left-width: 3px;
+  border-radius: var(--vp-pad-radius-card);
+  background: var(--vp-color-danger-soft);
+  font-size: var(--vp-text-sm);
+  line-height: 1.55;
+}
+.vp-pad__warning-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--vp-color-danger);
+}
+
+/* ---------- History diff ink (§7.18) ---------- */
+
+.vp-pad__diff-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--vp-pad-seam);
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-raised);
+}
+.vp-pad__del {
+  color: var(--vp-color-danger);
+  background: var(--vp-color-danger-soft);
+  text-decoration: line-through;
+}
+.vp-pad__ins {
+  color: var(--vp-color-success);
+  text-decoration: underline;
+  text-decoration-color: var(--vp-color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+/* ---------- Sync ledger rows (§7.17) ---------- */
+
+.vp-pad__plan-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* Cap by viewport too: landscape height is the scarce axis. */
+  max-height: min(420px, 60dvh);
+  overflow-y: auto;
+}
+/* Ledger row: ruled seam between entries, not a floating card. */
+.vp-pad__plan-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 4px 10px 12px;
+  border-bottom: 1px solid var(--vp-pad-seam);
+  border-left: 3px solid var(--vp-pad-seam-strong);
+}
+.vp-pad__plan-title {
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-text-base);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+}
+.vp-pad__plan-meta {
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+/* The label is the tap target for its checkbox/radio: 48dp row. */
+.vp-pad__choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--vp-pad-target);
+  padding-block: 6px;
+  font-size: var(--vp-text-base);
+  line-height: 1.45;
+  color: var(--vp-color-text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.vp-pad__choice-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.vp-pad__summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--vp-pad-target);
+  padding-block: 6px;
+  font-size: var(--vp-text-base);
+  font-weight: 600;
+  color: var(--vp-color-text);
+  cursor: pointer;
+}
+.vp-pad__advanced-body {
+  margin-top: 10px;
+}
+
+/* ---------- Entity card catalogue (§7.13) ---------- */
+
+.vp-pad__group-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+  color: var(--vp-pad-ink-quiet);
+}
+.vp-pad__group-label::after {
+  content: "";
+  flex: 1 1 auto;
+  border-top: 1px solid var(--vp-pad-seam);
+}
+.vp-pad__entity-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 10px 12px 10px 14px;
+  background: var(--vp-pad-surface-page);
+  border: 1px solid var(--vp-pad-seam);
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-card);
+  color: var(--vp-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--vp-pad-motion-ink),
+    background var(--vp-pad-motion-ink);
+}
+/* Selected card is inked: amber spine + seam (active state only). */
+.vp-pad__entity-row[aria-pressed="true"] {
+  border-color: var(--vp-color-accent);
+  border-left-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+}
+.vp-pad__entity-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.vp-pad__kind-stamp {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--vp-pad-seam);
+  border-radius: var(--vp-pad-radius-stamp);
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-pad-ink-quiet);
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+}
+.vp-pad__entity-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-text-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vp-pad__editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--vp-pad-surface-page);
+  border: 1px solid var(--vp-color-accent);
+  border-left-width: 3px;
+  border-radius: var(--vp-pad-radius-card);
+}
+.vp-pad__warning-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--vp-color-warn);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-color-warn-soft);
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+}
+.vp-pad__warning-row--info {
+  border-left-color: var(--vp-pad-seam-strong);
+  background: var(--vp-pad-surface-raised);
+}
+.vp-pad__link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--vp-pad-target);
+  font-size: var(--vp-text-base);
+}
+/* Checkbox + its words are one 48dp label target; the Go act sits
+   outside the label so it can never toggle the link by accident. */
+.vp-pad__link-label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--vp-pad-target);
+  min-width: 0;
+  cursor: pointer;
+}
+.vp-pad__link-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vp-pad__checkbox {
+  flex-shrink: 0;
+  accent-color: var(--vp-color-accent);
+}
+
+/* ---------- Contents index / margin-note dialogs (§7.19) ----------
+ * CommandPalette + GlobalSearch: utilitarian, but branded — serif
+ * title, mono act headings and key hints, ruled rows, amber ink bar
+ * on the active row only. Keyboard-aware height via --app-height;
+ * safe-area padding on the overlay. */
+
+.vp-pad-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  padding:
+    max(env(safe-area-inset-top, 0px), min(8dvh, 48px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+  background: var(--vp-color-scrim);
+}
+.vp-pad-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100%);
+  max-height: min(calc(var(--app-height, 100dvh) - 32px), 82dvh);
+  min-height: 0;
+  margin-inline: auto;
+  overflow: hidden;
+  background: var(--vp-pad-surface-raised);
+  color: var(--vp-color-text);
+  border: 1px solid var(--vp-pad-seam-strong);
+  /* Spine seam down the contents leaf. */
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-sheet);
+  box-shadow: 0 18px 50px var(--vp-color-shadow);
+  font-family: var(--vp-font-ui);
+  animation: vp-pad-dialog-in var(--vp-pad-motion-page);
+}
+.vp-pad-dialog--palette {
+  width: min(560px, 100%);
+  max-height: min(calc(var(--app-height, 100dvh) - 32px), 70dvh);
+}
+@keyframes vp-pad-dialog-in {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vp-pad-dialog {
+    animation: none;
+  }
+}
+html[data-vp-motion="reduced"] .vp-pad-dialog {
+  animation: none;
+}
+.vp-pad-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 14px 16px 2px;
+}
+.vp-pad-dialog__title {
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-pad-text-display);
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__subtitle {
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__search {
+  flex-shrink: 0;
+  padding: 10px 16px 0;
+}
+.vp-pad-dialog__search-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.vp-pad-dialog__input {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 1px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-page);
+  color: inherit;
+  font: inherit;
+  font-size: var(--vp-text-base);
+  line-height: 1.45;
+}
+.vp-pad-dialog__input:focus {
+  border-color: var(--vp-color-accent);
+  outline: none;
+}
+/* Palette input is a ruled line on the page, not a boxed field. */
+.vp-pad-dialog__input--ruled {
+  flex-shrink: 0;
+  width: 100%;
+  padding: 14px 16px;
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam);
+  border-radius: 0;
+  background: transparent;
+}
+.vp-pad-dialog__input--ruled:focus {
+  border-bottom-color: var(--vp-color-accent);
+}
+.vp-pad-dialog__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 12px 16px 0;
+}
+.vp-pad-dialog__filters--tight {
+  padding-top: 8px;
+}
+.vp-pad-dialog__status {
+  flex-shrink: 0;
+  padding: 12px 16px 0;
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__list {
+  min-height: 0;
+  padding: 6px 0 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+/* Act heading: sticky mono label over a hairline seam. */
+.vp-pad-dialog__heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 16px 4px;
+  background: var(--vp-pad-surface-raised);
+  border-bottom: 1px solid var(--vp-pad-seam);
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+  color: var(--vp-pad-ink-faint);
+  overflow-wrap: anywhere;
+}
+/* Ruled index row; the active row gets the amber ink bar. */
+.vp-pad-dialog__row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--vp-pad-target);
+  padding: 8px 16px 8px 13px;
+  border: none;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--vp-pad-seam);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.vp-pad-dialog__row--active {
+  background: var(--vp-color-accent-soft);
+  border-left-color: var(--vp-color-accent);
+}
+.vp-pad-dialog__row--disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.vp-pad-dialog__row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.vp-pad-dialog__row-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: var(--vp-text-base);
+  font-weight: 550;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__row-name--strong {
+  font-weight: 600;
+}
+/* Shortcut / current value: margin tally, mono. */
+.vp-pad-dialog__hint {
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__explain {
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__snippet {
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__mark {
+  padding: 0 1px;
+  border-radius: var(--vp-pad-radius-stamp);
+  background: var(--vp-color-accent-soft);
+  color: inherit;
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--vp-color-accent);
+}
+.vp-pad-dialog__match {
+  color: var(--vp-color-accent-strong);
+  font-weight: 700;
+}
+.vp-pad-dialog__empty {
+  padding: 16px;
+  font-size: var(--vp-text-base);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-pad-dialog__empty-action {
+  margin-top: 12px;
+}
+.vp-pad-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 4px 14px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--vp-pad-seam);
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+}
+
+/* ---------- PerformanceStrip: margin pulse + take cards (§7.10) --
+ * Subordinate to the page: tempo/pulse marks live in the margin,
+ * takes are index cards, record is one amber/danger act. Nothing
+ * here may look like a mixer: no channel strips, no transport bar,
+ * no pill wall. Responsive contract kept: rows wrap, targets
+ * >= 48px, nothing fixed-width can overflow 320px, large font
+ * scales grow controls vertically. */
+
+.vp-perf,
+.vp-perf * {
+  box-sizing: border-box;
+}
+.vp-perf {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px 12px 12px 26px;
+  background-color: var(--vp-pad-surface-page);
+  color: var(--vp-color-text);
+  border: 1px solid var(--vp-pad-seam);
+  border-radius: var(--vp-pad-radius-card);
+  font-family: var(--vp-font-ui);
+  font-size: var(--vp-text-sm);
+}
+/* The margin the pulse travels: double rule, as on the panel root. */
+.vp-perf::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  bottom: 8px;
+  width: 5px;
+  background: linear-gradient(
+    90deg,
+    var(--vp-pad-seam-strong) 0 1px,
+    transparent 1px 4px,
+    var(--vp-pad-seam) 4px 5px
+  );
+  pointer-events: none;
+}
+.vp-perf__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vp-perf__title {
+  margin-right: auto;
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-pad-text-display);
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.vp-perf__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.vp-perf__group--grow {
+  flex: 1 1 auto;
+}
+.vp-perf__label {
+  color: var(--vp-pad-ink-quiet);
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+/* Section title on the page: serif over a hairline seam. */
+.vp-perf__heading {
+  margin: 2px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--vp-pad-seam);
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-pad-text-section);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.vp-perf__hint {
+  margin: 0;
+  color: var(--vp-pad-ink-quiet);
+  font-size: var(--vp-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.vp-perf__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--vp-pad-target);
+  min-width: var(--vp-pad-target);
+  padding: 6px 14px;
+  border: 1px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-raised);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background var(--vp-pad-motion-ink),
+    border-color var(--vp-pad-motion-ink),
+    opacity var(--vp-pad-motion-ink),
+    transform var(--vp-pad-motion-ink);
+}
+.vp-perf__btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.vp-perf__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vp-perf__btn:focus-visible,
+.vp-perf__beat:focus-visible,
+.vp-perf__canvas:focus-visible,
+.vp-perf__select:focus-visible,
+.vp-perf__num:focus-visible,
+.vp-perf__slider:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: 2px;
+}
+.vp-perf__btn--primary {
+  background: var(--vp-color-accent);
+  border-color: var(--vp-color-accent);
+  color: var(--vp-color-on-accent);
+}
+/* Record is one act with its dot; recording inks the whole act.
+   Text on the danger fill is the page ground colour — the old
+   white-on-danger failed AA in graphite/contrast (pinned known
+   fail in the a11y audit); ground-on-danger clears 4.5:1 in all
+   three themes. */
+.vp-perf__btn--record {
+  border-color: var(--vp-color-danger);
+  color: var(--vp-color-danger);
+}
+.vp-perf__btn--recording {
+  background: var(--vp-color-danger);
+  border-color: var(--vp-color-danger);
+  color: var(--vp-color-bg);
+}
+.vp-perf__btn[aria-pressed="true"] {
+  background: var(--vp-color-accent-soft);
+  border-color: var(--vp-color-accent);
+  box-shadow: inset 0 -2px 0 var(--vp-color-accent);
+  color: var(--vp-color-accent-strong);
+}
+.vp-perf__select,
+.vp-perf__num {
+  min-height: var(--vp-pad-target);
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--vp-pad-seam);
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-pad-surface-raised);
+  color: inherit;
+  font: inherit;
+}
+/* Tempo tally: mono tabular figures in the margin. */
+.vp-perf__num {
+  width: 72px;
+  text-align: center;
+  font-family: var(--vp-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.vp-perf__num--time {
+  width: 64px;
+}
+.vp-perf__rename {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.vp-perf__slider {
+  flex: 1 1 110px;
+  min-width: var(--vp-pad-target);
+  max-width: 340px;
+  height: 48px;
+  margin: 0;
+  accent-color: var(--vp-color-accent);
+}
+/* Margin pulse marks: 48px targets, dot paint centred inside.
+   Amber dot = the beat that is live now (active ink, §2.2). */
+.vp-perf__beats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.vp-perf__beat {
+  position: relative;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.vp-perf__beat::before {
+  content: "";
+  position: absolute;
+  inset: 15px;
+  border: 2px solid var(--vp-pad-seam-strong);
+  border-radius: 999px;
+  transition: background var(--vp-pad-motion-ink);
+}
+.vp-perf__beat--accent::before {
+  border-color: var(--vp-color-accent);
+}
+.vp-perf__beat--on::before {
+  background: var(--vp-color-accent);
+}
+.vp-perf__beat--on-soft::before {
+  background: var(--vp-pad-ink-quiet);
+}
+/* Waveform as an ink line on a ruled card, not a DAW lane. */
+.vp-perf__canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 64px;
+  border: 1px solid var(--vp-pad-seam);
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-control);
+  background:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0 15px,
+      var(--vp-pad-seam) 15px 16px
+    ),
+    var(--vp-color-bg);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.vp-perf__muted {
+  color: var(--vp-pad-ink-quiet);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.vp-perf__muted--grow {
+  flex: 1 1 auto;
+}
+.vp-perf__muted--flush {
+  margin: 0;
+}
+.vp-perf__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--vp-color-danger);
+  border-left-width: 3px;
+  border-radius: var(--vp-pad-radius-control);
+  background: var(--vp-color-danger-soft);
+}
+.vp-perf__error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Level as an ink rule that fills; transform-only motion (§6.2).
+   The track is pseudo paint; the fill's scaleX is set inline from
+   the live level (data, not chrome). */
+.vp-perf__level {
+  position: relative;
+  flex: 1 1 80px;
+  min-width: 0;
+  padding-block: 3px;
+  overflow: hidden;
+}
+.vp-perf__level::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  border-radius: 2px;
+  background: var(--vp-color-bg);
+}
+.vp-perf__level-fill {
+  position: relative;
+  display: block;
+  padding-block: 3px;
+  border-radius: 2px;
+  background: var(--vp-color-success);
+  transform-origin: left center;
+  transition: transform var(--vp-duration-instant) linear;
+}
+/* Takes are index cards in a tray (§7.10). */
+.vp-perf__takes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vp-perf__take {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid var(--vp-pad-seam);
+  border-left: 3px solid var(--vp-pad-seam-strong);
+  border-radius: var(--vp-pad-radius-card);
+  background: var(--vp-pad-surface-raised);
+}
+.vp-perf__take > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+/* Current take is inked amber at the spine (active state). */
+.vp-perf__take--current {
+  border-color: var(--vp-color-accent);
+  border-left-color: var(--vp-color-accent);
+}
+.vp-perf__take-name {
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-text-base);
+  font-weight: 600;
+}
+.vp-perf__badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--vp-color-accent);
+  border-radius: var(--vp-pad-radius-stamp);
+  background: var(--vp-color-accent-soft);
+  color: var(--vp-color-accent-strong);
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: var(--vp-pad-tracking-instrument);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  transform: rotate(-1deg);
+}
+.vp-perf__readout {
+  font-family: var(--vp-font-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--vp-pad-ink-quiet);
+  overflow-wrap: anywhere;
+}
+.vp-perf__push-end {
+  margin-left: auto;
+}
+.vp-perf__hidden {
+  display: none;
+}
+
+/* Small phones / folded cover screens / split-screen panes. */
+@media (max-width: 380px) {
+  .vp-perf {
+    padding: 10px 10px 10px 22px;
+    gap: 10px;
+  }
+  .vp-perf__btn {
+    padding: 6px 10px;
+  }
+  .vp-perf__num {
+    width: 64px;
+  }
+  .vp-perf__num--time {
+    width: 58px;
+  }
+  .vp-perf__canvas {
+    height: 56px;
+  }
+}
+/* Tablets / unfolded foldables / landscape. */
+@media (min-width: 700px) {
+  .vp-perf__slider {
+    max-width: 300px;
+  }
+  .vp-perf__canvas {
+    height: 72px;
+  }
+}

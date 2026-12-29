@@ -78,6 +78,7 @@ import {
 } from "../settings";
 import type { VersoSettings } from "../settings";
 import { focusableElementsIn, useDialogFocusTrap } from "../creative/panelUi";
+import { THEME_TOKENS } from "../design/readability";
 import "../reader/reader.css";
 
 export interface ReaderModeProps {
@@ -471,7 +472,20 @@ export function ReaderMode({
   }, [panel]);
 
   /* ------------------------------- render ---------------------------- */
+  // Local theme, un-forked: the reader's palette is the shared token
+  // set for the chosen theme, scoped to this subtree as --vp-* vars.
+  // THEME_TOKENS is the snapshot tests pin against tokens.css, so the
+  // reader can never drift from the app palette (identity lane 6).
+  const paletteVars = Object.fromEntries(
+    Object.entries(THEME_TOKENS[typography.theme]).filter(
+      ([name]) =>
+        name.startsWith("--vp-color-") ||
+        name.startsWith("--vp-section-") ||
+        name.startsWith("--vp-rhyme-"),
+    ),
+  );
   const style = {
+    ...paletteVars,
     "--reader-gutter": `${viewport.gutterPx}px`,
     "--reader-column-max":
       viewport.columnMaxWidthRem === null
@@ -578,6 +592,7 @@ export function ReaderMode({
       data-reader-theme={typography.theme}
       data-reader-motion={reducedMotion ? "reduced" : "full"}
       data-chrome={chromeVisible ? "visible" : "hidden"}
+      data-cue={playing ? "on" : "off"}
       data-doc-type={doc.docType}
       data-spines={defaults.showSpines ? "on" : "off"}
       data-width-class={viewport.widthClass}
@@ -728,18 +743,46 @@ export function ReaderMode({
             role="radiogroup"
             aria-labelledby="vp-reader-theme-label"
           >
-            {THEME_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={typography.theme === option.value}
-                className="vp-reader__segment"
-                onClick={() => setTypography({ ...typography, theme: option.value })}
-              >
-                {option.label}
-              </button>
-            ))}
+            {THEME_OPTIONS.map((option) => {
+              const tokens = THEME_TOKENS[option.value];
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={typography.theme === option.value}
+                  className="vp-reader__segment"
+                  onClick={() =>
+                    setTypography({ ...typography, theme: option.value })
+                  }
+                >
+                  {/* Shown, not described: a mini page in this theme. */}
+                  <span
+                    className="vp-reader__segment-page"
+                    aria-hidden="true"
+                    style={
+                      {
+                        "--seg-bg": tokens["--vp-color-bg"],
+                        "--seg-text": tokens["--vp-color-text"],
+                        "--seg-spine": tokens["--vp-section-verse"],
+                        "--seg-rhyme": tokens["--vp-rhyme-0"],
+                      } as CSSProperties
+                    }
+                  >
+                    <span className="vp-reader__segment-page-title">
+                      Night drive
+                    </span>
+                    <span>
+                      The hook lands in the{" "}
+                      <span className="vp-reader__segment-page-rhyme">
+                        light
+                      </span>
+                    </span>
+                  </span>
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="vp-reader__setting-row">
@@ -840,6 +883,10 @@ export function ReaderMode({
               setSpeed(clampAutoScrollSpeed(Number(event.target.value)))
             }
           />
+          <div className="vp-reader__slider-ends" aria-hidden="true">
+            <span>Slow</span>
+            <span>Fast</span>
+          </div>
 
           <button
             type="button"

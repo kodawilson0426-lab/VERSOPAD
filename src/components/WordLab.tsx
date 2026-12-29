@@ -1,6 +1,11 @@
 /*
- * Word Lab bottom sheet (lane 3, M1): rhyme search over the native
- * dictionary engine, saved words, and pronunciation overrides.
+ * Word Lab bottom sheet (lane 3, M1; identity lane 4): rhyme search
+ * over the native dictionary engine, saved words, and pronunciation
+ * overrides. Presentation is "The Pad" (docs/BUILD-PAPER-IDENTITY.md
+ * §7.6): the looked-up word is a serif headword on a ruled page,
+ * modes are margin stamps (stamped = active), results are ruled page
+ * entries, saved words sit in a margin bank. Styles live in
+ * ./wordlab.css; behaviour and honesty rules are unchanged.
  *
  * Modes: M1 rhymes plus S1 thesaurus (synonym/antonym/related over the
  * lazily loaded bundled WordNet lexicon), alliteration, pattern, and
@@ -32,7 +37,14 @@ import {
 } from "./m1Bridge";
 import { errorMessage, pluralize } from "./format";
 import { useDialogFocusTrap } from "../creative/panelUi";
-import { AlertIcon, CheckIcon, CloseIcon, StarIcon } from "../icons";
+import {
+  AlertIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  StarIcon,
+} from "../icons";
+import "./wordlab.css";
 import {
   WORD_LAB_MODES,
   findAlliterations,
@@ -69,7 +81,65 @@ const MODE_LABELS: Record<WordLabSheetMode, string> = {
   saved: "Saved words",
 };
 
-/** One plain sentence per mode, shown under the tabs. */
+/** Short stamp-face labels; the full plain name stays the aria-label. */
+const MODE_STAMP_LABELS: Record<WordLabSheetMode, string> = {
+  rhyme: "Rhymes",
+  synonym: "Same meaning",
+  antonym: "Opposite",
+  related: "Related",
+  alliteration: "Same start",
+  pattern: "Pattern",
+  saved: "Saved",
+};
+
+/**
+ * Margin-stamp glyphs: original single-weight line marks in the same
+ * hand as src/icons.tsx (24 grid, 1.8 stroke, currentColor). Each
+ * draws what the mode does — matching line-endings, near-equal waves,
+ * arrows apart, linked nodes, a shared start bar, a wildcard over
+ * slots — so the stamp reads before its label does.
+ */
+function StampIcon({ mode }: { mode: WordLabSheetMode }) {
+  if (mode === "saved") return <StarIcon size={19} />;
+  const paths: Record<Exclude<WordLabSheetMode, "saved">, string[]> = {
+    rhyme: ["M4 8h10", "M4 16h10", "M19 5.5h-2.5v13H19"],
+    synonym: [
+      "M4 9c2.2-2.2 4.3 2.2 6.5 0s4.3 2.2 6.5 0",
+      "M4 15.5c2.2-2.2 4.3 2.2 6.5 0s4.3 2.2 6.5 0",
+    ],
+    antonym: ["M11 12H4.5", "M8 7.5 4.5 12 8 16.5", "M13 12h6.5", "M16 7.5l3.5 4.5L16 16.5"],
+    related: ["M7.5 7.5 16 9", "M8.5 9.5l2.5 6", "M16.5 11.5l-3 4.5"],
+    alliteration: ["M5 4.5v15", "M9.5 7.5H20", "M9.5 12h7", "M9.5 16.5H19"],
+    pattern: ["M7 3.5v7", "M3.5 7h7", "M4.6 4.6l4.8 4.8", "M9.4 4.6 4.6 9.4", "M14 17h6.5", "M3.5 20.5H10", "M14 20.5h6.5"],
+  };
+  return (
+    <svg
+      width={19}
+      height={19}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden={true}
+      focusable={false}
+    >
+      {paths[mode].map((d) => (
+        <path key={d} d={d} />
+      ))}
+      {mode === "related" && (
+        <>
+          <circle cx="6" cy="6" r="2.4" />
+          <circle cx="18" cy="8.5" r="2.4" />
+          <circle cx="12" cy="18" r="2.4" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** One plain sentence per mode, shown under the headline. */
 const MODE_HELP: Record<WordLabSheetMode, string> = {
   rhyme: "Words that rhyme with yours, grouped by how close they sound.",
   synonym: "Words that mean almost the same thing (synonyms).",
@@ -179,56 +249,11 @@ function groupModeResults(
   }));
 }
 
-/* Readability styles for the pieces this sheet lays out inline.
-   Text sits on muted-or-stronger tokens (never faint) at text-sm or
-   larger; every tappable piece is at least 48px (Android dp). */
-const HELP_TEXT_STYLE: CSSProperties = {
-  margin: 0,
-  color: "var(--vp-color-muted)",
-  fontSize: "var(--vp-text-sm)",
-  lineHeight: 1.45,
-};
-const GROUP_STYLE: CSSProperties = { marginTop: "var(--vp-space-4)" };
-const GROUP_HEADING_STYLE: CSSProperties = {
-  display: "flex",
-  alignItems: "baseline",
-  gap: "var(--vp-space-2)",
-  margin: 0,
-  color: "var(--vp-color-text)",
-  fontSize: "var(--vp-text-base)",
-  fontWeight: 800,
-  lineHeight: 1.3,
-};
-const GROUP_COUNT_STYLE: CSSProperties = {
-  color: "var(--vp-color-muted)",
-  fontSize: "var(--vp-text-sm)",
-  fontWeight: 600,
-  whiteSpace: "nowrap",
-};
-const GROUP_HELP_STYLE: CSSProperties = {
-  margin: "2px 0 0",
-  color: "var(--vp-color-muted)",
-  fontSize: "var(--vp-text-sm)",
-  lineHeight: 1.45,
-};
-const RESULT_META_STYLE: CSSProperties = {
-  fontSize: "var(--vp-text-sm)",
-  lineHeight: 1.35,
-  whiteSpace: "normal",
-};
-const TOUCH_48_STYLE: CSSProperties = { minHeight: 48, minWidth: 48 };
-const ICON_48_STYLE: CSSProperties = { width: 48, height: 48, minWidth: 48, minHeight: 48 };
+/* Presentation lives in ./wordlab.css (identity lane 4). The only
+   inline style left is the entrance-stagger custom property. */
 
-const SHEET_CSS = `
-.vp-wordlab-sheet .vp-field__label{font-size:var(--vp-text-sm);color:var(--vp-color-muted);
- text-transform:none;letter-spacing:normal;line-height:1.35}
-.vp-wordlab-sheet .vp-kind-badge,.vp-wordlab-sheet .vp-wordlab__copied{font-size:var(--vp-text-sm)}
-.vp-wordlab-sheet .vp-wordlab__copy-hint,.vp-wordlab-sheet .vp-wordlab__saved-remove{color:var(--vp-color-muted)}
-.vp-wordlab-sheet .vp-wordlab__status,.vp-wordlab-sheet .vp-wordlab__error,
-.vp-wordlab-sheet .vp-wordlab__notice,.vp-wordlab-sheet .vp-sheet__subtitle,
-.vp-wordlab-sheet .vp-banner__text{line-height:1.45}
-.vp-wordlab-sheet .vp-input::placeholder{color:var(--vp-color-muted)}
-`;
+/** Entries mounted at once; the rest wait behind "Show more". */
+const RESULT_PAGE = 40;
 
 /** Related-word lists run past the lexicon default of 50 (WIRING §6). */
 const THESAURUS_LIMIT = 120;
@@ -356,6 +381,9 @@ export function WordLab({
   const [savedLoading, setSavedLoading] = useState(false);
 
   const [copiedWord, setCopiedWord] = useState<string | null>(null);
+  // Render cap: long result lists mount a page at a time (the full
+  // count is always stated; "Show more" reveals the rest).
+  const [visibleResults, setVisibleResults] = useState(RESULT_PAGE);
   const [copyError, setCopyError] = useState<string | null>(null);
 
   const [overrideWord, setOverrideWord] = useState("");
@@ -468,6 +496,7 @@ export function WordLab({
   const switchMode = useCallback(
     (next: WordLabSheetMode) => {
       setMode(next);
+      setVisibleResults(RESULT_PAGE);
       setSubmittedQuery(query.trim().toLowerCase());
       if (next !== "rhyme" && next !== "saved") ensureLexicon();
     },
@@ -670,6 +699,89 @@ export function WordLab({
   const existingOverride = overrides[overrideWord.trim().toLowerCase()];
   const seedEntry = slangEntry(overrideWord.trim().toLowerCase());
 
+  /* ---------- Headline word (dictionary headword entry) ---------- */
+  const headword = (
+    mode === "rhyme" ? searchedWord || query : submittedQuery || query
+  ).trim();
+  const headKey = headword.toLowerCase();
+  const headPronunciation =
+    overrides[headKey] ?? slangEntry(headKey)?.phonemes ?? null;
+  const headGloss = slangEntry(headKey)?.gloss ?? null;
+  const headCount =
+    mode === "rhyme"
+      ? searchState === "done"
+        ? results.length
+        : null
+      : modeResults.length > 0
+        ? modeResults.length
+        : null;
+
+  /* ---------- Result paging: mount a page, state the whole count --- */
+  let rhymeBudget = visibleResults;
+  const rhymeGroups = RHYME_GROUPS.map((group) => {
+    const all = results.filter((result) => result.kind === group.kind);
+    const shown = all.slice(0, Math.max(0, rhymeBudget));
+    rhymeBudget -= shown.length;
+    return { ...group, total: all.length, shown };
+  }).filter((group) => group.shown.length > 0);
+
+  let modeBudget = visibleResults;
+  const modeGroups = groupModeResults(mode, modeResults)
+    .map((group) => {
+      const shown = group.results.slice(0, Math.max(0, modeBudget));
+      modeBudget -= shown.length;
+      return { heading: group.heading, total: group.results.length, shown };
+    })
+    .filter((group) => group.shown.length > 0);
+
+  const phonemeCheck = overridePhonemes.trim()
+    ? validatePhonemes(overridePhonemes)
+    : null;
+
+  const starButton = (word: string) => {
+    const isSaved = savedSet.has(word.toLowerCase());
+    return (
+      <button
+        type="button"
+        className={
+          "vp-icon-btn vp-wordlab__star" +
+          (isSaved ? " vp-wordlab__star--saved" : "")
+        }
+        onClick={() => void toggleSaved(word)}
+        aria-pressed={isSaved}
+        aria-label={
+          isSaved
+            ? `Remove ${word} from saved words`
+            : `Save ${word}`
+        }
+      >
+        <StarIcon size={20} filled={isSaved} />
+      </button>
+    );
+  };
+
+  const pickHint = (word: string) =>
+    copiedWord === word ? (
+      <span className="vp-wordlab__copied">
+        <CheckIcon size={15} /> Copied
+      </span>
+    ) : (
+      <span className="vp-wordlab__copy-hint">
+        {onInsertWord ? "Insert" : "Copy"}
+      </span>
+    );
+
+  const showMore = (total: number) =>
+    total > visibleResults ? (
+      <button
+        type="button"
+        className="vp-wl__more"
+        onClick={() => setVisibleResults((count) => count + RESULT_PAGE)}
+      >
+        Show more words ({total - visibleResults} more)
+      </button>
+    ) : null;
+
   return (
     <div className="vp-sheet-backdrop" onClick={onClose}>
       <section
@@ -680,16 +792,16 @@ export function WordLab({
         aria-label="Word Lab"
         onClick={(event) => event.stopPropagation()}
       >
-        <style>{SHEET_CSS}</style>
         <div className="vp-sheet__grab" aria-hidden={true} />
-        <header className="vp-sheet__header">
-          <h2 className="vp-sheet__title">Word Lab</h2>
-          <span className="vp-sheet__subtitle">Find the right word for your line</span>
+        <header className="vp-sheet__header vp-wl__header">
+          <h2 className="vp-wl__title">Word Lab</h2>
+          <span className="vp-wl__subtitle">
+            Find the right word for your line
+          </span>
           <button
             ref={closeRef}
             type="button"
-            className="vp-icon-btn"
-            style={ICON_48_STYLE}
+            className="vp-icon-btn vp-wl__close"
             onClick={onClose}
             aria-label="Close Word Lab"
           >
@@ -697,626 +809,637 @@ export function WordLab({
           </button>
         </header>
 
-        <div className="vp-sheet__scroll">
-          <div
-            role="tablist"
-            aria-label="Word Lab mode"
-            style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
-          >
-            {(["rhyme", ...WORD_LAB_MODES] as WordLabSheetMode[]).map((entry) => (
-              <button
-                key={entry}
-                type="button"
-                role="tab"
-                aria-selected={mode === entry}
-                onClick={() => switchMode(entry)}
-                className="vp-pressable"
-                style={{
-                  flex: "1 1 auto",
-                  minHeight: 48,
-                  minWidth: 48,
-                  padding: "10px 16px",
-                  borderRadius: 999,
-                  border: `1px solid ${mode === entry ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border-strong, #3a3e4c)"}`,
-                  // Selected tab is filled accent with on-accent text so
-                  // the current mode reads at a glance in every theme.
-                  background:
-                    mode === entry
-                      ? "var(--vp-color-accent, #e8b34b)"
-                      : "var(--vp-color-surface-raised, #1f2129)",
-                  color:
-                    mode === entry
-                      ? "var(--vp-color-on-accent, #211806)"
-                      : "var(--vp-color-text, #eceef4)",
-                  font: "inherit",
-                  fontSize: "var(--vp-text-sm)",
-                  fontWeight: 700,
-                  lineHeight: 1.25,
-                  cursor: "pointer",
-                }}
+        <div className="vp-sheet__scroll vp-wl__scroll">
+          <div className="vp-wl__layout">
+            {/* Margin: mode stamps + saved-words bank. */}
+            <div className="vp-wl__margin">
+              <div
+                role="tablist"
+                aria-label="Word Lab mode"
+                aria-orientation="vertical"
+                className="vp-wl__stamps"
               >
-                {MODE_LABELS[entry]}
-              </button>
-            ))}
-          </div>
-          <p style={HELP_TEXT_STYLE}>{MODE_HELP[mode]}</p>
-          <form
-            className="vp-wordlab__search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (mode === "rhyme") void runSearch(query);
-              else {
-                setSubmittedQuery(query.trim().toLowerCase());
-                if (mode !== "saved") ensureLexicon();
-              }
-            }}
-          >
-            <label className="vp-field">
-              <span className="vp-field__label">
-                {MODE_FIELD_LABELS[mode]}
-              </span>
-              <input
-                ref={queryInputRef}
-                className="vp-input"
-                style={TOUCH_48_STYLE}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={mode === "pattern" ? "e.g. br*ken or _ of _" : "e.g. night"}
-                autoComplete="off"
-                autoCapitalize="none"
-                enterKeyHint="search"
-              />
-            </label>
-            <button
-              type="submit"
-              className="vp-btn vp-btn--primary"
-              style={TOUCH_48_STYLE}
-              disabled={searchState === "loading"}
-            >
-              {searchState === "loading" ? "Searching…" : "Search"}
-            </button>
-          </form>
-          {suggestedWord && query.trim().toLowerCase() !== suggestedWord.toLowerCase() && (
-            <button
-              type="button"
-              className="vp-wordlab__suggested"
-              style={TOUCH_48_STYLE}
-              onClick={() => {
-                setQuery(suggestedWord);
-                setSubmittedQuery(suggestedWord.trim().toLowerCase());
-                if (mode === "rhyme") void runSearch(suggestedWord);
-              }}
-            >
-              Use “{suggestedWord}” from your last line
-            </button>
-          )}
-
-          {mode === "rhyme" && (
-          <>
-          <div className="vp-wordlab__controls">
-            <label className="vp-field vp-field--slider">
-              <span className="vp-field__label">
-                How close must rhymes be? — {strictnessLabel(strictness)}
-              </span>
-              <input
-                type="range"
-                style={TOUCH_48_STYLE}
-                min={0}
-                max={1}
-                step={0.05}
-                value={strictness}
-                onChange={(event) =>
-                  onStrictnessChange(Number(event.target.value))
-                }
-                aria-label={`How close rhymes must be — ${strictnessLabel(strictness)}`}
-              />
-            </label>
-            <p style={HELP_TEXT_STYLE}>
-              Slide right for exact rhymes only, left to also allow near
-              rhymes and vowel-sound matches.
-            </p>
-            <p style={{ ...GROUP_HEADING_STYLE, fontSize: "var(--vp-text-sm)" }}>
-              Narrow it down (optional)
-            </p>
-            <div className="vp-wordlab__filters">
-              {(
-                [
-                  ["Fewest syllables", minSyllables, setMinSyllables],
-                  ["Most syllables", maxSyllables, setMaxSyllables],
-                  ["Fewest letters", minLength, setMinLength],
-                  ["Most letters", maxLength, setMaxLength],
-                ] as const
-              ).map(([label, value, setter]) => (
-                <label key={label} className="vp-field vp-field--number">
-                  <span className="vp-field__label">{label}</span>
-                  <input
-                    className="vp-input"
-                    style={TOUCH_48_STYLE}
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={30}
-                    value={value}
-                    onChange={(event) => setter(event.target.value)}
-                    placeholder="Any"
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {dictionaryLoaded === false && searchState === "done" && (
-            <div className="vp-banner vp-banner--info" role="status">
-              <span className="vp-banner__icon">
-                <AlertIcon />
-              </span>
-              <span className="vp-banner__text">
-                The pronunciation dictionary isn’t loaded in this build, so
-                rhyme search can’t run yet. Syllable counts are estimates
-                until it is.
-              </span>
-            </div>
-          )}
-
-          {searchState === "error" && searchError && (
-            <div className="vp-banner" role="alert">
-              <span className="vp-banner__icon">
-                <AlertIcon />
-              </span>
-              <span className="vp-banner__text">{searchError}</span>
-              <button
-                type="button"
-                className="vp-btn vp-btn--ghost"
-                style={TOUCH_48_STYLE}
-                onClick={() => void runSearch(query)}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          {copyError && (
-            <p className="vp-wordlab__error" role="alert">
-              {copyError}
-            </p>
-          )}
-
-          <div aria-live="polite">
-            {searchState === "loading" && (
-              <p className="vp-wordlab__status">Searching the dictionary…</p>
-            )}
-            {searchState === "idle" && (
-              <p className="vp-wordlab__status">
-                Type a word — or end a line and open Word Lab to search its
-                last word.
-              </p>
-            )}
-            {searchState === "done" && results.length === 0 && dictionaryLoaded !== false && (
-              <p className="vp-wordlab__status">
-                No rhymes found for “{searchedWord}” this close. Try
-                sliding “How close” to the left — or, if it’s a name or
-                slang, teach its pronunciation below.
-              </p>
-            )}
-            {searchState === "done" && results.length > 0 && (
-              <>
-                <p className="vp-wordlab__status" style={HELP_TEXT_STYLE}>
-                  {results.length} {pluralize(results.length, "rhyme")} for “
-                  {searchedWord}”, grouped by how close they sound — tap a
-                  word to {onInsertWord ? "insert it at the cursor" : "copy it"},
-                  tap the star to save it. Stress numbers show strong (1),
-                  lighter (2) and weak (0) syllables.
-                </p>
-                {RHYME_GROUPS.map((group) => {
-                  const grouped = results.filter(
-                    (result) => result.kind === group.kind,
-                  );
-                  if (grouped.length === 0) return null;
-                  return (
-                    <section
-                      key={group.kind}
-                      style={GROUP_STYLE}
-                      aria-label={group.heading}
-                    >
-                      <h3 style={GROUP_HEADING_STYLE}>
-                        {group.heading}
-                        <span style={GROUP_COUNT_STYLE}>
-                          {grouped.length}{" "}
-                          {pluralize(grouped.length, "word")}
-                        </span>
-                      </h3>
-                      <p style={GROUP_HELP_STYLE}>{group.help}</p>
-                      <ul className="vp-wordlab__results">
-                        {grouped.map((result, resultIndex) => {
-                          const isSaved = savedSet.has(
-                            result.word.toLowerCase(),
-                          );
-                          return (
-                            <li
-                              key={result.word}
-                              className="vp-wordlab__result vp-anim-card-in"
-                              style={{ "--vp-i": resultIndex } as CSSProperties}
-                            >
-                              <button
-                                type="button"
-                                className="vp-wordlab__result-main"
-                                style={{ minHeight: 56, minWidth: 48 }}
-                                onClick={() => handlePick(result.word)}
-                                aria-label={
-                                  onInsertWord
-                                    ? `Insert ${result.word}`
-                                    : `Copy ${result.word}`
-                                }
-                              >
-                                <span className="vp-wordlab__word">
-                                  {result.word}
-                                </span>
-                                <span
-                                  className="vp-wordlab__meta"
-                                  style={RESULT_META_STYLE}
-                                >
-                                  {result.syllables}{" "}
-                                  {pluralize(result.syllables, "syllable")}
-                                  {result.stress
-                                    ? ` · stress ${result.stress}`
-                                    : ""}
-                                </span>
-                                <span
-                                  className={`vp-kind-badge vp-kind-badge--${result.kind}`}
-                                >
-                                  {RHYME_BADGE_LABELS[result.kind]}
-                                </span>
-                                {copiedWord === result.word ? (
-                                  <span className="vp-wordlab__copied">
-                                    <CheckIcon size={15} /> Copied
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="vp-wordlab__copy-hint"
-                                    style={{ ...RESULT_META_STYLE, fontWeight: 700 }}
-                                  >
-                                    {onInsertWord ? "Insert" : "Copy"}
-                                  </span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                className={
-                                  "vp-icon-btn vp-wordlab__star" +
-                                  (isSaved ? " vp-wordlab__star--saved" : "")
-                                }
-                                style={ICON_48_STYLE}
-                                onClick={() => void toggleSaved(result.word)}
-                                aria-pressed={isSaved}
-                                aria-label={
-                                  isSaved
-                                    ? `Remove ${result.word} from saved words`
-                                    : `Save ${result.word}`
-                                }
-                              >
-                                <StarIcon size={20} filled={isSaved} />
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  );
-                })}
-              </>
-            )}
-          </div>
-
-          </>
-          )}
-
-          {mode !== "rhyme" && (
-            <div aria-live="polite">
-              {(isThesaurusMode(mode) || mode === "alliteration" || mode === "pattern") &&
-                lexiconState === "loading" && (
-                  <p className="vp-wordlab__status">
-                    Loading the word list (bundled with the app)…
-                  </p>
-                )}
-              {(isThesaurusMode(mode) || mode === "alliteration" || mode === "pattern") &&
-                lexiconState === "failed" && (
-                  <div className="vp-banner" role="alert">
-                    <span className="vp-banner__icon">
-                      <AlertIcon />
-                    </span>
-                    <span className="vp-banner__text">
-                      The word list couldn’t be loaded, so{" "}
-                      {isThesaurusMode(mode)
-                        ? "this mode has no results to show"
-                        : "this mode is searching only your saved and document words"}
-                      . Nothing is guessed.
-                    </span>
+                {(["rhyme", ...WORD_LAB_MODES] as WordLabSheetMode[]).map(
+                  (entry) => (
                     <button
+                      key={entry}
                       type="button"
-                      className="vp-btn vp-btn--ghost"
-                      style={TOUCH_48_STYLE}
-                      onClick={ensureLexicon}
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
-              {lexiconState === "loaded" && isThesaurusMode(mode) && (
-                <p className="vp-wordlab__status">
-                  Word list ready — {lexiconEntryCount.toLocaleString()}{" "}
-                  words (Princeton WordNet 3.1).
-                </p>
-              )}
-              {!submittedQuery.trim() && mode !== "saved" && (
-                <p className="vp-wordlab__status">
-                  {mode === "pattern"
-                    ? "Type a pattern like br*ken, h??rt, or _ of _."
-                    : "Type a word to look up."}
-                </p>
-              )}
-              {submittedQuery.trim() &&
-                thesaurusKnown === false &&
-                lexiconState === "loaded" && (
-                  <p className="vp-wordlab__status">
-                    “{submittedQuery.trim()}” isn’t in the word list, so
-                    there’s nothing to show — results are never made up.
-                  </p>
-                )}
-              {submittedQuery.trim() &&
-                thesaurusKnown !== false &&
-                modeResults.length === 0 &&
-                lexiconState !== "loading" &&
-                !(isThesaurusMode(mode) && lexiconState === "failed") && (
-                  <p className="vp-wordlab__status">
-                    No matches for “{submittedQuery.trim()}” under{" "}
-                    {MODE_LABELS[mode]}. Try another word.
-                  </p>
-                )}
-              {modeResults.length > 0 && (
-                <>
-                  <p className="vp-wordlab__status" style={HELP_TEXT_STYLE}>
-                    {modeResults.length}{" "}
-                    {pluralize(modeResults.length, "word")}
-                    {submittedQuery.trim()
-                      ? ` for “${submittedQuery.trim()}”`
-                      : ""}
-                    , grouped below — tap a word to{" "}
-                    {onInsertWord ? "insert it at the cursor" : "copy it"},
-                    tap the star to save it.
-                  </p>
-                  {groupModeResults(mode, modeResults).map((group) => (
-                    <section
-                      key={group.heading}
-                      style={GROUP_STYLE}
-                      aria-label={group.heading}
-                    >
-                      <h3 style={GROUP_HEADING_STYLE}>
-                        {group.heading}
-                        <span style={GROUP_COUNT_STYLE}>
-                          {group.results.length}{" "}
-                          {pluralize(group.results.length, "word")}
-                        </span>
-                      </h3>
-                      <ul className="vp-wordlab__results">
-                        {group.results.map((result, resultIndex) => {
-                          const isSaved = savedSet.has(
-                            result.word.toLowerCase(),
-                          );
-                          return (
-                            <li
-                              key={result.word}
-                              className="vp-wordlab__result vp-anim-card-in"
-                              style={{ "--vp-i": resultIndex } as CSSProperties}
-                            >
-                              <button
-                                type="button"
-                                className="vp-wordlab__result-main"
-                                style={{ minHeight: 56, minWidth: 48 }}
-                                onClick={() => handlePick(result.word)}
-                                aria-label={
-                                  onInsertWord
-                                    ? `Insert ${result.word}`
-                                    : `Copy ${result.word}`
-                                }
-                              >
-                                <span className="vp-wordlab__word">
-                                  {result.word}
-                                </span>
-                                {result.meta &&
-                                  (mode === "alliteration" ||
-                                    mode === "pattern") && (
-                                    <span
-                                      className="vp-wordlab__meta"
-                                      style={RESULT_META_STYLE}
-                                    >
-                                      {result.meta}
-                                    </span>
-                                  )}
-                                {copiedWord === result.word ? (
-                                  <span className="vp-wordlab__copied">
-                                    <CheckIcon size={15} /> Copied
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="vp-wordlab__copy-hint"
-                                    style={{ ...RESULT_META_STYLE, fontWeight: 700 }}
-                                  >
-                                    {onInsertWord ? "Insert" : "Copy"}
-                                  </span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                className={
-                                  "vp-icon-btn vp-wordlab__star" +
-                                  (isSaved ? " vp-wordlab__star--saved" : "")
-                                }
-                                style={ICON_48_STYLE}
-                                onClick={() => void toggleSaved(result.word)}
-                                aria-pressed={isSaved}
-                                aria-label={
-                                  isSaved
-                                    ? `Remove ${result.word} from saved words`
-                                    : `Save ${result.word}`
-                                }
-                              >
-                                <StarIcon size={20} filled={isSaved} />
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-
-          <section className="vp-wordlab__section vp-anim-panel-in" aria-label="Saved words">
-            <h3 className="vp-wordlab__heading">Saved words</h3>
-            {savedError && (
-              <p className="vp-wordlab__error" role="alert">
-                {savedError}
-              </p>
-            )}
-            {savedLoading ? (
-              <p className="vp-wordlab__status">Loading saved words…</p>
-            ) : savedWords.length === 0 ? (
-              <p className="vp-wordlab__status">
-                Nothing saved yet — tap the star on any word to keep it here.
-              </p>
-            ) : (
-              <ul className="vp-wordlab__saved">
-                {savedWords.map((word, wordIndex) => (
-                  <li key={word} className="vp-wordlab__saved-chip vp-anim-pop-in"
-                  style={{ "--vp-i": wordIndex } as CSSProperties}>
-                    <button
-                      type="button"
-                      className="vp-wordlab__saved-word"
-                      style={TOUCH_48_STYLE}
-                      onClick={() => {
-                        setQuery(word);
-                        setSubmittedQuery(word);
-                        if (mode === "rhyme") void runSearch(word);
-                      }}
-                      aria-label={
-                        mode === "rhyme"
-                          ? `Find rhymes for ${word}`
-                          : mode === "saved"
-                            ? `Show ${word} in saved words`
-                            : `Look up ${word}: ${MODE_LABELS[mode]}`
+                      role="tab"
+                      aria-selected={mode === entry}
+                      aria-label={MODE_LABELS[entry]}
+                      onClick={() => switchMode(entry)}
+                      className={
+                        "vp-wl__stamp vp-pressable" +
+                        (mode === entry ? " vp-wl__stamp--active" : "")
                       }
                     >
-                      {word}
+                      <StampIcon mode={entry} />
+                      <span>{MODE_STAMP_LABELS[entry]}</span>
                     </button>
+                  ),
+                )}
+              </div>
+
+              <section aria-label="Saved words bank">
+                <h3 className="vp-wl__margin-label">
+                  Saved bank{" "}
+                  <span className="vp-wl__bank-count">
+                    {savedWords.length}
+                  </span>
+                </h3>
+                {savedError && (
+                  <p className="vp-wordlab__error" role="alert">
+                    {savedError}
+                  </p>
+                )}
+                {savedLoading ? (
+                  <p className="vp-wl__bank-note">Loading saved words…</p>
+                ) : savedWords.length === 0 ? (
+                  <p className="vp-wl__bank-note">
+                    Star any word to bank it here in the margin.
+                  </p>
+                ) : (
+                  <ul className="vp-wl__bank">
+                    {savedWords.map((word) => (
+                      <li key={word} className="vp-wl__bank-entry">
+                        <button
+                          type="button"
+                          className="vp-wl__bank-word"
+                          onClick={() => {
+                            setQuery(word);
+                            setSubmittedQuery(word);
+                            setVisibleResults(RESULT_PAGE);
+                            if (mode === "rhyme") void runSearch(word);
+                          }}
+                          aria-label={
+                            mode === "rhyme"
+                              ? `Find rhymes for ${word}`
+                              : mode === "saved"
+                                ? `Show ${word} in saved words`
+                                : `Look up ${word}: ${MODE_LABELS[mode]}`
+                          }
+                        >
+                          {word}
+                        </button>
+                        <button
+                          type="button"
+                          className="vp-wl__bank-remove"
+                          onClick={() => void toggleSaved(word)}
+                          aria-label={`Remove ${word} from saved words`}
+                        >
+                          <StarIcon size={19} filled={true} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Page: headline, search, entries, teach. */}
+            <div className="vp-wl__page">
+              <div className="vp-wl__headline">
+                <p
+                  className={
+                    "vp-wl__headword" +
+                    (headword ? "" : " vp-wl__headword--empty")
+                  }
+                >
+                  {headword || "Headword"}
+                </p>
+                <p className="vp-wl__headmeta">
+                  {MODE_LABELS[mode].toUpperCase()}
+                  {headPronunciation && (
+                    <>
+                      {" · "}
+                      <code>{headPronunciation}</code>
+                    </>
+                  )}
+                  {headGloss && <> · {headGloss}</>}
+                  {headCount !== null && (
+                    <>
+                      {" · "}
+                      {headCount} {pluralize(headCount, "word")}
+                    </>
+                  )}
+                </p>
+              </div>
+              <p className="vp-wl__help">{MODE_HELP[mode]}</p>
+
+              <form
+                className="vp-wordlab__search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setVisibleResults(RESULT_PAGE);
+                  if (mode === "rhyme") void runSearch(query);
+                  else {
+                    setSubmittedQuery(query.trim().toLowerCase());
+                    if (mode !== "saved") ensureLexicon();
+                  }
+                }}
+              >
+                <label className="vp-field">
+                  <span className="vp-field__label">
+                    {MODE_FIELD_LABELS[mode]}
+                  </span>
+                  <input
+                    ref={queryInputRef}
+                    className="vp-input"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={
+                      mode === "pattern"
+                        ? "e.g. br*ken or _ of _"
+                        : "e.g. night"
+                    }
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    enterKeyHint="search"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="vp-btn vp-btn--primary"
+                  disabled={searchState === "loading"}
+                >
+                  {searchState === "loading" ? "Searching…" : "Search"}
+                </button>
+              </form>
+              {suggestedWord &&
+                query.trim().toLowerCase() !==
+                  suggestedWord.toLowerCase() && (
+                  <button
+                    type="button"
+                    className="vp-wordlab__suggested"
+                    onClick={() => {
+                      setQuery(suggestedWord);
+                      setSubmittedQuery(suggestedWord.trim().toLowerCase());
+                      setVisibleResults(RESULT_PAGE);
+                      if (mode === "rhyme") void runSearch(suggestedWord);
+                    }}
+                  >
+                    Use “{suggestedWord}” from your last line
+                  </button>
+                )}
+
+              {mode === "rhyme" && (
+                <>
+                  <details className="vp-wl__controls">
+                    <summary className="vp-wl__controls-summary">
+                      <span className="vp-wl__controls-label">How close</span>
+                      <span className="vp-wl__controls-value">
+                        {strictnessLabel(strictness)} · narrow it down
+                      </span>
+                      <ChevronDownIcon
+                        size={18}
+                        className="vp-wl__controls-chevron"
+                      />
+                    </summary>
+                    <div className="vp-wl__controls-body">
+                      <label className="vp-field vp-field--slider">
+                        <span className="vp-field__label">
+                          How close must rhymes be? —{" "}
+                          {strictnessLabel(strictness)}
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={strictness}
+                          onChange={(event) =>
+                            onStrictnessChange(Number(event.target.value))
+                          }
+                          aria-label={`How close rhymes must be — ${strictnessLabel(strictness)}`}
+                        />
+                      </label>
+                      <p className="vp-wl__help">
+                        Slide right for exact rhymes only, left to also
+                        allow near rhymes and vowel-sound matches.
+                      </p>
+                      <div className="vp-wordlab__filters">
+                        {(
+                          [
+                            ["Fewest syllables", minSyllables, setMinSyllables],
+                            ["Most syllables", maxSyllables, setMaxSyllables],
+                            ["Fewest letters", minLength, setMinLength],
+                            ["Most letters", maxLength, setMaxLength],
+                          ] as const
+                        ).map(([label, value, setter]) => (
+                          <label key={label} className="vp-field vp-field--number">
+                            <span className="vp-field__label">{label}</span>
+                            <input
+                              className="vp-input"
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              max={30}
+                              value={value}
+                              onChange={(event) => setter(event.target.value)}
+                              placeholder="Any"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="vp-btn"
+                        onClick={() => {
+                          setVisibleResults(RESULT_PAGE);
+                          void runSearch(query);
+                        }}
+                        disabled={searchState === "loading"}
+                      >
+                        Search with these filters
+                      </button>
+                    </div>
+                  </details>
+
+                  {dictionaryLoaded === false && searchState === "done" && (
+                    <div className="vp-banner vp-banner--info" role="status">
+                      <span className="vp-banner__icon">
+                        <AlertIcon />
+                      </span>
+                      <span className="vp-banner__text">
+                        The pronunciation dictionary isn’t loaded in this
+                        build, so rhyme search can’t run yet. Syllable
+                        counts are estimates until it is.
+                      </span>
+                    </div>
+                  )}
+
+                  {searchState === "error" && searchError && (
+                    <div className="vp-banner" role="alert">
+                      <span className="vp-banner__icon">
+                        <AlertIcon />
+                      </span>
+                      <span className="vp-banner__text">{searchError}</span>
+                      <button
+                        type="button"
+                        className="vp-btn vp-btn--ghost"
+                        onClick={() => void runSearch(query)}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  {copyError && (
+                    <p className="vp-wordlab__error" role="alert">
+                      {copyError}
+                    </p>
+                  )}
+
+                  <div aria-live="polite">
+                    {searchState === "loading" && (
+                      <p className="vp-wordlab__status">
+                        Searching the dictionary…
+                      </p>
+                    )}
+                    {searchState === "idle" && (
+                      <p className="vp-wordlab__status">
+                        Type a word — or end a line and open Word Lab to
+                        search its last word.
+                      </p>
+                    )}
+                    {searchState === "done" &&
+                      results.length === 0 &&
+                      dictionaryLoaded !== false && (
+                        <p className="vp-wordlab__status">
+                          No rhymes found for “{searchedWord}” this close.
+                          Try sliding “How close” to the left — or, if it’s
+                          a name or slang, teach its pronunciation below.
+                        </p>
+                      )}
+                    {searchState === "done" && results.length > 0 && (
+                      <>
+                        <p className="vp-wordlab__status">
+                          {results.length}{" "}
+                          {pluralize(results.length, "rhyme")} for “
+                          {searchedWord}”, grouped by how close they sound —
+                          tap a word to{" "}
+                          {onInsertWord
+                            ? "insert it at the cursor"
+                            : "copy it"}
+                          , tap the star to save it. Stress numbers show
+                          strong (1), lighter (2) and weak (0) syllables.
+                        </p>
+                        {rhymeGroups.map((group) => (
+                          <section
+                            key={group.kind}
+                            className="vp-wl__group"
+                            aria-label={group.heading}
+                          >
+                            <h3 className="vp-wl__group-heading">
+                              {group.heading}
+                              <span className="vp-wl__group-count">
+                                {group.total}{" "}
+                                {pluralize(group.total, "word")}
+                              </span>
+                            </h3>
+                            <p className="vp-wl__group-help">{group.help}</p>
+                            <ul className="vp-wordlab__results">
+                              {group.shown.map((result, resultIndex) => (
+                                <li
+                                  key={result.word}
+                                  className="vp-wordlab__result vp-anim-card-in"
+                                  style={
+                                    {
+                                      "--vp-i": resultIndex,
+                                    } as CSSProperties
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    className="vp-wordlab__result-main"
+                                    onClick={() => handlePick(result.word)}
+                                    aria-label={
+                                      onInsertWord
+                                        ? `Insert ${result.word}`
+                                        : `Copy ${result.word}`
+                                    }
+                                  >
+                                    <span className="vp-wordlab__word">
+                                      {result.word}
+                                    </span>
+                                    <span className="vp-wordlab__meta">
+                                      {result.syllables}{" "}
+                                      {pluralize(result.syllables, "syllable")}
+                                      {result.stress
+                                        ? ` · stress ${result.stress}`
+                                        : ""}
+                                    </span>
+                                    <span
+                                      className={`vp-kind-badge vp-kind-badge--${result.kind}`}
+                                    >
+                                      {RHYME_BADGE_LABELS[result.kind]}
+                                    </span>
+                                    {pickHint(result.word)}
+                                  </button>
+                                  {starButton(result.word)}
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        ))}
+                        {showMore(results.length)}
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {mode !== "rhyme" && (
+                <div aria-live="polite">
+                  {(isThesaurusMode(mode) ||
+                    mode === "alliteration" ||
+                    mode === "pattern") &&
+                    lexiconState === "loading" && (
+                      <p className="vp-wordlab__status">
+                        Loading the word list (bundled with the app)…
+                      </p>
+                    )}
+                  {(isThesaurusMode(mode) ||
+                    mode === "alliteration" ||
+                    mode === "pattern") &&
+                    lexiconState === "failed" && (
+                      <div className="vp-banner" role="alert">
+                        <span className="vp-banner__icon">
+                          <AlertIcon />
+                        </span>
+                        <span className="vp-banner__text">
+                          The word list couldn’t be loaded, so{" "}
+                          {isThesaurusMode(mode)
+                            ? "this mode has no results to show"
+                            : "this mode is searching only your saved and document words"}
+                          . Nothing is guessed.
+                        </span>
+                        <button
+                          type="button"
+                          className="vp-btn vp-btn--ghost"
+                          onClick={ensureLexicon}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                  {lexiconState === "loaded" && isThesaurusMode(mode) && (
+                    <p className="vp-wordlab__status">
+                      Word list ready — {lexiconEntryCount.toLocaleString()}{" "}
+                      words (Princeton WordNet 3.1).
+                    </p>
+                  )}
+                  {!submittedQuery.trim() && mode !== "saved" && (
+                    <p className="vp-wordlab__status">
+                      {mode === "pattern"
+                        ? "Type a pattern like br*ken, h??rt, or _ of _."
+                        : "Type a word to look up."}
+                    </p>
+                  )}
+                  {submittedQuery.trim() &&
+                    thesaurusKnown === false &&
+                    lexiconState === "loaded" && (
+                      <p className="vp-wordlab__status">
+                        “{submittedQuery.trim()}” isn’t in the word list, so
+                        there’s nothing to show — results are never made
+                        up.
+                      </p>
+                    )}
+                  {submittedQuery.trim() &&
+                    thesaurusKnown !== false &&
+                    modeResults.length === 0 &&
+                    lexiconState !== "loading" &&
+                    !(isThesaurusMode(mode) && lexiconState === "failed") && (
+                      <p className="vp-wordlab__status">
+                        No matches for “{submittedQuery.trim()}” under{" "}
+                        {MODE_LABELS[mode]}. Try another word.
+                      </p>
+                    )}
+                  {modeResults.length > 0 && (
+                    <>
+                      <p className="vp-wordlab__status">
+                        {modeResults.length}{" "}
+                        {pluralize(modeResults.length, "word")}
+                        {submittedQuery.trim()
+                          ? ` for “${submittedQuery.trim()}”`
+                          : ""}
+                        , grouped below — tap a word to{" "}
+                        {onInsertWord ? "insert it at the cursor" : "copy it"}
+                        , tap the star to save it.
+                      </p>
+                      {modeGroups.map((group) => (
+                        <section
+                          key={group.heading}
+                          className="vp-wl__group"
+                          aria-label={group.heading}
+                        >
+                          <h3 className="vp-wl__group-heading">
+                            {group.heading}
+                            <span className="vp-wl__group-count">
+                              {group.total} {pluralize(group.total, "word")}
+                            </span>
+                          </h3>
+                          <ul className="vp-wordlab__results">
+                            {group.shown.map((result, resultIndex) => (
+                              <li
+                                key={result.word}
+                                className="vp-wordlab__result vp-anim-card-in"
+                                style={
+                                  { "--vp-i": resultIndex } as CSSProperties
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  className="vp-wordlab__result-main"
+                                  onClick={() => handlePick(result.word)}
+                                  aria-label={
+                                    onInsertWord
+                                      ? `Insert ${result.word}`
+                                      : `Copy ${result.word}`
+                                  }
+                                >
+                                  <span className="vp-wordlab__word">
+                                    {result.word}
+                                  </span>
+                                  {result.meta &&
+                                    (mode === "alliteration" ||
+                                      mode === "pattern") && (
+                                      <span className="vp-wordlab__meta">
+                                        {result.meta}
+                                      </span>
+                                    )}
+                                  {pickHint(result.word)}
+                                </button>
+                                {starButton(result.word)}
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      ))}
+                      {showMore(modeResults.length)}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <section
+                className="vp-wordlab__section vp-anim-panel-in"
+                aria-label="Pronunciation override"
+              >
+                <h3 className="vp-wordlab__heading">
+                  Teach a pronunciation
+                </h3>
+                <p className="vp-wordlab__status">
+                  For names and slang the dictionary misses, so rhymes can
+                  find them. Common slang (finna, bruh, flexin…) is built
+                  in; teach anything else here. Spell the sounds with
+                  ARPABET codes, with a stress number on each vowel — e.g.{" "}
+                  <code>K AE1 T</code> for “cat”. Your pronunciation always
+                  wins over the built-in one.
+                </p>
+                <p className="vp-wl__teach-legend">
+                  STRESS 1 STRONG · 2 LIGHTER · 0 WEAK
+                </p>
+                <div className="vp-wordlab__override-fields">
+                  <label className="vp-field">
+                    <span className="vp-field__label">Word</span>
+                    <input
+                      className="vp-input"
+                      value={overrideWord}
+                      onChange={(event) => {
+                        setOverrideWord(event.target.value);
+                        const key = event.target.value.trim().toLowerCase();
+                        const existing =
+                          overrides[key] ?? slangEntry(key)?.phonemes;
+                        if (existing) setOverridePhonemes(existing);
+                      }}
+                      placeholder="e.g. koda"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                    />
+                  </label>
+                  <label className="vp-field">
+                    <span className="vp-field__label">
+                      Sounds (ARPABET codes)
+                    </span>
+                    <input
+                      className="vp-input vp-input--mono"
+                      value={overridePhonemes}
+                      onChange={(event) =>
+                        setOverridePhonemes(event.target.value)
+                      }
+                      placeholder="K OW1 D AH0"
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      aria-invalid={phonemeCheck !== null}
+                    />
+                  </label>
+                </div>
+                {overridePhonemes.trim() &&
+                  (phonemeCheck ? (
+                    <p
+                      className="vp-wl__phoneme-check vp-wl__phoneme-check--bad"
+                      role="status"
+                    >
+                      <AlertIcon size={16} /> {phonemeCheck}
+                    </p>
+                  ) : (
+                    <p
+                      className="vp-wl__phoneme-check vp-wl__phoneme-check--ok"
+                      role="status"
+                    >
+                      <CheckIcon size={16} /> Sounds check out — ready to
+                      save.
+                    </p>
+                  ))}
+                {existingOverride && (
+                  <p className="vp-wordlab__status">
+                    Your pronunciation: <code>{existingOverride}</code>
+                    {seedEntry
+                      ? ` (built-in slang: ${seedEntry.phonemes} — ${seedEntry.gloss}; deleting yours returns to it)`
+                      : ""}
+                  </p>
+                )}
+                {!existingOverride && seedEntry && (
+                  <p className="vp-wordlab__status">
+                    Built-in slang pronunciation:{" "}
+                    <code>{seedEntry.phonemes}</code> — {seedEntry.gloss}.
+                    Edit and save to make it yours.
+                  </p>
+                )}
+                {overrideError && (
+                  <p className="vp-wordlab__error" role="alert">
+                    {overrideError}
+                  </p>
+                )}
+                {overrideNotice && (
+                  <p className="vp-wordlab__notice" role="status">
+                    {overrideNotice}
+                  </p>
+                )}
+                <div className="vp-wordlab__override-actions">
+                  <button
+                    type="button"
+                    className="vp-btn vp-btn--primary"
+                    onClick={() => void handleSaveOverride()}
+                    disabled={overrideBusy}
+                  >
+                    {overrideBusy ? "Saving…" : "Save pronunciation"}
+                  </button>
+                  {existingOverride && (
                     <button
                       type="button"
-                      className="vp-wordlab__saved-remove"
-                      style={ICON_48_STYLE}
-                      onClick={() => void toggleSaved(word)}
-                      aria-label={`Remove ${word} from saved words`}
+                      className="vp-btn vp-btn--danger"
+                      onClick={() => void handleDeleteOverride()}
+                      disabled={overrideBusy}
                     >
-                      <CloseIcon size={14} />
+                      Delete my pronunciation
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section
-            className="vp-wordlab__section vp-anim-panel-in"
-            aria-label="Pronunciation override"
-          >
-            <h3 className="vp-wordlab__heading">Teach a pronunciation</h3>
-            <p className="vp-wordlab__status" style={HELP_TEXT_STYLE}>
-              For names and slang the dictionary misses, so rhymes can
-              find them. Common slang (finna, bruh, flexin…) is built in;
-              teach anything else here. Spell the sounds with ARPABET
-              codes, with a stress number on each vowel — e.g.{" "}
-              <code>K AE1 T</code> for “cat”. Your pronunciation always
-              wins over the built-in one.
-            </p>
-            <div className="vp-wordlab__override-fields">
-              <label className="vp-field">
-                <span className="vp-field__label">Word</span>
-                <input
-                  className="vp-input"
-                  style={TOUCH_48_STYLE}
-                  value={overrideWord}
-                  onChange={(event) => {
-                    setOverrideWord(event.target.value);
-                    const key = event.target.value.trim().toLowerCase();
-                    const existing =
-                      overrides[key] ?? slangEntry(key)?.phonemes;
-                    if (existing) setOverridePhonemes(existing);
-                  }}
-                  placeholder="e.g. koda"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                />
-              </label>
-              <label className="vp-field">
-                <span className="vp-field__label">Sounds (ARPABET codes)</span>
-                <input
-                  className="vp-input vp-input--mono"
-                  style={TOUCH_48_STYLE}
-                  value={overridePhonemes}
-                  onChange={(event) => setOverridePhonemes(event.target.value)}
-                  placeholder="K OW1 D AH0"
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                />
-              </label>
+                  )}
+                </div>
+              </section>
             </div>
-            {existingOverride && (
-              <p className="vp-wordlab__status">
-                Your pronunciation: <code>{existingOverride}</code>
-                {seedEntry
-                  ? ` (built-in slang: ${seedEntry.phonemes} — ${seedEntry.gloss}; deleting yours returns to it)`
-                  : ""}
-              </p>
-            )}
-            {!existingOverride && seedEntry && (
-              <p className="vp-wordlab__status">
-                Built-in slang pronunciation: <code>{seedEntry.phonemes}</code>{" "}
-                — {seedEntry.gloss}. Edit and save to make it yours.
-              </p>
-            )}
-            {overrideError && (
-              <p className="vp-wordlab__error" role="alert">
-                {overrideError}
-              </p>
-            )}
-            {overrideNotice && (
-              <p className="vp-wordlab__notice" role="status">
-                {overrideNotice}
-              </p>
-            )}
-            <div className="vp-wordlab__override-actions">
-              <button
-                type="button"
-                className="vp-btn vp-btn--primary"
-                style={TOUCH_48_STYLE}
-                onClick={() => void handleSaveOverride()}
-                disabled={overrideBusy}
-              >
-                {overrideBusy ? "Saving…" : "Save pronunciation"}
-              </button>
-              {existingOverride && (
-                <button
-                  type="button"
-                  className="vp-btn vp-btn--danger"
-                  style={TOUCH_48_STYLE}
-                  onClick={() => void handleDeleteOverride()}
-                  disabled={overrideBusy}
-                >
-                  Delete my pronunciation
-                </button>
-              )}
-            </div>
-          </section>
+          </div>
         </div>
       </section>
     </div>

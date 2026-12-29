@@ -61,43 +61,281 @@
   line-height: 1.5;
 }
 
-/* ---------- tabs ---------- */
+/* ---------- binder: spine, contents, page preview ---------- */
 
-.vp-tools-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--vp-space-2);
-  padding: var(--vp-space-3) var(--vp-space-4) 0;
-  flex-shrink: 0;
+.vp-tools-title {
+  font-family: var(--vp-font-display, Georgia, serif);
+  font-size: var(--vp-text-lg);
+  line-height: 1.25;
 }
-.vp-tools-tab {
+.vp-tools-scroll {
+  padding-top: var(--vp-space-3);
+  gap: var(--vp-space-3);
+}
+
+/* The writer's page at the head of the binder: margin rule down the
+   left, line numbers as mono tallies in the margin, the lines
+   themselves in serif. Tapping a line marks it with an ink stamp. */
+.vp-tools-preview-page {
+  border: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-radius: var(--vp-pad-radius-card, 8px);
+  background:
+    linear-gradient(
+      to right,
+      transparent 39px,
+      var(--vp-pad-margin-rule, var(--vp-color-border-strong)) 39px,
+      var(--vp-pad-margin-rule, var(--vp-color-border-strong)) 40px,
+      transparent 40px
+    ),
+    var(--vp-pad-surface-page, var(--vp-color-surface));
+  padding: var(--vp-space-2) var(--vp-space-3) var(--vp-space-2) 48px;
+  min-width: 0;
+}
+.vp-tools-preview-line {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-2);
+  width: 100%;
   min-height: 48px;
-  padding: var(--vp-space-2) var(--vp-space-4);
-  border-radius: var(--vp-radius-full);
-  border: 1px solid var(--vp-color-border-strong);
-  background: var(--vp-color-surface-raised);
+  padding: var(--vp-space-1) 0;
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  background: transparent;
   color: var(--vp-color-text);
-  font-size: var(--vp-text-sm);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.vp-tools-preview-line:last-of-type {
+  border-bottom: none;
+}
+.vp-tools-preview-line[aria-pressed="true"] {
+  box-shadow: inset 3px 0 0 var(--vp-pad-ink-active, var(--vp-color-accent));
+  padding-left: var(--vp-space-2);
+}
+.vp-tools-preview-line__number {
+  flex: 0 0 28px;
+  margin-left: -40px;
+  text-align: right;
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  color: var(--vp-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.vp-tools-preview-line__text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vp-tools-preview-page__blank {
+  margin: 0;
+  padding: var(--vp-space-2) 0;
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-size: var(--vp-text-base);
+  line-height: 1.5;
+  color: var(--vp-color-muted);
+}
+.vp-tools-tally {
+  margin: 0;
+  padding: var(--vp-space-2) 0 var(--vp-space-1);
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ink stamp: state on the object, mono caps, slightly rotated.
+   Amber because it marks the active/open thing, nothing else. */
+.vp-tools-stamp {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px var(--vp-space-2);
+  border: 1px solid var(--vp-pad-ink-active, var(--vp-color-accent));
+  border-radius: var(--vp-pad-radius-stamp, 3px);
+  color: var(--vp-pad-ink-active, var(--vp-color-accent));
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
   font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: rotate(-2deg);
+}
+
+/* Spine tabs by writing act. Rectangular binder tabs, never pills;
+   the active tab is continuous with the page and carries the amber
+   ink line. Sticky so the acts stay reachable while readings scroll. */
+.vp-tools-spine {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding-top: var(--vp-space-1);
+  background: var(--vp-pad-surface-sheet, var(--vp-color-surface-overlay));
+  border-bottom: 1px solid var(--vp-pad-seam-strong, var(--vp-color-border-strong));
+}
+.vp-tools-spine-tab {
+  flex: 1 1 0;
+  min-height: 52px;
+  min-width: 48px;
+  padding: var(--vp-space-2) 2px;
+  border: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-bottom: none;
+  border-radius: var(--vp-pad-radius-tab, 6px) var(--vp-pad-radius-tab, 6px) 0 0;
+  background: var(--vp-pad-surface-page, var(--vp-color-surface));
+  color: var(--vp-color-muted);
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   line-height: 1.3;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
-.vp-tools-tab[aria-selected="true"] {
-  background: var(--vp-color-accent);
-  border-color: var(--vp-color-accent);
-  color: var(--vp-color-on-accent);
+.vp-tools-spine-tab[aria-pressed="true"] {
+  background: var(--vp-pad-surface-raised, var(--vp-color-surface-raised));
+  color: var(--vp-color-text);
+  box-shadow: inset 0 -3px 0 var(--vp-pad-ink-active, var(--vp-color-accent));
 }
-.vp-tools-tab-note {
+.vp-tools-act-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--vp-space-2);
   margin: 0;
-  padding: var(--vp-space-2) var(--vp-space-4) 0;
-  color: var(--vp-color-muted);
   font-size: var(--vp-text-sm);
-  line-height: 1.5;
-  flex-shrink: 0;
+  line-height: 1.45;
+  color: var(--vp-color-muted);
+}
+.vp-tools-act-line__name {
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-text);
 }
 
-.vp-tools-scroll {
-  padding-top: var(--vp-space-4);
+/* Contents list: ruled rows, mono index in the margin, name at
+   reading size, one-line hint. The full explanation rides in the
+   row's accessible name and in the sections themselves. */
+.vp-tools-contents {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+}
+.vp-tools-contents-row {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  min-height: 56px;
+  padding: var(--vp-space-2) var(--vp-space-2);
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  background: transparent;
+  color: var(--vp-color-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.vp-tools-contents-row[aria-selected="true"] {
+  background: var(--vp-color-accent-soft);
+  box-shadow: inset 3px 0 0 var(--vp-pad-ink-active, var(--vp-color-accent));
+}
+.vp-tools-contents-row__index {
+  flex: 0 0 28px;
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  color: var(--vp-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.vp-tools-contents-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.vp-tools-contents-row__name {
+  font-size: var(--vp-text-sm);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.vp-tools-contents-row__hint {
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+  color: var(--vp-color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vp-tools-contents-row__seen {
+  flex-shrink: 0;
+  padding: var(--vp-space-2);
+}
+.vp-tools-contents-row__seen::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vp-color-muted);
+}
+
+/* Skeleton page while a tab chunk loads: ruled lines waiting for
+   ink, with the tab named in words beside them. */
+.vp-tools-skeleton {
+  padding: var(--vp-space-3) 0;
+}
+.vp-tools-skeleton__label {
+  margin: 0 0 var(--vp-space-2);
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted);
+}
+.vp-tools-skeleton__lines span {
+  display: block;
+  padding: 9px 0;
+}
+.vp-tools-skeleton__lines span::before {
+  content: "";
+  display: block;
+  height: 12px;
+  border-radius: var(--vp-pad-radius-stamp, 3px);
+  background: var(--vp-pad-seam, var(--vp-color-border));
+}
+.vp-tools-skeleton__lines span:nth-child(2)::before { width: 92%; }
+.vp-tools-skeleton__lines span:nth-child(3)::before { width: 78%; }
+.vp-tools-skeleton__lines span:nth-child(4)::before { width: 88%; }
+.vp-tools-skeleton__lines span:nth-child(5)::before { width: 64%; }
+.vp-tools-skeleton__lines span:nth-child(6)::before { width: 40%; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-vp-motion="reduced"]) .vp-tools-skeleton__lines span::before {
+    animation: vp-tools-skeleton-ink calc(var(--vp-pad-duration-settle) * 3) var(--vp-pad-ease-effects) infinite alternate;
+  }
+}
+@keyframes vp-tools-skeleton-ink {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-vp-motion="reduced"]) .vp-tools-contents {
+    animation: vp-tools-page-in var(--vp-pad-motion-page);
+  }
+}
+@keyframes vp-tools-page-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ---------- layout primitives ---------- */
@@ -105,13 +343,14 @@
 .vp-tools-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--vp-space-4);
+  gap: var(--vp-space-3);
   min-width: 0;
 }
 .vp-tools-heading__title {
   margin: 0;
+  font-family: var(--vp-font-display, Georgia, serif);
   font-size: var(--vp-text-base);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.35;
   color: var(--vp-color-text);
 }
@@ -131,7 +370,7 @@
   margin: 0;
   padding: var(--vp-space-3);
   border: 1px solid var(--vp-color-accent);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-accent-soft);
   color: var(--vp-color-text);
   font-size: var(--vp-text-sm);
@@ -172,7 +411,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: var(--vp-space-2) var(--vp-space-3);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   border: 1px solid var(--vp-color-border-strong);
   background: var(--vp-color-surface);
   color: var(--vp-color-text);
@@ -195,7 +434,7 @@
   gap: var(--vp-space-1);
   min-height: 48px;
   padding: var(--vp-space-3);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   border: 1px solid var(--vp-color-border);
   background: var(--vp-color-surface-raised);
   color: var(--vp-color-text);
@@ -228,7 +467,7 @@
   min-height: 48px;
   min-width: 48px;
   padding: var(--vp-space-2) var(--vp-space-4);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   border: 1px solid var(--vp-color-border-strong);
   background: var(--vp-color-surface-raised);
   color: var(--vp-color-text);
@@ -271,7 +510,7 @@
   gap: var(--vp-space-3);
   padding: var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface-raised);
   min-width: 0;
 }
@@ -321,7 +560,7 @@
   height: 48px;
   flex-shrink: 0;
   border: 3px solid var(--vp-color-border-strong);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-card, 8px);
   background: var(--vp-color-surface);
   color: var(--vp-color-text);
   font-size: var(--vp-text-base);
@@ -334,9 +573,9 @@
   flex-direction: column;
   gap: var(--vp-space-2);
   align-items: flex-start;
-  padding: var(--vp-space-4);
+  padding: var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-lg);
+  border-radius: var(--vp-pad-radius-card, 8px);
   background: var(--vp-color-surface-raised);
   min-width: 0;
 }
@@ -369,7 +608,7 @@
   box-sizing: border-box;
   padding: var(--vp-space-3);
   border-left: 4px solid var(--vp-color-accent);
-  border-radius: var(--vp-radius-sm);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
 }
 .vp-tools-steps {
@@ -388,6 +627,7 @@
 /* A dictionary card leads with the word, then definition and
    register in full-size text — never a chip-only summary. */
 .vp-tools-word__name {
+  font-family: var(--vp-font-display, Georgia, serif);
   font-size: var(--vp-text-lg);
   font-weight: 800;
   line-height: 1.3;
@@ -448,14 +688,14 @@
   width: 100%;
   height: 12px;
   border: 1px solid var(--vp-color-border-strong);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-card, 8px);
   background: var(--vp-color-surface);
   overflow: hidden;
 }
 .vp-tools-progress__fill {
   height: 100%;
   background: var(--vp-color-accent);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-card, 8px);
 }
 
 /* Phase steps are numbered words; the current step also says
@@ -472,7 +712,7 @@
 .vp-tools-phase-step {
   padding: var(--vp-space-2) var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-card, 8px);
   background: var(--vp-color-surface);
   color: var(--vp-color-muted);
   font-size: var(--vp-text-sm);
@@ -494,7 +734,7 @@
   box-sizing: border-box;
   padding: var(--vp-space-3);
   border-left: 4px solid var(--vp-color-accent);
-  border-radius: var(--vp-radius-sm);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
 }
 .vp-tools-cue__text {
@@ -513,7 +753,7 @@
   box-sizing: border-box;
   padding: var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
 }
 .vp-tools-rehearsal-line {
@@ -541,17 +781,22 @@
   gap: var(--vp-space-1);
   padding: var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface-raised);
   min-width: 0;
 }
 .vp-tools-stat__name {
-  font-size: var(--vp-text-sm);
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-xs);
   font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   line-height: 1.4;
   color: var(--vp-color-muted);
 }
 .vp-tools-stat__value {
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
   font-size: var(--vp-text-lg);
   font-weight: 800;
   line-height: 1.3;
@@ -575,7 +820,7 @@
   min-height: 48px;
   padding: var(--vp-space-2) var(--vp-space-3);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-card, 8px);
   background: var(--vp-color-surface);
   color: var(--vp-color-text);
   font-size: var(--vp-text-sm);
@@ -606,6 +851,7 @@
    card text, so the symbols are never the only label. */
 .vp-tools-chordline {
   margin: 0;
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
   font-size: var(--vp-text-lg);
   font-weight: 800;
   line-height: 1.4;
@@ -621,7 +867,7 @@
   box-sizing: border-box;
   padding: var(--vp-space-2) var(--vp-space-3);
   border-left: 4px solid var(--vp-color-accent);
-  border-radius: var(--vp-radius-sm);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
   font-family: var(--vp-font-body, Georgia, serif);
   font-size: var(--vp-text-base);
@@ -676,7 +922,7 @@
   display: block;
   height: 48px;
   border: 1px solid var(--vp-color-border-strong);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
 }
 .vp-tools-swatch__name {
   font-size: var(--vp-text-sm);
@@ -698,7 +944,7 @@
   box-sizing: border-box;
   padding: var(--vp-space-4);
   border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
   color: var(--vp-color-text);
   font-family: var(--vp-font-body, Georgia, serif);
@@ -711,13 +957,14 @@
 /* Shortcut keys written as words in a key cap at least 48px tall,
    beside the action name and where it works. Not a tap target. */
 .vp-tools-kbd {
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
   display: inline-flex;
   align-items: center;
   min-height: 48px;
   padding: var(--vp-space-2) var(--vp-space-3);
   border: 1px solid var(--vp-color-border-strong);
   border-bottom-width: 3px;
-  border-radius: var(--vp-radius-md);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
   color: var(--vp-color-text);
   font-family: var(--vp-font-ui, system-ui, sans-serif);
@@ -735,7 +982,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-vp-motion="reduced"]) .vp-tools-tab,
+  html:not([data-vp-motion="reduced"]) .vp-tools-spine-tab,
+  html:not([data-vp-motion="reduced"]) .vp-tools-contents-row,
   html:not([data-vp-motion="reduced"]) .vp-tools-choice,
   html:not([data-vp-motion="reduced"]) .vp-tools-button {
     transition:
@@ -813,7 +1061,7 @@ html[data-vp-motion="reduced"] .vp-tools-sheet *::after {
   box-sizing: border-box;
   padding: var(--vp-space-2) var(--vp-space-3);
   border-left: 4px solid var(--vp-color-border-strong);
-  border-radius: var(--vp-radius-sm);
+  border-radius: var(--vp-pad-radius-control, 6px);
   background: var(--vp-color-surface);
   font-family: var(--vp-font-body, Georgia, serif);
   font-size: var(--vp-text-base);
@@ -1420,4 +1668,117 @@ html[data-vp-motion="reduced"] .vp-tools-sheet *::after {
 .vp-tools-wave33-section .vp-tools-tag {
   min-height: 48px;
   min-width: 48px;
+}
+
+/* ---------- tab families (identity lane 2) ---------- */
+
+/* Off-screen sections skip layout/paint until scrolled near; the
+   remembered intrinsic size keeps the scrollbar honest after first
+   render. Long lists inside sections are already capped in code. */
+.vp-tools-family > *,
+.vp-tools-family .vp-tools-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 420px;
+}
+.vp-tools-panel[hidden] {
+  display: none;
+}
+
+/* Word families: headword-entry grammar. Cards become ruled
+   dictionary entries on the page, serif headwords, mono meta. */
+.vp-tools-family--word .vp-tools-card,
+.vp-tools-family--knowledge .vp-tools-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-radius: 0;
+  padding-inline: 0;
+}
+.vp-tools-family--word .vp-tools-row,
+.vp-tools-family--knowledge .vp-tools-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-radius: 0;
+  padding-inline: 0;
+}
+
+/* Sound-out families: verse blocks on graph paper. The ruled grid
+   is functional (it measures), drawn with seams, not texture. */
+.vp-tools-family--sound {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 27px,
+      var(--vp-pad-seam, var(--vp-color-border)) 27px,
+      var(--vp-pad-seam, var(--vp-color-border)) 28px
+    );
+  padding: var(--vp-space-2);
+  border: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-radius: var(--vp-pad-radius-card, 8px);
+}
+.vp-tools-family--sound .vp-tools-heading__title {
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-sm);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Shape families: margin notes pinned beside a margin rule;
+   findings read as a proofreader's margin, never a scoreboard. */
+.vp-tools-family--story,
+.vp-tools-family--knowledge {
+  border-left: 1px solid var(--vp-pad-margin-rule, var(--vp-color-border-strong));
+  padding-left: var(--vp-space-3);
+}
+.vp-tools-family--story .vp-tools-heading__title {
+  font-family: var(--vp-font-mono, ui-monospace, monospace);
+  font-size: var(--vp-text-sm);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Journal family: index cards — prompt cards you could pick up,
+   serif prompts, a heavier top seam like a card's ruled head. */
+.vp-tools-family--journal .vp-tools-card {
+  border-top: 3px solid var(--vp-pad-seam-strong, var(--vp-color-border-strong));
+  background: var(--vp-pad-surface-raised, var(--vp-color-surface-raised));
+}
+.vp-tools-family--journal .vp-tools-prompt {
+  font-family: var(--vp-font-body, Georgia, serif);
+  font-style: italic;
+}
+
+/* Genre packs: index cards on a cork strip, two across where they
+   fit; the stamp of a chosen pack is its pressed state. */
+.vp-tools-family--cards .vp-tools-choices {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
+
+/* Keep family: the ledger. Ruled rows, mono tallies and keys,
+   themes as mini pages (the preview block), nothing shouting. */
+.vp-tools-family--keep .vp-tools-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--vp-pad-seam, var(--vp-color-border));
+  border-radius: 0;
+  padding-inline: 0;
+}
+.vp-tools-family--keep .vp-tools-preview {
+  border-radius: var(--vp-pad-radius-card, 8px);
+  box-shadow: inset 3px 0 0 var(--vp-pad-margin-rule, var(--vp-color-border-strong));
+}
+
+/* Wide screens: contents in two columns beside the page preview;
+   spine labels step up to reading size. */
+@media (min-width: 900px) {
+  .vp-tools-contents {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: var(--vp-space-4);
+  }
+  .vp-tools-spine-tab {
+    font-size: var(--vp-text-sm);
+  }
 }

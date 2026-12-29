@@ -109,43 +109,50 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
           </span>
         ) : analysis ? (
           <>
+            {/* Margin tallies (BUILD-PAPER §7.5): mono instrument
+                labels, quiet numbers — the writing is loud, counts
+                are margin marks. */}
             <span className="vp-stats__item">
+              <span className="vp-stats__tally-label">Words</span>
               <span
                 key={analysis.wordCount}
                 className="vp-stats__value vp-stats-tick"
               >
                 {analysis.wordCount.toLocaleString()}
               </span>
-              {pluralize(analysis.wordCount, "word")}
             </span>
             <span className="vp-stats__item">
+              <span className="vp-stats__tally-label">Lines</span>
               <span
                 key={analysis.lineCount}
                 className="vp-stats__value vp-stats-tick"
               >
                 {analysis.lineCount.toLocaleString()}
               </span>
-              {pluralize(analysis.lineCount, "line")}
             </span>
             <span className="vp-stats__item">
+              <span className="vp-stats__tally-label">
+                {anyEstimated ? "Syl ~" : "Syl"}
+              </span>
               <span
                 key={analysis.totalSyllables}
                 className="vp-stats__value vp-stats-tick"
               >
                 {analysis.totalSyllables.toLocaleString()}
               </span>
-              {anyEstimated ? "est. " : ""}
-              {pluralize(analysis.totalSyllables, "syllable")}
             </span>
             {analysis.rhymeGroupCount > 0 && (
               <span className="vp-stats__item">
+                <span className="vp-stats__tally-label">Rhyme</span>
                 <span
                   key={analysis.rhymeGroupCount}
                   className="vp-stats__value vp-stats-tick"
                 >
                   {analysis.rhymeGroupCount}
                 </span>
-                rhyme {pluralize(analysis.rhymeGroupCount, "family", "families")}
+                <span className="vp-stats__tally-label">
+                  {pluralize(analysis.rhymeGroupCount, "family", "families")}
+                </span>
               </span>
             )}
           </>

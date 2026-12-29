@@ -19,7 +19,7 @@ export function SaveStatus({ state, lastSavedAt, onRetry }: SaveStatusProps) {
           : "Saved";
   return (
     <span
-      className={`vp-save-status vp-save-status--${state}`}
+      className={`vp-save-status vp-save-status--stamp vp-save-status--${state}`}
       role="status"
       aria-live="polite"
       aria-label={
@@ -47,7 +47,7 @@ export function SaveStatus({ state, lastSavedAt, onRetry }: SaveStatusProps) {
           type="button"
           className="vp-save-status__retry"
           onClick={onRetry}
-          style={{ minHeight: 44, minWidth: 44, flexShrink: 0 }}
+          style={{ minHeight: 48, minWidth: 48, flexShrink: 0 }}
         >
           Retry
         </button>
