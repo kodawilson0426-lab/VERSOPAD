@@ -21,6 +21,7 @@ import { serializeJsonBackup, serializeMarkdown, serializeTxt } from "../export"
 import { docxFile } from "../export/docx";
 import { pdfFile } from "../export/pdf";
 import { epubFile } from "../export/epub";
+import { FDX_MIME, fdxFile } from "../export/fdx";
 import { fromVersoPadDocument, generateFountain } from "../screenplay";
 import { mergePronunciationOverrides } from "../wordlab/slang";
 import {
@@ -30,6 +31,7 @@ import {
 } from "../board/goals";
 import type { WritingDay } from "../board/goals";
 import type { ReaderDocumentInput } from "../reader/model";
+import { typewriterFraction } from "../editor/camera";
 
 /* ------------------------------------------------------------------ */
 /* Document-type-aware structure (WIRING §3)                           */
@@ -313,7 +315,8 @@ export type CanvasExportFormat =
   | "docx"
   | "pdf"
   | "epub"
-  | "fountain";
+  | "fountain"
+  | "fdx";
 
 export interface ExportFormatInfo {
   format: CanvasExportFormat;
@@ -338,9 +341,13 @@ const EXPORT_FORMATS: Record<CanvasExportFormat, ExportFormatInfo> = {
   pdf: { format: "pdf", label: "PDF", extension: "pdf", mimeType: "application/pdf", binary: true },
   epub: { format: "epub", label: "EPUB ebook", extension: "epub", mimeType: "application/epub+zip", binary: true },
   fountain: { format: "fountain", label: "Fountain screenplay", extension: "fountain", mimeType: "text/plain", binary: false },
+  // Label + extension render as "Final Draft (.fdx)" in the export
+  // menu and command palette. Binary: the .fdx file itself is shared
+  // (shareFile), not its XML text, so the filename survives.
+  fdx: { format: "fdx", label: "Final Draft", extension: "fdx", mimeType: FDX_MIME, binary: true },
 };
 
-/** Formats offered for a document type (Fountain is screenplay-only). */
+/** Formats offered for a document type (Fountain/FDX are screenplay-only). */
 export function exportFormatsFor(docType: DocumentType): ExportFormatInfo[] {
   const order: CanvasExportFormat[] = [
     "txt",
@@ -348,7 +355,7 @@ export function exportFormatsFor(docType: DocumentType): ExportFormatInfo[] {
     "docx",
     "pdf",
     "epub",
-    ...(docType === "screenplay" ? (["fountain"] as const) : []),
+    ...(docType === "screenplay" ? (["fountain", "fdx"] as const) : []),
     "json",
   ];
   return order.map((format) => EXPORT_FORMATS[format]);
@@ -448,6 +455,10 @@ export function buildExport(
     }
     case "epub": {
       const file = epubFile(doc);
+      return { kind: "binary", filename: file.filename, mimeType: file.mimeType, bytes: file.bytes };
+    }
+    case "fdx": {
+      const file = fdxFile(doc);
       return { kind: "binary", filename: file.filename, mimeType: file.mimeType, bytes: file.bytes };
     }
   }
@@ -1222,10 +1233,28 @@ export function analysisDebounceMs(textLength: number): number {
  * least ~96px of context above the line without pushing it into the
  * keyboard, so the fraction grows as height shrinks, capped at 55%.
  */
-export function typewriterFraction(containerHeight: number): number {
-  if (!Number.isFinite(containerHeight) || containerHeight <= 0) return 0.42;
-  const minContext = 96 / containerHeight;
-  return Math.min(0.55, Math.max(0.42, minContext));
+export { typewriterFraction } from "../editor/camera";
+
+/**
+ * Chrome auto-hide gate (1.2.1 device bug): hiding every control
+ * 1.2s after typing in the normal canvas looked exactly like Pure
+ * Focus forcing itself open, and re-hid chrome after exit so exit
+ * never stuck. Auto-hide belongs to stage-light Focus Mode only —
+ * never normal canvas, never Pure Focus (its own class hides
+ * chrome), never with tools open or reduced motion.
+ */
+export function shouldAutoHideChrome(input: {
+  focusMode: boolean;
+  pureFocus: boolean;
+  toolsOpen: boolean;
+  reducedMotion: boolean;
+}): boolean {
+  return (
+    input.focusMode &&
+    !input.pureFocus &&
+    !input.toolsOpen &&
+    !input.reducedMotion
+  );
 }
 
 /**

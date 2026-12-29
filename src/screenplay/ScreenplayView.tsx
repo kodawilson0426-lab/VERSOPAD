@@ -2,6 +2,15 @@
 // Original component; styling in screenplay.css (class names exported
 // from format.ts). Editing stays on the shared section editor; this view
 // renders the formatted page (monospace, centered dialogue column).
+//
+// Readability (wave 12 re-audit, src/design/readability.ts): read-only
+// surface, so no touch targets of its own; type stays on
+// --vp-text-base/sm (>= 14px, line-height >= 1.45) in screenplay.css.
+// What the page shows by position/color/style alone is also named in
+// text for assistive tech: title-page entry keys ("Written by:"),
+// scene numbers, page breaks, and note / cut-text / synopsis / lyrics
+// elements. An empty or notes-only script says so instead of
+// rendering a blank page.
 
 import "./screenplay.css";
 import { parseFountain } from "./fountain";
@@ -19,6 +28,15 @@ export interface ScreenplayViewProps {
   showSceneNumbers?: boolean;
   className?: string;
 }
+
+/** Kinds the formatted page distinguishes only by color/style/indent;
+ *  named in text (visually hidden) so they are not style-alone. */
+const ELEMENT_KIND_LABEL: Partial<Record<ScreenplayElement["type"], string>> = {
+  note: "Note: ",
+  boneyard: "Cut text: ",
+  synopsis: "Synopsis: ",
+  lyrics: "Lyrics: ",
+};
 
 function elementText(element: ScreenplayElement): string {
   if (element.type === "character") {
@@ -60,15 +78,26 @@ export function ScreenplayView({
           )}
           {otherEntries.map((entry, index) => (
             <p key={`${entry.key}-${index}`} className={SCREENPLAY_CLASS_NAMES.titleEntry}>
+              <span className="vp-screenplay__sr-only">{`${entry.key}: `}</span>
               {entry.value}
             </p>
           ))}
         </header>
       )}
+      {visible.length === 0 && (
+        <p className="vp-screenplay__empty">
+          {resolved.elements.length > 0
+            ? "Nothing to show on the formatted page — this script has only notes or cut text, and they are hidden."
+            : "No screenplay text yet. Write a scene heading or an action line and the formatted page will appear here."}
+        </p>
+      )}
       {visible.map((element, index) => {
         const classes = SCREENPLAY_ELEMENT_CLASS[element.type];
         if (element.type === "page_break") {
-          return <hr key={index} className={classes} data-element-type={element.type} />;
+          return (
+            <hr key={index} className={classes} data-element-type={element.type}
+              aria-label="Page break" />
+          );
         }
         if (element.type === "scene_heading") {
           return (
@@ -76,6 +105,7 @@ export function ScreenplayView({
               {element.text}
               {showSceneNumbers && element.sceneNumber && (
                 <span className={SCREENPLAY_CLASS_NAMES.sceneNumber}>
+                  <span className="vp-screenplay__sr-only">Scene number </span>
                   {element.sceneNumber}
                 </span>
               )}
@@ -90,8 +120,12 @@ export function ScreenplayView({
             </Heading>
           );
         }
+        const kindLabel = ELEMENT_KIND_LABEL[element.type];
         return (
           <p key={index} className={classes} data-element-type={element.type}>
+            {kindLabel && (
+              <span className="vp-screenplay__sr-only">{kindLabel}</span>
+            )}
             {elementText(element)}
           </p>
         );

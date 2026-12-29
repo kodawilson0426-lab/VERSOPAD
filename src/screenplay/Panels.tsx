@@ -8,7 +8,7 @@
 // reorderScenes()/section reorder, and RevisionLegend to the revision
 // filter/highlight layer (revisions.ts).
 //
-// Touch-first: every row/card is a real <button> (44px targets via CSS),
+// Touch-first: every row/card is a real <button> (48px targets via CSS),
 // and BeatBoard reorder uses always-visible move buttons — HTML5 drag
 // does not fire reliably on Android touch (same call as BoardView).
 
@@ -23,6 +23,22 @@ import { formatPageLength, moveBeatCard } from "./beatboard";
 import type { BeatCard } from "./beatboard";
 import { revisionColorInfo } from "./revisions";
 import type { RevisionColor, RevisionSummary } from "./revisions";
+
+// Plain-language display helpers: industry abbreviations stay in the
+// data (and in tests), but the reader sees whole words.
+const PLACE_LABELS: Record<string, string> = {
+  INT: "Inside (INT.)",
+  EXT: "Outside (EXT.)",
+  "INT/EXT": "Inside and outside (INT./EXT.)",
+  EST: "Establishing shot (EST.)",
+};
+
+/** "1 3/8 pp." -> "1 3/8 pages"; "1/8 p." -> "1/8 page". */
+function plainPageLength(pages: number): string {
+  return formatPageLength(pages)
+    .replace(/ pp\.$/, " pages")
+    .replace(/ p\.$/, " page");
+}
 
 // ---------------------------------------------------------------------------
 // SceneList
@@ -46,7 +62,7 @@ export function SceneList({
   script,
   selectedIndex,
   onSelectScene,
-  emptyText = "No scenes yet. Start one with INT. or EXT.",
+  emptyText = "No scenes yet. Start a scene heading with INT. (inside) or EXT. (outside).",
   className,
 }: SceneListProps) {
   const resolved = scenes ?? (script ? extractScenes(script) : []);
@@ -62,7 +78,7 @@ export function SceneList({
   return (
     <ol
       className={`vp-sp-panel vp-sp-scenes${className ? ` ${className}` : ""}`}
-      aria-label="Scenes"
+      aria-label="Screenplay scenes"
     >
       {estimate && estimate.pageCount > 0 && (
         <li className="vp-sp-scenes__estimate" aria-label={estimate.label}>
@@ -83,12 +99,19 @@ export function SceneList({
               <span className="vp-sp-scene__main">
                 <span className="vp-sp-scene__heading">{scene.heading}</span>
                 <span className="vp-sp-scene__meta">
-                  p. {formatPageLength(scene.pageEstimate).replace(/ pp?\.$/, "")}
+                  Starts on page{" "}
+                  {formatPageLength(scene.pageEstimate).replace(
+                    / pp?\.$/,
+                    "",
+                  )}
                   {" · "}
-                  {formatPageLength(scene.lengthPages)}
-                  {scene.characters.length > 0 &&
-                    ` · ${scene.characters.join(", ")}`}
+                  {plainPageLength(scene.lengthPages)} long
                 </span>
+                {scene.characters.length > 0 && (
+                  <span className="vp-sp-scene__meta">
+                    Characters: {scene.characters.join(", ")}
+                  </span>
+                )}
               </span>
             </button>
           </li>
@@ -118,7 +141,7 @@ export function CharacterList({
   script,
   selectedName,
   onSelectCharacter,
-  emptyText = "No speaking characters yet.",
+  emptyText = "No speaking characters yet. Characters appear here once they have dialogue.",
   className,
 }: CharacterListProps) {
   const resolved = characters ?? (script ? extractCharacters(script) : []);
@@ -133,7 +156,7 @@ export function CharacterList({
   return (
     <ol
       className={`vp-sp-panel vp-sp-characters${className ? ` ${className}` : ""}`}
-      aria-label="Characters"
+      aria-label="Speaking characters"
     >
       {resolved.map((character) => {
         const selected = character.name === selectedName;
@@ -152,13 +175,16 @@ export function CharacterList({
               <span className="vp-sp-character__main">
                 <span className="vp-sp-character__name">{character.name}</span>
                 <span className="vp-sp-character__meta">
-                  {character.cues} {character.cues === 1 ? "cue" : "cues"}
+                  {character.cues}{" "}
+                  {character.cues === 1
+                    ? "speaking turn (cue)"
+                    : "speaking turns (cues)"}
                   {" · "}
-                  {character.dialogueWords} words
+                  {character.dialogueWords} dialogue words
                   {character.scenes.length > 0 &&
-                    ` · ${character.scenes.length} ${character.scenes.length === 1 ? "scene" : "scenes"}`}
+                    ` · in ${character.scenes.length} ${character.scenes.length === 1 ? "scene" : "scenes"}`}
                   {character.extensions.length > 0 &&
-                    ` · ${character.extensions.join(" ")}`}
+                    ` · also marked ${character.extensions.join(" ")}`}
                 </span>
                 <span
                   className="vp-sp-character__bar"
@@ -206,7 +232,7 @@ export function BeatBoard({
   onSelectScene,
   selectedSceneIndex,
   readOnly = false,
-  emptyText = "No scene cards yet. Beats appear as you add scenes.",
+  emptyText = "No scene cards yet. Scene cards appear here as you add scenes.",
   className,
 }: BeatBoardProps) {
   if (cards.length === 0) {
@@ -228,7 +254,7 @@ export function BeatBoard({
   return (
     <ol
       className={`vp-sp-panel vp-sp-beats${className ? ` ${className}` : ""}`}
-      aria-label="Beat board"
+      aria-label="Beat board: scene cards in order"
     >
       {cards.map((card, position) => {
         const selected = card.sceneIndex === selectedSceneIndex;
@@ -252,19 +278,22 @@ export function BeatBoard({
                   <span className="vp-sp-chip vp-sp-chip--act">{card.actLabel}</span>
                 )}
                 {card.interiorExterior && (
-                  <span className="vp-sp-chip">{card.interiorExterior}</span>
+                  <span className="vp-sp-chip">
+                    {PLACE_LABELS[card.interiorExterior] ??
+                      card.interiorExterior}
+                  </span>
                 )}
                 {card.timeOfDay && (
                   <span className="vp-sp-chip">{card.timeOfDay}</span>
                 )}
-                <span className="vp-sp-chip">{card.lengthLabel}</span>
+                <span className="vp-sp-chip">{plainPageLength(card.lengthPages)} long</span>
               </span>
               {card.description && (
                 <span className="vp-sp-beat__description">{card.description}</span>
               )}
               {card.characters.length > 0 && (
                 <span className="vp-sp-beat__characters">
-                  {card.characters.join(", ")}
+                  Characters: {card.characters.join(", ")}
                 </span>
               )}
             </button>
@@ -277,7 +306,8 @@ export function BeatBoard({
                   disabled={position === 0}
                   onClick={() => move(position, position - 1)}
                 >
-                  ↑
+                  <span aria-hidden="true">↑</span>
+                  <span className="vp-sp-beat__move-label">Earlier</span>
                 </button>
                 <button
                   type="button"
@@ -286,7 +316,8 @@ export function BeatBoard({
                   disabled={position === cards.length - 1}
                   onClick={() => move(position, position + 1)}
                 >
-                  ↓
+                  <span aria-hidden="true">↓</span>
+                  <span className="vp-sp-beat__move-label">Later</span>
                 </button>
               </span>
             )}
@@ -320,7 +351,7 @@ export function RevisionLegend({
     <div
       className={`vp-sp-panel vp-sp-revisions${className ? ` ${className}` : ""}`}
       role="group"
-      aria-label="Revision colors"
+      aria-label="Filter by revision color"
     >
       <button
         type="button"
@@ -328,7 +359,7 @@ export function RevisionLegend({
         aria-pressed={activeColor === null}
         onClick={onSelectColor ? () => onSelectColor(null) : undefined}
       >
-        {`All · ${summary.total}`}
+        {`All revisions · ${summary.total}`}
       </button>
       {summary.byColor.map((entry) => {
         const active = entry.color === activeColor;
@@ -355,7 +386,7 @@ export function RevisionLegend({
       })}
       {summary.untagged > 0 && summary.byColor.length > 0 && (
         <span className="vp-sp-revisions__untagged">
-          {`${summary.untagged} untagged`}
+          {`${summary.untagged} untagged (no revision color)`}
         </span>
       )}
     </div>

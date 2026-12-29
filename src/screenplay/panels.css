@@ -1,10 +1,15 @@
 /* VersoPad screenplay panels (M5 / S4 phase 2) — original CSS over the
    shared --vp-* tokens (fallbacks match the dark graphite theme).
+   Readability (wave 2): 48px minimum touch targets, meta/chip text at
+   --vp-text-sm (not xs), and 1.45+ line-height on running text.
    Scene/character lists, beat-board cards, revision legend chips, and
    the revision highlight classes views apply via revisionClassName(). */
 
 .vp-sp-panel {
+  --vp-sp-target: max(48px, var(--vp-touch-target, 44px));
   list-style: none;
+  font-size: var(--vp-text-base, 1rem);
+  line-height: 1.5;
   margin: 0;
   padding: 0;
   color: var(--vp-color-text, #eceef4);
@@ -12,7 +17,8 @@
 }
 .vp-sp-panel__empty {
   color: var(--vp-color-muted, #9ba1b1);
-  font-size: var(--vp-text-sm, 0.875rem);
+  font-size: var(--vp-text-base, 1rem);
+  line-height: 1.5;
   margin: 0;
   padding: var(--vp-space-3, 12px);
 }
@@ -24,8 +30,8 @@
   align-items: center;
   gap: var(--vp-space-3, 12px);
   width: 100%;
-  min-height: var(--vp-touch-target, 44px);
-  padding: var(--vp-space-2, 8px) var(--vp-space-3, 12px);
+  min-height: var(--vp-sp-target, 48px);
+  padding: var(--vp-space-3, 12px);
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--vp-color-border, #2b2e38);
@@ -51,33 +57,39 @@
 .vp-sp-character__main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--vp-space-1, 4px);
   min-width: 0;
   flex: 1;
 }
 .vp-sp-scene__heading {
+  font-size: var(--vp-text-base, 1rem);
+  line-height: 1.4;
   font-weight: 600;
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
 .vp-sp-scenes__estimate {
-  font-size: var(--vp-text-xs, 0.75rem);
+  font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.45;
   color: var(--vp-color-muted, #9ba1b1);
   padding: var(--vp-space-2, 8px) var(--vp-space-3, 12px);
   border-bottom: 1px solid var(--vp-color-border, #2b2e38);
 }
 .vp-sp-scene__meta,
 .vp-sp-character__meta {
-  font-size: var(--vp-text-xs, 0.75rem);
+  font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.45;
   color: var(--vp-color-muted, #9ba1b1);
 }
 .vp-sp-character__name {
+  font-size: var(--vp-text-base, 1rem);
+  line-height: 1.4;
   font-weight: 600;
   text-transform: uppercase;
 }
 .vp-sp-character__bar {
   display: block;
-  height: 3px;
+  height: 4px;
   border-radius: var(--vp-radius-full, 999px);
   background: var(--vp-color-accent, #e8b34b);
   min-width: 2px;
@@ -102,6 +114,7 @@
 }
 .vp-sp-beat__main {
   flex: 1;
+  min-height: var(--vp-sp-target, 48px);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -126,7 +139,8 @@
 .vp-sp-beat__heading {
   font-weight: 600;
   text-transform: uppercase;
-  font-size: var(--vp-text-sm, 0.875rem);
+  font-size: var(--vp-text-base, 1rem);
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .vp-sp-beat__chips {
@@ -135,12 +149,13 @@
   gap: var(--vp-space-1, 4px);
 }
 .vp-sp-chip {
-  font-size: var(--vp-text-xs, 0.75rem);
+  font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.4;
   color: var(--vp-color-muted, #9ba1b1);
   background: var(--vp-color-surface-raised, #1f2129);
   border: 1px solid var(--vp-color-border, #2b2e38);
   border-radius: var(--vp-radius-full, 999px);
-  padding: 1px 8px;
+  padding: 3px 10px;
 }
 .vp-sp-chip--act {
   color: var(--vp-color-accent, #e8b34b);
@@ -148,10 +163,12 @@
 }
 .vp-sp-beat__description {
   font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.5;
   color: var(--vp-color-text, #eceef4);
 }
 .vp-sp-beat__characters {
-  font-size: var(--vp-text-xs, 0.75rem);
+  font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.45;
   color: var(--vp-color-muted, #9ba1b1);
   text-transform: uppercase;
 }
@@ -162,13 +179,25 @@
 }
 .vp-sp-beat__move {
   flex: 1;
-  width: var(--vp-touch-target, 44px);
-  min-height: var(--vp-touch-target, 44px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: max(56px, var(--vp-sp-target, 48px));
+  min-height: var(--vp-sp-target, 48px);
+  padding: var(--vp-space-2, 8px) var(--vp-space-1, 4px);
   background: transparent;
   border: none;
-  color: var(--vp-color-muted, #9ba1b1);
-  font-size: 1rem;
+  color: var(--vp-color-text, #eceef4);
+  font: inherit;
+  font-size: 1.125rem;
+  line-height: 1.2;
   cursor: pointer;
+}
+.vp-sp-beat__move-label {
+  font-size: var(--vp-text-sm, 0.875rem);
+  font-weight: 600;
 }
 .vp-sp-beat__move:disabled {
   opacity: 0.3;
@@ -186,8 +215,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--vp-space-2, 8px);
-  min-height: var(--vp-touch-target, 44px);
-  padding: 0 var(--vp-space-3, 12px);
+  min-height: var(--vp-sp-target, 48px);
+  padding: var(--vp-space-2, 8px) var(--vp-space-3, 12px);
   background: var(--vp-color-surface-raised, #1f2129);
   border: 1px solid var(--vp-color-border, #2b2e38);
   border-radius: var(--vp-radius-full, 999px);
@@ -207,7 +236,8 @@
   border: 1px solid var(--vp-color-border-strong, #3a3e4c);
 }
 .vp-sp-revisions__untagged {
-  font-size: var(--vp-text-xs, 0.75rem);
+  font-size: var(--vp-text-sm, 0.875rem);
+  line-height: 1.45;
   color: var(--vp-color-muted, #9ba1b1);
 }
 
@@ -230,4 +260,14 @@
 .vp-screenplay__revision--tan { --vp-revision-color: #b49a72; }
 .vp-screenplay__revision--dimmed {
   opacity: 0.45;
+}
+
+/* Keyboard / switch focus must be as visible as the selected state. */
+.vp-sp-scene:focus-visible,
+.vp-sp-character:focus-visible,
+.vp-sp-beat__main:focus-visible,
+.vp-sp-beat__move:focus-visible,
+.vp-sp-revision-chip:focus-visible {
+  outline: 2px solid var(--vp-color-accent, #e8b34b);
+  outline-offset: -2px;
 }

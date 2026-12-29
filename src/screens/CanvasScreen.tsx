@@ -184,6 +184,7 @@ import {
   sceneReorderSectionIds,
   sectionAtLine,
   sectionKindLabel,
+  shouldAutoHideChrome,
   typewriterFraction,
   validatePassphrasePair,
 } from "./canvasWiring";
@@ -264,6 +265,9 @@ const InboxPanel = lazy(() =>
     default: m.InboxPanel,
   })),
 );
+const ToolsHub = lazy(() =>
+  import("../components/ToolsHub").then((m) => ({ default: m.ToolsHub })),
+);
 const ScreenplayView = lazy(() =>
   import("../screenplay/ScreenplayView").then((m) => ({
     default: m.ScreenplayView,
@@ -290,7 +294,7 @@ function PanelLoading({ label }: { label: string }) {
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 // Analysis debounce scales with document size (canvasWiring).
-const CHROME_HIDE_DELAY_MS = 1200;
+const CHROME_HIDE_DELAY_MS = 2500;
 const STRICTNESS_STORAGE_KEY = "versopad.rhymeStrictness";
 
 interface CanvasScreenProps {
@@ -438,6 +442,9 @@ export function CanvasScreen({
   const compileSheetRef = useRef<HTMLElement>(null);
   const compileCloseRef = useRef<HTMLButtonElement>(null);
   const [toolTab, setToolTab] = useState<ToolTab | null>(null);
+  // Tools hub (wiring lane W2): separate from the tools drawer above.
+  // Opening it never touches focusMode/pureFocus (1.2.1 fix).
+  const [toolsHubOpen, setToolsHubOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
@@ -542,6 +549,7 @@ export function CanvasScreen({
   const lockedPrivateRef = useRef(false);
   const flushSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const pureFocusRef = useRef(false);
+  const focusModeRef = useRef(false);
   const pureStartRef = useRef(0);
   const pureWordsAtStartRef = useRef(0);
   const reducedMotionRef = useRef(false);
@@ -632,11 +640,12 @@ export function CanvasScreen({
       exportMenuOpen ||
       compileSheet !== null ||
       toolTab !== null ||
+      toolsHubOpen ||
       paletteOpen ||
       presenting ||
       readerOpen;
     if (toolsOpenRef.current) setChromeHidden(false);
-  }, [compileSheet, exportMenuOpen, paletteOpen, presenting, readerOpen, searchOpen, toolTab, wordLabOpen]);
+  }, [compileSheet, exportMenuOpen, paletteOpen, presenting, readerOpen, searchOpen, toolTab, toolsHubOpen, wordLabOpen]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1168,6 +1177,9 @@ export function CanvasScreen({
       setClips([]);
       setEntities([]);
       setToolTab(null);
+      // Tools hub holds documentText: close it so no plaintext
+      // surface survives the lock.
+      setToolsHubOpen(false);
       pureFocusRef.current = false;
       setPureFocus(false);
       setWordLabOpen(false);
@@ -1340,7 +1352,23 @@ export function CanvasScreen({
   }, []);
 
   const scheduleChromeHide = useCallback(() => {
-    if (reducedMotionRef.current) return;
+    // 1.2.1 (Jane device bug): chrome auto-hide in the NORMAL canvas
+    // looked exactly like Pure Focus forcing itself open — 1.2s
+    // after typing every control vanished, and after exiting Pure
+    // Focus the next keystroke hid them again, so exit never stuck.
+    // Auto-hide now belongs to stage-light Focus Mode only, where
+    // the writer explicitly asked for a quieter page. Normal canvas
+    // chrome stays put; Pure Focus hides chrome via its own class.
+    if (
+      !shouldAutoHideChrome({
+        focusMode: focusModeRef.current,
+        pureFocus: pureFocusRef.current,
+        toolsOpen: toolsOpenRef.current,
+        reducedMotion: reducedMotionRef.current,
+      })
+    ) {
+      return;
+    }
     if (chromeTimerRef.current !== null) {
       window.clearTimeout(chromeTimerRef.current);
     }
@@ -1351,6 +1379,11 @@ export function CanvasScreen({
       }
     }, CHROME_HIDE_DELAY_MS);
   }, []);
+
+  useEffect(() => {
+    focusModeRef.current = focusMode;
+    if (!focusMode) showChrome();
+  }, [focusMode, showChrome]);
 
   /* ---------- Editing ---------- */
 
@@ -1408,17 +1441,9 @@ export function CanvasScreen({
       scheduleSave();
       scheduleAnalysis();
       scheduleChromeHide();
-      if (pureFocusRef.current) {
-        // Typewriter: keep the current line at a comfortable height.
-        // rAF so the editor has painted the new line first.
-        window.requestAnimationFrame(() => {
-          const height = editorWrapRef.current?.clientHeight ?? 0;
-          editorRef.current?.scrollCursorToFraction(
-            typewriterFraction(height),
-            reducedMotionRef.current ? "auto" : "smooth",
-          );
-        });
-      }
+      // Cursor camera tracking lives in the editor (band in normal
+      // canvas, typewriter in Pure Focus) so typing, selection
+      // moves, and keyboard resizes all keep the spot in frame.
     },
     [
       applyWritingGoals,
@@ -1525,12 +1550,14 @@ export function CanvasScreen({
   const exitPureFocus = useCallback(() => {
     pureFocusRef.current = false;
     setPureFocus(false);
+    // Exit sticks: cancel any pending chrome-hide and show chrome.
     showChrome();
   }, [showChrome]);
 
   const enterPureFocus = useCallback(() => {
     // Close every sheet/menu first: Pure Focus is only the page.
     setToolTab(null);
+    setToolsHubOpen(false);
     setPaletteOpen(false);
     setSearchOpen(false);
     setExportMenuOpen(false);
@@ -1543,6 +1570,9 @@ export function CanvasScreen({
     setPureElapsedMs(0);
     pureFocusRef.current = true;
     setPureFocus(true);
+    // Clean slate: no stale chrome-hide timer or hidden state may
+    // leak into (or out of) Pure Focus.
+    showChrome();
     window.requestAnimationFrame(() => {
       const height = editorWrapRef.current?.clientHeight ?? 0;
       editorRef.current?.scrollCursorToFraction(
@@ -1550,7 +1580,7 @@ export function CanvasScreen({
         reducedMotionRef.current ? "auto" : "smooth",
       );
     });
-  }, []);
+  }, [showChrome]);
 
   // Session timer: 1s tick only while Pure Focus is on.
   useEffect(() => {
@@ -3764,6 +3794,25 @@ export function CanvasScreen({
             <LinesIcon size={19} />
             Read
           </button>
+          {/* Tools hub entry (W2): visible text label, 48dp target.
+              Hidden in Pure Focus (chrome is display:none there too);
+              opening it must not force focus/pure-focus mode (1.2.1). */}
+          {!pureFocus && (
+            <button
+              type="button"
+              className="vp-toolbar__wordlab"
+              style={{ minHeight: 48, minWidth: 48 }}
+              onClick={() => {
+                setExportMenuOpen(false);
+                setToolsHubOpen(true);
+              }}
+              aria-label="Open tools hub"
+              aria-expanded={toolsHubOpen}
+            >
+              <ToolsIcon size={19} />
+              Tools
+            </button>
+          )}
           <button
             type="button"
             className={"vp-icon-btn" + (toolTab ? " vp-icon-btn--active" : "")}
@@ -4130,6 +4179,7 @@ export function CanvasScreen({
           rhymeGroups={rhymeGroups}
           focusMode={(focusMode || pureFocus) && settings.focusDimming}
           focusGranularity={pureFocus ? "paragraph" : "section"}
+          cameraTracking={pureFocus ? "typewriter" : "band"}
           onCursorSectionChange={handleCursorSectionChange}
           ariaLabel="Document body"
           placeholder={editorPlaceholder(docType)}
@@ -5306,6 +5356,17 @@ export function CanvasScreen({
         onInsertWord={handleInsertWord}
         documentText={isPrivate ? undefined : bodyText}
       />
+
+      {toolsHubOpen ? (
+        <Suspense fallback={null}>
+          <ToolsHub
+            open={toolsHubOpen}
+            onClose={() => setToolsHubOpen(false)}
+            documentText={bodyText}
+            docType={docType}
+          />
+        </Suspense>
+      ) : null}
 
       {readerOverlay}
     </main>

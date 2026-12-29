@@ -18,6 +18,11 @@
  * --reader-control-max / --reader-font-size from the live viewport
  * (font-scale aware); the media queries here are the no-JS fallback.
  *
+ * Touch targets: every reader control is at least 48px (Android dp)
+ * in both dimensions via --reader-touch-target, even though the
+ * shared --vp-touch-target floor is 44px — the reader is used at
+ * arm's length, mid-performance, so it takes the larger floor.
+ *
  * Motion animates transform/opacity only, on the shared motion tokens;
  * reduced motion (OS or in-app) zeroes them via tokens.css plus the
  * explicit kill-switch at the bottom of this file.
@@ -46,6 +51,7 @@
   --reader-font-size: var(--vp-editor-font-size);
   --reader-line-height: var(--vp-editor-line-height);
   --reader-chrome-height: 68px;
+  --reader-touch-target: max(48px, var(--vp-touch-target));
 
   position: fixed;
   inset: 0;
@@ -260,7 +266,7 @@
   gap: var(--vp-space-2);
   margin: 0 0 0.55em;
   font-family: var(--vp-font-ui);
-  font-size: 0.78em;
+  font-size: max(var(--vp-text-xs), 0.78em);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -329,8 +335,8 @@
   width: 2.1em;
   text-align: right;
   font-family: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
-  font-size: 0.68em;
-  color: var(--reader-faint);
+  font-size: max(0.75rem, 0.68em);
+  color: var(--reader-muted);
   user-select: none;
 }
 .vp-reader__bar-text {
@@ -396,7 +402,7 @@
   top: env(safe-area-inset-top, 0px);
   left: 0;
   right: 0;
-  height: 3px;
+  height: 4px;
   background: var(--reader-border);
   z-index: 3;
 }
@@ -410,7 +416,7 @@
 
 .vp-reader__topbar {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 3px);
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
   left: 0;
   right: 0;
   z-index: 2;
@@ -435,12 +441,13 @@
   white-space: nowrap;
   font-size: var(--vp-text-sm);
   font-weight: 600;
-  color: var(--reader-muted);
+  color: var(--reader-text);
 }
 .vp-reader__topbar-meta {
   flex: none;
   font-size: var(--vp-text-sm);
-  color: var(--reader-faint);
+  font-weight: 600;
+  color: var(--reader-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -472,19 +479,21 @@
 
 .vp-reader__btn {
   flex: 1 1 0;
-  min-width: var(--vp-touch-target);
-  min-height: 52px;
+  min-width: var(--reader-touch-target);
+  min-height: max(52px, var(--reader-touch-target));
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: var(--vp-space-1);
+  padding: var(--vp-space-1) 2px;
   border-radius: var(--vp-radius-md);
   color: var(--reader-muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
   transition:
     opacity var(--vp-motion-fast),
     transform var(--vp-motion-fast);
@@ -499,12 +508,13 @@
   background: var(--reader-accent-soft);
 }
 .vp-reader__btn:disabled {
-  opacity: 0.35;
+  opacity: 0.5;
   pointer-events: none;
 }
 .vp-reader__btn--play {
   flex: none;
   width: 60px;
+  min-width: var(--reader-touch-target);
   border-radius: var(--vp-radius-full);
   background: var(--reader-accent);
   color: var(--reader-on-accent);
@@ -567,11 +577,11 @@
 }
 .vp-reader__panel-title {
   margin: 0 0 var(--vp-space-3);
-  font-size: var(--vp-text-sm);
+  font-size: var(--vp-text-base);
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--reader-muted);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--reader-text);
 }
 
 .vp-reader__jump-row {
@@ -579,7 +589,7 @@
   align-items: center;
   gap: var(--vp-space-3);
   width: 100%;
-  min-height: 52px;
+  min-height: max(52px, var(--reader-touch-target));
   padding: var(--vp-space-2) var(--vp-space-3);
   border-radius: var(--vp-radius-md);
   text-align: left;
@@ -601,15 +611,14 @@
 .vp-reader__jump-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 600;
+  line-height: 1.3;
 }
 .vp-reader__jump-meta {
   flex: none;
   font-size: var(--vp-text-sm);
-  color: var(--reader-faint);
+  color: var(--reader-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -617,18 +626,21 @@
   display: flex;
   align-items: center;
   gap: var(--vp-space-3);
-  min-height: 52px;
+  min-height: max(52px, var(--reader-touch-target));
   padding: var(--vp-space-1) 0;
 }
 .vp-reader__setting-label {
   flex: 1 1 auto;
   min-width: 0;
   font-weight: 600;
+  line-height: 1.35;
 }
 .vp-reader__setting-hint {
   display: block;
+  margin-top: 2px;
   font-size: var(--vp-text-sm);
   font-weight: 400;
+  line-height: 1.4;
   color: var(--reader-muted);
 }
 .vp-reader__stepper {
@@ -637,8 +649,9 @@
   gap: var(--vp-space-2);
 }
 .vp-reader__step-btn {
-  width: var(--vp-touch-target);
-  height: var(--vp-touch-target);
+  flex: none;
+  width: var(--reader-touch-target);
+  height: var(--reader-touch-target);
   border: 1px solid var(--reader-border-strong);
   border-radius: var(--vp-radius-full);
   color: var(--reader-text);
@@ -649,12 +662,13 @@
   transition: transform var(--vp-motion-fast), opacity var(--vp-motion-fast);
 }
 .vp-reader__step-btn:active { transform: scale(0.92); }
-.vp-reader__step-btn:disabled { opacity: 0.35; pointer-events: none; }
+.vp-reader__step-btn:disabled { opacity: 0.5; pointer-events: none; }
 .vp-reader__step-value {
   min-width: 3.4em;
   text-align: center;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--reader-muted);
+  color: var(--reader-text);
 }
 
 .vp-reader__segmented {
@@ -664,7 +678,10 @@
 }
 .vp-reader__segment {
   flex: 1 1 0;
-  min-height: var(--vp-touch-target);
+  min-width: var(--reader-touch-target);
+  min-height: var(--reader-touch-target);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
   padding: var(--vp-space-2) var(--vp-space-3);
   border: 1px solid var(--reader-border-strong);
   border-radius: var(--vp-radius-full);
@@ -680,14 +697,18 @@
 
 .vp-reader__slider {
   width: 100%;
-  height: var(--vp-touch-target);
+  min-height: var(--reader-touch-target);
+  height: var(--reader-touch-target);
+  cursor: pointer;
   accent-color: var(--reader-accent);
 }
 
 .vp-reader__switch {
   flex: none;
   width: 52px;
-  height: var(--vp-touch-target);
+  min-width: var(--reader-touch-target);
+  min-height: var(--reader-touch-target);
+  height: var(--reader-touch-target);
   display: grid;
   place-items: center;
 }
@@ -721,7 +742,7 @@
 
 .vp-reader__reset {
   width: 100%;
-  min-height: 48px;
+  min-height: var(--reader-touch-target);
   margin-top: var(--vp-space-2);
   border: 1px solid var(--reader-border-strong);
   border-radius: var(--vp-radius-md);
@@ -775,21 +796,23 @@
     --reader-control-max: 100%;
   }
   .vp-reader__btn {
-    font-size: 0.62rem;
+    /* 12px secondary floor (a11y audit): was 0.72rem = 11.52px. */
+    font-size: 0.75rem;
   }
 }
-/* Very narrow (320px class): keep six one-thumb targets, drop labels'
-   breathing room before dropping any control. */
+/* Very narrow (320px class): keep six 48dp one-thumb targets — the
+   play button gives back its extra width and gaps close before any
+   target shrinks below 48px (6 x 48 + padding fits a 320px screen). */
 @media (max-width: 340px) {
   .vp-reader__controls {
     gap: 0;
     padding: var(--vp-space-1);
   }
   .vp-reader__btn {
-    min-width: 44px;
+    min-width: var(--reader-touch-target);
   }
   .vp-reader__btn--play {
-    width: 52px;
+    width: var(--reader-touch-target);
   }
 }
 /* Short landscape phones (915x412, 640x360): height is scarce. */
@@ -807,7 +830,7 @@
     max-height: calc(var(--app-height, 100dvh) - var(--reader-chrome-height) - 56px);
   }
   .vp-reader__btn {
-    min-height: 48px;
+    min-height: var(--reader-touch-target);
   }
   .vp-reader__notice {
     margin-top: 8dvh;
@@ -822,7 +845,7 @@
 
 /* Focus ring in the reader's local theme. */
 .vp-reader :focus-visible {
-  outline: 2px solid var(--reader-accent);
+  outline: 3px solid var(--reader-accent);
   outline-offset: 2px;
 }
 

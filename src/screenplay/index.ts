@@ -120,3 +120,22 @@ export type {
   SmartTypeSuggestion,
   SuggestOptions,
 } from "./smarttype";
+
+// Depth module (wave 7), barrelled wave 8 with explicit named
+// exports like the rest of this barrel. No export-name collisions
+// with the modules above (audited wave 8).
+export {
+  actStructure, characterDialogueStats, formatEighths, parseActLabel,
+  parseSceneHeadingDetailed, refineElementPageEstimate, refinePageEstimate,
+  sceneHeadingBreakdown, screenplayDepthReport,
+} from "./depth";
+export type {
+  ActLabel, ActSegment, ActSegmentCharacter, ActStructureReport,
+  CharacterCoAppearance, CharacterDialogueStats, CountShare,
+  DetailedSceneHeading, DialogueStatsOptions, DialogueStatsReport,
+  DialogueTotals, ElementTypeBreakdown, InteriorExterior,
+  LengthDistribution, PageEstimateRefinement, PageRefinementOptions,
+  SceneHeadingBreakdown, SceneHeadingObservation, SceneLocationSummary,
+  SceneTimeCategory, ScreenplayDepthOptions, ScreenplayDepthReport,
+  TurnTransition,
+} from "./depth";
