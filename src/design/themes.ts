@@ -249,7 +249,7 @@ export const THEME_VARIANTS: Readonly<Record<VariantName, ThemeVariant>> = {
       // theme already uses a 3px underline).
       "--vp-rhyme-tint-mix": pct(32),
       "--vp-rhyme-mark-width": "3px",
-      // Section spine (editor.css ships 3px).
+      // Section spine (editor.css ships 2px hairline since identity overhaul).
       "--vp-section-spine-width": "4px",
       // Bigger type, narrower measure: fewer words per line on stage.
       "--vp-editor-font-size": "1.25rem",
@@ -279,7 +279,7 @@ export const THEME_VARIANTS: Readonly<Record<VariantName, ThemeVariant>> = {
       "--vp-ambient-pool-height": pct(55),
       "--vp-rhyme-tint-mix": pct(26),
       "--vp-rhyme-mark-width": "2px",
-      "--vp-section-spine-width": "3px",
+      "--vp-section-spine-width": "2px",
       "--vp-editor-font-size": "1.125rem",
       "--vp-editor-line-height": "1.75",
       "--vp-editor-max-width": "42rem",

@@ -61,8 +61,8 @@ const chromeButtonStyle: CSSProperties = {
   color: "var(--vp-color-text, #eceef4)",
   border: "1px solid var(--vp-color-border, #2b2e38)",
   borderRadius: "var(--vp-radius-full, 999px)",
-  minHeight: 44,
-  minWidth: 44,
+  minHeight: 48,
+  minWidth: 48,
   padding: "8px 16px",
   flex: "0 0 auto",
   transition:

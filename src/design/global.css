@@ -323,12 +323,7 @@ button {
   font-size: var(--vp-text-sm);
 }
 
-.vp-library__count {
-  margin-left: auto;
-  color: var(--vp-color-faint);
-  font-size: var(--vp-text-sm);
-  white-space: nowrap;
-}
+
 
 .vp-create-btn {
   width: 100%;
@@ -368,14 +363,7 @@ button {
   flex: 1;
 }
 
-.vp-doc-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--vp-space-3);
-}
+
 
 .vp-doc-card {
   border: 1px solid var(--vp-color-border);
@@ -768,7 +756,8 @@ button {
 .vp-lines__syllables {
   background: var(--vp-color-accent-soft);
   color: var(--vp-color-accent);
-  border-radius: var(--vp-radius-full);
+  border-radius: var(--vp-pad-radius-stamp);
+  font-family: var(--vp-font-mono);
   padding: 2px 9px;
   font-weight: 800;
   font-size: var(--vp-text-xs);
@@ -809,29 +798,10 @@ button {
   border-bottom: 1px solid var(--vp-color-border);
   background: var(--vp-color-bg);
 }
-.vp-toolbar__spacer {
-  flex: 1;
-}
-.vp-icon-btn--active {
-  color: var(--vp-color-accent);
-  background: var(--vp-color-accent-soft);
-}
-.vp-toolbar__wordlab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--vp-space-2);
-  min-height: var(--vp-touch-target);
-  padding: 0 var(--vp-space-3);
-  border-radius: var(--vp-radius-full);
-  border: 1px solid var(--vp-color-accent);
-  color: var(--vp-color-accent);
-  background: var(--vp-color-accent-soft);
-  font-weight: 700;
-  font-size: var(--vp-text-sm);
-}
-.vp-toolbar__export {
-  position: relative;
-}
+
+
+
+
 .vp-menu {
   position: absolute;
   right: 0;
@@ -894,7 +864,9 @@ button {
   gap: var(--vp-space-2);
   min-height: var(--vp-touch-target);
   padding: 0 var(--vp-space-3) 0 var(--vp-space-2);
-  border-radius: var(--vp-radius-full);
+  /* Binder-tab rectangle, not a pill (§3.1); new code uses
+     .vp-pad-spine-tab / .vp-pad-chip--tag. */
+  border-radius: var(--vp-pad-radius-tab) var(--vp-pad-radius-tab) 0 0;
   border: 1px solid var(--vp-color-border);
   background: var(--vp-color-surface);
   font-size: var(--vp-text-sm);
@@ -909,7 +881,7 @@ button {
   width: 5px;
   align-self: stretch;
   margin: 7px 0;
-  border-radius: var(--vp-radius-full);
+  border-radius: 2px;
   background: var(--vp-chip-spine, var(--vp-color-accent));
   flex-shrink: 0;
 }
@@ -1047,14 +1019,8 @@ button {
 .vp-banner--info .vp-banner__icon {
   color: var(--vp-color-accent);
 }
-.vp-library__actions {
-  display: flex;
-  gap: var(--vp-space-3);
-}
-.vp-library__actions .vp-create-btn {
-  flex: 1;
-  width: auto;
-}
+
+
 .vp-import-btn {
   min-height: 52px;
   border-radius: var(--vp-radius-lg);
@@ -1103,8 +1069,8 @@ button {
   background: var(--vp-color-surface);
   border: 1px solid var(--vp-color-border-strong);
   border-bottom: none;
-  border-radius: 20px 20px 0 0;
-  box-shadow: 0 -18px 44px var(--vp-color-shadow);
+  border-radius: var(--vp-pad-radius-sheet) var(--vp-pad-radius-sheet) 0 0;
+  box-shadow: var(--vp-shadow-sheet);
   /* Rise animation lives in the G10 gated block. */
 }
 .vp-sheet__grab {
@@ -1160,206 +1126,53 @@ button {
   font-family: ui-monospace, "Roboto Mono", monospace;
   letter-spacing: 0.06em;
 }
-.vp-wordlab__search {
-  display: flex;
-  gap: var(--vp-space-2);
-  align-items: flex-end;
-}
-.vp-wordlab__search .vp-field {
-  flex: 1;
-}
-.vp-wordlab__search .vp-btn {
-  min-height: var(--vp-touch-target);
-}
-.vp-wordlab__suggested {
-  align-self: flex-start;
-  min-height: var(--vp-touch-target);
-  padding: 0 var(--vp-space-3);
-  border-radius: var(--vp-radius-full);
-  border: 1px dashed var(--vp-color-border-strong);
-  color: var(--vp-color-accent);
-  font-size: var(--vp-text-sm);
-  font-weight: 600;
-}
-.vp-wordlab__controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vp-space-3);
-}
+
+
+
+
+
 .vp-field--slider input[type="range"] {
   width: 100%;
   min-height: var(--vp-touch-target);
   accent-color: var(--vp-color-accent);
   margin: 0;
 }
-.vp-wordlab__filters {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--vp-space-2);
-}
+
 @media (max-width: 420px) {
-  .vp-wordlab__filters {
-    grid-template-columns: repeat(2, 1fr);
-  }
+  
 }
-.vp-wordlab__status {
-  margin: 0;
-  color: var(--vp-color-muted);
-  font-size: var(--vp-text-sm);
-}
-.vp-wordlab__status code,
-.vp-wordlab__section code {
-  font-family: ui-monospace, "Roboto Mono", monospace;
-  color: var(--vp-color-accent);
-}
-.vp-wordlab__error {
-  margin: 0;
-  color: var(--vp-color-danger);
-  font-size: var(--vp-text-sm);
-  font-weight: 600;
-}
-.vp-wordlab__notice {
-  margin: 0;
-  color: var(--vp-color-success);
-  font-size: var(--vp-text-sm);
-  font-weight: 600;
-}
-.vp-wordlab__results {
-  list-style: none;
-  margin: var(--vp-space-2) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-.vp-wordlab__result {
-  display: flex;
-  align-items: center;
-  gap: var(--vp-space-1);
-  border-bottom: 1px solid var(--vp-color-border);
-}
-.vp-wordlab__result:last-child {
-  border-bottom: none;
-}
-.vp-wordlab__result-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 52px;
-  display: flex;
-  align-items: center;
-  gap: var(--vp-space-3);
-  padding: var(--vp-space-2);
-  border-radius: var(--vp-radius-md);
-  text-align: left;
-}
-.vp-wordlab__result-main:active {
-  background: var(--vp-color-surface-raised);
-}
-.vp-wordlab__word {
-  font-family: var(--vp-font-body);
-  font-size: var(--vp-text-lg);
-  font-weight: 700;
-}
-.vp-wordlab__meta {
-  color: var(--vp-color-muted);
-  font-size: var(--vp-text-xs);
-  white-space: nowrap;
-}
-.vp-kind-badge {
-  margin-left: auto;
-  padding: 3px 9px;
-  border-radius: var(--vp-radius-full);
-  font-size: var(--vp-text-xs);
-  font-weight: 800;
-  text-transform: capitalize;
-  white-space: nowrap;
-  background: var(--vp-color-accent-soft);
-  color: var(--vp-color-accent);
-}
-.vp-kind-badge--slant {
-  background: rgba(123, 184, 232, 0.16);
-  color: var(--vp-rhyme-1);
-}
-.vp-kind-badge--assonance {
-  background: rgba(180, 154, 224, 0.16);
-  color: var(--vp-rhyme-4);
-}
-.vp-wordlab__copied {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--vp-color-success);
-  font-size: var(--vp-text-xs);
-  font-weight: 800;
-  white-space: nowrap;
-}
-.vp-wordlab__copy-hint {
-  color: var(--vp-color-faint);
-  display: inline-flex;
-}
-.vp-wordlab__star--saved {
-  color: var(--vp-color-accent);
-}
-.vp-wordlab__section {
-  border-top: 1px solid var(--vp-color-border);
-  padding-top: var(--vp-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--vp-space-3);
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .vp-wordlab__heading {
   margin: 0;
   font-size: var(--vp-text-base);
   font-weight: 800;
 }
-.vp-wordlab__saved {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--vp-space-2);
-}
-.vp-wordlab__saved-chip {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-full);
-  background: var(--vp-color-surface-raised);
-  overflow: hidden;
-}
-.vp-wordlab__saved-word {
-  min-height: var(--vp-touch-target);
-  padding: 0 var(--vp-space-2) 0 var(--vp-space-4);
-  font-weight: 700;
-  font-size: var(--vp-text-sm);
-}
-.vp-wordlab__saved-remove {
-  width: var(--vp-touch-target);
-  height: var(--vp-touch-target);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--vp-color-faint);
-}
-.vp-wordlab__override-fields {
-  display: flex;
-  gap: var(--vp-space-2);
-}
-.vp-wordlab__override-fields .vp-field:first-child {
-  flex: 1;
-}
-.vp-wordlab__override-fields .vp-field:last-child {
-  flex: 1.4;
-}
-.vp-wordlab__override-actions {
-  display: flex;
-  gap: var(--vp-space-2);
-  flex-wrap: wrap;
-}
-.vp-wordlab__override-actions .vp-btn {
-  flex: 1;
-  min-width: 150px;
-}
+
+
+
+
+
+
+
+
+
 
 /* ---------- G8: settings-driven states (src/settings.ts) ---------- */
 
@@ -1435,11 +1248,7 @@ html[data-vp-theme="contrast"][data-vp-focus-dimming="off"] .vp-section--dimmed 
   color: var(--vp-color-faint);
   margin: 0;
 }
-.vp-settings__hint {
-  margin: 0;
-  color: var(--vp-color-muted);
-  font-size: var(--vp-text-sm);
-}
+
 .vp-settings__themes {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1462,31 +1271,9 @@ html[data-vp-theme="contrast"][data-vp-focus-dimming="off"] .vp-section--dimmed 
   border-color: var(--vp-color-accent);
   box-shadow: 0 0 0 1px var(--vp-color-accent);
 }
-.vp-settings__swatch {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--vp-radius-sm);
-  border: 1px solid var(--vp-color-border-strong);
-  flex-shrink: 0;
-  position: relative;
-  overflow: hidden;
-}
-.vp-settings__swatch::after {
-  content: "";
-  position: absolute;
-  left: 5px;
-  right: 5px;
-  bottom: 6px;
-  height: 4px;
-  border-radius: var(--vp-radius-full);
-  background: var(--vp-swatch-accent, var(--vp-color-accent));
-}
-.vp-settings__theme-note {
-  display: block;
-  font-weight: 500;
-  color: var(--vp-color-muted);
-  font-size: var(--vp-text-xs);
-}
+
+
+
 .vp-settings__row {
   display: flex;
   align-items: center;
@@ -1632,7 +1419,7 @@ html[data-vp-focus-dimming="off"] .vp-settings__preview-dimmed {
 }
 .vp-help__spine {
   width: 5px;
-  border-radius: var(--vp-radius-full);
+  border-radius: 2px;
   flex-shrink: 0;
 }
 .vp-help__type-name {
@@ -1684,13 +1471,8 @@ html[data-vp-focus-dimming="off"] .vp-settings__preview-dimmed {
 /* Original CSS texture: two verse lines + the V-cut, as faint ruled
    lines. No image asset. Use on sheets, empty states, reader, journal. */
 .vp-verse-texture {
+  /* Ruled lines only — functional ruling, no fake texture (§2.6). */
   background-image:
-    linear-gradient(
-      115deg,
-      transparent 0 46%,
-      color-mix(in srgb, var(--vp-color-accent) 7%, transparent) 46% 47%,
-      transparent 47% 100%
-    ),
     repeating-linear-gradient(
       to bottom,
       transparent 0 27px,
@@ -1699,20 +1481,7 @@ html[data-vp-focus-dimming="off"] .vp-settings__preview-dimmed {
 }
 
 /* Raised surface with a top light edge — the one card/panel recipe. */
-.vp-layered-surface {
-  background: var(--vp-color-surface);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--vp-color-surface-raised) 88%, var(--vp-color-accent) 4%),
-      var(--vp-color-surface) 58%
-    );
-  border: 1px solid var(--vp-color-border);
-  border-radius: var(--vp-radius-lg);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 7%, transparent),
-    var(--vp-shadow-card);
-}
+
 
 /* Identity card: verse spine down the left edge. Set --vp-spine to a
    section/rhyme/doc-type color; defaults to amber. Library cards,
@@ -1727,53 +1496,24 @@ html[data-vp-focus-dimming="off"] .vp-settings__preview-dimmed {
   inset: 0 auto 0 0;
   width: 4px;
   background: var(--vp-spine, var(--vp-color-accent));
-  background: linear-gradient(
-    180deg,
-    var(--vp-spine, var(--vp-color-accent)),
-    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 45%, transparent)
-  );
   pointer-events: none;
 }
 
 /* Section spine richness: gradient + end caps, readable at a glance. */
 .vp-spine {
   width: 5px;
-  border-radius: var(--vp-radius-full);
+  border-radius: 2px;
   background: var(--vp-spine, var(--vp-color-accent));
-  background: linear-gradient(
-    180deg,
-    var(--vp-spine, var(--vp-color-accent)),
-    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 55%, var(--vp-color-surface))
-  );
   flex-shrink: 0;
 }
 
 /* Verse divider: long line, V notch, short line (logo motif). */
-.vp-verse-divider {
-  height: 10px;
-  border: none;
-  margin: var(--vp-space-3) 0;
-  background:
-    linear-gradient(115deg, transparent 44%, var(--vp-color-accent) 44% 47%, transparent 47%)
-      center / 34px 10px no-repeat,
-    linear-gradient(var(--vp-color-border-strong), var(--vp-color-border-strong))
-      left center / calc(50% - 24px) 1px no-repeat,
-    linear-gradient(var(--vp-color-border), var(--vp-color-border))
-      right center / calc(50% - 24px) 1px no-repeat;
-  opacity: 0.75;
-}
 
-/* Ambient stage light behind the shell: one warm pool, top center.
-   Static gradient — costs one paint, never animates. */
+
+/* No ambient glow (§2.6): the ground is flat graphite/paper and
+   depth comes from surface steps + hairline seams. */
 body {
-  background:
-    radial-gradient(
-      120% 55% at 50% -12%,
-      color-mix(in srgb, var(--vp-color-accent) 9%, transparent),
-      transparent 62%
-    ),
-    var(--vp-color-bg);
-  background-attachment: fixed;
+  background: var(--vp-pad-surface-ground);
 }
 .vp-shell {
   background: transparent;
@@ -1781,15 +1521,8 @@ body {
 
 /* Shared controls gain depth + a press response (transform only). */
 .vp-btn {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--vp-color-surface-raised) 92%, var(--vp-color-text) 5%),
-      var(--vp-color-surface-raised)
-    );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 8%, transparent),
-    0 4px 14px -8px var(--vp-color-shadow);
+  background: var(--vp-pad-surface-raised);
+  box-shadow: var(--vp-shadow-card);
   transition:
     background var(--vp-motion-fast),
     border-color var(--vp-motion-fast),
@@ -1800,14 +1533,8 @@ body {
   transform: scale(0.98);
 }
 .vp-btn--primary {
-  background: linear-gradient(
-    180deg,
-    var(--vp-color-accent-strong),
-    var(--vp-color-accent) 62%
-  );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent),
-    0 8px 20px -8px color-mix(in srgb, var(--vp-color-accent) 55%, transparent);
+  background: var(--vp-color-accent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent);
 }
 .vp-icon-btn {
   transition:
@@ -1856,15 +1583,8 @@ body {
    hover lift (pointer devices only), press settle. */
 .vp-doc-card {
   position: relative;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--vp-color-surface) 90%, var(--vp-color-text) 3%),
-      var(--vp-color-surface)
-    );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent),
-    var(--vp-shadow-card);
+  background: var(--vp-pad-surface-page);
+  box-shadow: var(--vp-shadow-card);
   transition:
     border-color var(--vp-motion-fast),
     transform var(--vp-motion-fast);
@@ -1875,11 +1595,6 @@ body {
   inset: 0 auto 0 0;
   width: 4px;
   background: var(--vp-spine, var(--vp-color-accent));
-  background: linear-gradient(
-    180deg,
-    var(--vp-spine, var(--vp-color-accent)),
-    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 40%, transparent)
-  );
   pointer-events: none;
   z-index: 1;
 }
@@ -1910,19 +1625,13 @@ body {
   bottom: 0;
   width: 44px;
   height: 3px;
-  border-radius: var(--vp-radius-full);
-  background: linear-gradient(90deg, var(--vp-color-accent), transparent);
+  border-radius: 2px;
+  background: var(--vp-color-accent);
 }
 
 /* Writing sheet depth (canvas + reader share the raised-sheet idea). */
 .vp-canvas-editor {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--vp-color-surface) 94%, var(--vp-color-accent) 3%),
-      var(--vp-color-surface) 22%
-    );
-  box-shadow: inset 0 12px 24px -18px var(--vp-color-shadow);
+  background: var(--vp-pad-surface-page);
 }
 .vp-chip {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent);
@@ -1935,43 +1644,21 @@ body {
   transform: scale(0.97);
 }
 .vp-chip__spine {
-  background: linear-gradient(
-    180deg,
-    var(--vp-chip-spine, var(--vp-color-accent)),
-    color-mix(in srgb, var(--vp-chip-spine, var(--vp-color-accent)) 50%, transparent)
-  );
+  background: var(--vp-chip-spine, var(--vp-color-accent));
 }
-.vp-toolbar__wordlab {
-  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--vp-color-accent) 65%, transparent);
-  transition: transform var(--vp-duration-instant) var(--vp-ease-standard);
-}
-.vp-toolbar__wordlab:active {
-  transform: scale(0.96);
-}
+
+
 .vp-menu,
 .vp-toast {
   box-shadow: var(--vp-shadow-pop);
 }
 
 /* Word Lab rows/chips: hover + press, badge depth. */
-.vp-wordlab__result-main {
-  transition:
-    background var(--vp-motion-fast),
-    transform var(--vp-duration-instant) var(--vp-ease-standard);
-}
-.vp-wordlab__result-main:active {
-  transform: scale(0.99);
-}
-.vp-kind-badge {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent);
-}
-.vp-wordlab__saved-chip {
-  box-shadow: var(--vp-shadow-card);
-  transition: transform var(--vp-duration-instant) var(--vp-ease-standard);
-}
-.vp-wordlab__saved-chip:active {
-  transform: scale(0.97);
-}
+
+
+
+
+
 .vp-settings__theme {
   box-shadow: var(--vp-shadow-card);
   transition:
@@ -2043,25 +1730,13 @@ body {
   max-width: var(--vp-sheet-max-width);
   max-height: var(--vp-sheet-max-height);
   margin-inline: auto;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--vp-color-surface) 92%, var(--vp-color-accent) 4%),
-      var(--vp-color-surface) 30%
-    );
-  border-radius: var(--vp-radius-xl) var(--vp-radius-xl) 0 0;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 9%, transparent),
-    var(--vp-shadow-sheet);
+  background: var(--vp-pad-surface-sheet);
+  border-radius: var(--vp-pad-radius-sheet) var(--vp-pad-radius-sheet) 0 0;
+  box-shadow: var(--vp-shadow-sheet);
 }
+/* Grab handle is furniture, not active ink: seam colour, never amber. */
 .vp-sheet__grab {
-  background: linear-gradient(
-    90deg,
-    var(--vp-color-border-strong),
-    var(--vp-color-accent),
-    var(--vp-color-border-strong)
-  );
-  opacity: 0.85;
+  background: var(--vp-pad-seam-strong);
 }
 .vp-sheet__header {
   min-width: 0;
@@ -2108,19 +1783,8 @@ body {
   box-sizing: border-box;
   min-width: 0;
 }
-.vp-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vp-space-3);
-  min-width: 0;
-}
-.vp-cluster {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--vp-space-2);
-  min-width: 0;
-}
+
+
 /* Card grid that can never overflow a 320px phone or stretch silly on
    a tablet: columns are minmax(min(100%, token), 1fr). */
 .vp-grid-cards {
@@ -2155,14 +1819,8 @@ body {
   .vp-settings__themes {
     grid-template-columns: 1fr;
   }
-  .vp-wordlab__override-fields,
-  .vp-wordlab__search {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .vp-wordlab__search .vp-btn {
-    width: 100%;
-  }
+  
+  
   .vp-help__type {
     flex-wrap: wrap;
   }
@@ -2180,15 +1838,10 @@ body {
 
 /* Compact phones (<600): single column, full-width sheet. */
 @media (max-width: 599px) {
-  .vp-hide-compact {
-    display: none !important;
-  }
-  .vp-wordlab__filters {
-    grid-template-columns: repeat(2, 1fr);
-  }
+  
+  
   .vp-settings__actions .vp-btn,
-  .vp-help__footer .vp-btn,
-  .vp-wordlab__override-actions .vp-btn {
+  .vp-help__footer .vp-btn {
     min-width: min(150px, 100%);
   }
 }
@@ -2198,24 +1851,18 @@ body {
    dialog portrait / side sheet landscape) — see the H4 block below,
    not this width block. */
 @media (min-width: 600px) and (max-width: 839px) {
-  .vp-hide-medium {
-    display: none !important;
-  }
+  
   .vp-settings__themes {
     grid-template-columns: repeat(4, 1fr);
   }
-  .vp-wordlab__filters {
-    grid-template-columns: repeat(4, 1fr);
-  }
+  
 }
 
 /* Expanded (>=840: tablets): wider content column (tokens),
    two-column settings themes stay readable. Sheet presentation:
    H4 block below. */
 @media (min-width: 840px) {
-  .vp-hide-expanded {
-    display: none !important;
-  }
+  
   .vp-settings__themes {
     grid-template-columns: repeat(4, 1fr);
   }
@@ -2224,15 +1871,10 @@ body {
   }
 }
 @media (max-width: 599px) {
-  .vp-only-medium,
-  .vp-only-expanded {
-    display: none !important;
-  }
+  
 }
 @media (min-width: 600px) {
-  .vp-only-compact {
-    display: none !important;
-  }
+  
 }
 
 /* Short landscape phones (height <=500, any width): compact chrome,
@@ -2290,7 +1932,7 @@ body {
       max(var(--vp-space-5), env(safe-area-inset-left, 0px));
   }
   .vp-sheet {
-    border-radius: var(--vp-radius-xl);
+    border-radius: var(--vp-pad-radius-sheet);
     border-bottom: 1px solid var(--vp-color-border-strong);
     max-height: min(
       var(--vp-sheet-max-height),
@@ -2314,7 +1956,7 @@ body {
     height: var(--app-height, 100dvh);
     max-height: var(--app-height, 100dvh);
     margin-inline: 0;
-    border-radius: var(--vp-radius-xl) 0 0 var(--vp-radius-xl);
+    border-radius: var(--vp-pad-radius-sheet) 0 0 var(--vp-pad-radius-sheet);
     border-right: none;
     border-bottom: 1px solid var(--vp-color-border-strong);
   }
@@ -2329,7 +1971,6 @@ body {
   /* Sheet-width-aware grids (H4): viewport is wide but the side
      sheet is <=420px, so 4-column filter/theme grids would squeeze
      to ~87px cells. Two columns inside a side sheet. */
-  .vp-sheet .vp-wordlab__filters,
   .vp-sheet .vp-settings__themes {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -2351,10 +1992,18 @@ body {
   .vp-btn--primary:hover:not(:disabled) {
     color: var(--vp-color-on-accent);
   }
-  .vp-wordlab__result-main:hover {
-    background: var(--vp-color-surface-raised);
-  }
+  
 }
+
+/* THE PAD primitives: the lane-1 shared class set (.vp-pad-display,
+   .vp-pad-btn, .vp-pad-stamp, spine tabs, margin rail, sheet shell…)
+   was removed at integration — every surface lane built its own
+   primitives in lazy CSS (panels/toolsHub/library/wordlab/settings/
+   help), so the shared copies shipped unused in the initial CSS
+   bundle and broke the K4 initial-CSS budget. The contract that
+   remains is the --vp-pad-* token set in tokens.css; new surfaces
+   build from those tokens in their own lazy stylesheet. */
+
 
 /* ---------- Motion utilities (reduced-motion gated) ---------- */
 
@@ -2366,19 +2015,13 @@ body {
   html:not([data-vp-motion="reduced"]) .vp-sheet-backdrop {
     animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
   }
-  html:not([data-vp-motion="reduced"]) .vp-anim-sheet-rise {
-    animation: vp-sheet-rise var(--vp-duration-sheet) var(--vp-ease-sheet) backwards;
-  }
-  html:not([data-vp-motion="reduced"]) .vp-anim-backdrop-in {
-    animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
-  }
+  
+  
   /* Panel / section entrance: fade + 8px rise. */
   html:not([data-vp-motion="reduced"]) .vp-anim-panel-in {
     animation: vp-panel-in var(--vp-duration-slow) var(--vp-ease-decel) backwards;
   }
-  html:not([data-vp-motion="reduced"]) .vp-anim-fade-in {
-    animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
-  }
+  
   html:not([data-vp-motion="reduced"]) .vp-anim-rise-in {
     animation: vp-rise-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
     animation-delay: calc(min(var(--vp-i, 0), 12) * var(--vp-stagger-step));
@@ -2440,6 +2083,14 @@ body {
   html:not([data-vp-motion="reduced"]) .vp-spinner {
     animation: vp-spin 0.8s linear infinite;
   }
+  /* Pad entrances (§6.3): page/section travel <= 24px + fade on
+     spatial springs; ink/stamp are effects (no overshoot). Never
+     apply while typing except caret-adjacent ink (typingGate.ts). */
+  
+  
+  
+  
+  
 }
 
 /* Side sheets slide from the right edge instead of rising (H4).
@@ -2570,3 +2221,8 @@ body {
     opacity: 0.55;
   }
 }
+
+
+
+
+

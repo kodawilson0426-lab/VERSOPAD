@@ -26,6 +26,18 @@
  *   5. auditReadability(): one call that returns every finding with a
  *      severity, for CI and for a future in-app accessibility report.
  *
+ * Density renegotiation (identity build LANE 1, BUILD-PAPER §4):
+ * Jane's "giant type / low density" and the readability floor were
+ * both right, applied to the wrong text. Sentence text keeps its
+ * 14px floor and secondary its 12px floor; what may now be small
+ * and quiet is furniture — instrument labels, data, tallies, tags,
+ * counts — at the 12px floor in mono caps, because those are marks in the
+ * margin, not sentences. Their touch targets stay >= 48dp
+ * (--vp-pad-target), contrast stays >= 4.5:1, and no chrome text
+ * may exceed the 26px display cap. PAD_TYPE_SCALE + the pad half
+ * of auditTypeScale() make that machine-checkable; the legacy
+ * TYPE_SCALE stays for existing surfaces until lanes migrate.
+ *
  * Severity model (honest, not flattering):
  *   - "fail": body/secondary text below 4.5:1 on bg/surface/raised,
  *     on-accent text below 4.5:1, meaningful non-text (rhyme marks,
@@ -61,6 +73,14 @@ export const READABILITY_STANDARD = {
   minLineHeight: 1.45,
   /** Minimum touch target, dp (== CSS px in the Android WebView). */
   minTouchTargetDp: 48,
+  /** Instrument-label floor: mono caps marks, never sentences (§4.2). */
+  minInstrumentTextPx: 12,
+  /** Data/tally/tag floor: dense mono figures (§4.2). */
+  minDataTextPx: 12,
+  /** No chrome text above this; display serif is the only big text. */
+  maxChromeTextPx: 26,
+  /** Editor text band (§2.4); user-adjustable above the floor. */
+  minEditorTextPx: 16,
   /** A tool name stays scannable: at most this many words. */
   maxToolNameWords: 4,
   /** One-line explanation budget, characters. */
@@ -89,6 +109,62 @@ export const TYPE_SCALE: readonly TypeStep[] = [
   { role: "display", token: "--vp-text-xl", floorPx: 24, minLineHeight: 1.2 },
   { role: "editor", token: "--vp-editor-font-size", floorPx: 18, minLineHeight: 1.45 },
 ] as const;
+
+/**
+ * "The Pad" density scale (§2.4): the scale new surfaces must use.
+ * `floorPx`/`capPx` bound the clamp() in tokens.css; auditTypeScale
+ * checks both ends, so density cannot creep back to giant type and
+ * furniture cannot shrink through the floor. Instrument/data are
+ * the renegotiated 12px-floor roles — mono marks only, never sentences,
+ * always on >= 48dp targets.
+ */
+export type PadTypeRole =
+  | "display"
+  | "section"
+  | "body"
+  | "secondary"
+  | "instrument"
+  | "data";
+
+export interface PadTypeStep {
+  role: PadTypeRole;
+  token: string;
+  floorPx: number;
+  capPx: number;
+  /** Which of the three type jobs (§2.3) carries this role. */
+  job: "display-serif" | "ui-sans" | "instrument-mono";
+  /** True when the role carries sentences (14/12px floors apply). */
+  sentence: boolean;
+}
+
+export const PAD_TYPE_SCALE: readonly PadTypeStep[] = [
+  { role: "display", token: "--vp-pad-text-display", floorPx: 22, capPx: 26, job: "display-serif", sentence: false },
+  { role: "section", token: "--vp-pad-text-section", floorPx: 17, capPx: 19, job: "display-serif", sentence: false },
+  { role: "body", token: "--vp-pad-text-body", floorPx: 14, capPx: 15, job: "ui-sans", sentence: true },
+  { role: "secondary", token: "--vp-pad-text-secondary", floorPx: 12, capPx: 13, job: "ui-sans", sentence: true },
+  { role: "instrument", token: "--vp-pad-text-instrument", floorPx: 12, capPx: 13, job: "instrument-mono", sentence: false },
+  { role: "data", token: "--vp-pad-text-data", floorPx: 12, capPx: 13, job: "instrument-mono", sentence: false },
+] as const;
+
+/**
+ * Density targets at 412x915 (§4.4): visible without scrolling.
+ * A screen must show more writing than furniture; these counts are
+ * the checkable form of that rule for lane acceptance.
+ */
+export const PAD_DENSITY_TARGETS = {
+  toolsHubRowsVisible: 6,
+  librarySpinesVisible: 7,
+  wordLabResultsVisible: 8,
+  settingsRowsVisible: 8,
+  settingsThemeMiniPagesVisible: 4,
+} as const;
+
+/** Explanation tax (§4.3): explain once per family, not per section. */
+export const PAD_EXPLANATION_RULE = {
+  actOrientationLines: 1,
+  sectionHintLines: 1,
+  hintCollapsesAfterFirstUse: true,
+} as const;
 
 /* ------------------------------------------------------------------ */
 /* Color math (WCAG 2.x)                                               */
@@ -387,7 +463,17 @@ export const BASE_TOKENS: Readonly<Record<string, string>> = {
   "--vp-text-xl": "clamp(1.5rem, 1.36rem + 0.8vw, 1.875rem)",
   "--vp-editor-font-size": "1.125rem",
   "--vp-editor-line-height": "1.75",
-  "--vp-touch-target": "max(44px, 2.75rem)",
+  "--vp-touch-target": "max(48px, 3rem)",
+  // Pad density scale + 48dp target (identity LANE 1). The shared
+  // --vp-touch-target floor rose 44px -> 48px with it (§4.1), so
+  // legacy surfaces and pad primitives share one target floor.
+  "--vp-pad-text-display": "clamp(1.375rem, 1.31rem + 0.7vw, 1.625rem)",
+  "--vp-pad-text-section": "clamp(1.0625rem, 1.03rem + 0.35vw, 1.1875rem)",
+  "--vp-pad-text-body": "clamp(0.875rem, 0.86rem + 0.18vw, 0.9375rem)",
+  "--vp-pad-text-secondary": "clamp(0.75rem, 0.735rem + 0.15vw, 0.8125rem)",
+  "--vp-pad-text-instrument": "clamp(0.75rem, 0.74rem + 0.1vw, 0.8125rem)",
+  "--vp-pad-text-data": "clamp(0.75rem, 0.74rem + 0.1vw, 0.8125rem)",
+  "--vp-pad-target": "max(48px, 3rem)",
 };
 
 /* ------------------------------------------------------------------ */
@@ -552,6 +638,19 @@ export function minLengthPx(value: string): number {
   return lengths[0]!;
 }
 
+/** Largest px a CSS length/clamp/max token can render at (16px root). */
+export function maxLengthPx(value: string): number {
+  const text = value.trim().toLowerCase();
+  const lengths = [...text.matchAll(/(\d+(?:\.\d+)?)(rem|px)\b/g)].map((m) =>
+    m[2] === "rem" ? Number(m[1]) * 16 : Number(m[1]),
+  );
+  if (lengths.length === 0) throw new Error(`no rem/px length in: ${value}`);
+  // clamp(min, preferred, max): the cap is the last length.
+  // max(a, b): the cap is the larger length.
+  if (text.startsWith("clamp(")) return lengths[lengths.length - 1]!;
+  return Math.max(...lengths);
+}
+
 /**
  * Grade the type scale, editor line-height, and touch-target token.
  * `tokens` defaults to BASE_TOKENS; pass parsed tokens.css to audit
@@ -598,6 +697,59 @@ export function auditTypeScale(
       : `Editor line-height is ${get("--vp-editor-line-height")} (needs at least ${READABILITY_STANDARD.minLineHeight}).`,
     value: Number.isFinite(lineHeight) ? lineHeight : undefined,
     required: READABILITY_STANDARD.minLineHeight,
+  });
+
+  // Pad density scale: floor AND cap. A step fails if it shrinks
+  // through its floor, grows past its cap (giant-type creep), or a
+  // sentence role drops below the sentence floors.
+  for (const step of PAD_TYPE_SCALE) {
+    const raw = tokens[step.token];
+    if (raw === undefined) {
+      findings.push({
+        severity: "fail",
+        id: `pad-type:${step.token}`,
+        category: "type",
+        message: `Pad ${step.role} text (${step.token}) is missing from tokens.css.`,
+        required: step.floorPx,
+      });
+      continue;
+    }
+    const floor = minLengthPx(raw);
+    const cap = maxLengthPx(raw);
+    const sentenceFloor =
+      step.role === "body"
+        ? READABILITY_STANDARD.minBodyTextPx
+        : step.role === "secondary"
+          ? READABILITY_STANDARD.minSecondaryTextPx
+          : step.floorPx;
+    const pass =
+      floor >= Math.max(step.floorPx, sentenceFloor) &&
+      cap <= Math.min(step.capPx, READABILITY_STANDARD.maxChromeTextPx);
+    findings.push({
+      severity: pass ? "pass" : "fail",
+      id: `pad-type:${step.token}`,
+      category: "type",
+      message: pass
+        ? `Pad ${step.role} text (${step.token}) runs ${floor}-${cap}px (${step.job}).`
+        : `Pad ${step.role} text (${step.token}) runs ${floor}-${cap}px ` +
+          `(needs ${Math.max(step.floorPx, sentenceFloor)}-${Math.min(step.capPx, READABILITY_STANDARD.maxChromeTextPx)}px).`,
+      value: floor,
+      required: Math.max(step.floorPx, sentenceFloor),
+    });
+  }
+
+  const padTouchRaw = tokens["--vp-pad-target"];
+  const padTouch = padTouchRaw === undefined ? 0 : minLengthPx(padTouchRaw);
+  findings.push({
+    severity: padTouch >= READABILITY_STANDARD.minTouchTargetDp ? "pass" : "fail",
+    id: "touch:--vp-pad-target",
+    category: "touch",
+    message:
+      padTouch >= READABILITY_STANDARD.minTouchTargetDp
+        ? `Pad touch targets are at least ${padTouch}dp, even under 12px instrument labels.`
+        : `Pad touch-target token floors at ${padTouch}dp (standard is ${READABILITY_STANDARD.minTouchTargetDp}dp).`,
+    value: padTouch,
+    required: READABILITY_STANDARD.minTouchTargetDp,
   });
 
   const touch = minLengthPx(get("--vp-touch-target"));

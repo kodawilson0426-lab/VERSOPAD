@@ -86,7 +86,16 @@
      rem) so large Android font scales do not eat the text column
      on narrow phones. */
   padding-left: var(--vp-editor-gutter, 3.4rem);
-  border-left: 3px solid var(--vp-section-color);
+  border-left: 2px solid var(--vp-section-color);
+  /* Margin rule: the ruled-pad hairline between margin instruments
+     (spine, rhyme dot/thread, bar tally) and the writing. */
+  background-image: linear-gradient(
+    var(--vp-color-border, #2b2e38),
+    var(--vp-color-border, #2b2e38)
+  );
+  background-size: 1px 100%;
+  background-position: calc(var(--vp-editor-gutter, 3.4rem) - 4px) 0;
+  background-repeat: no-repeat;
   transition: opacity var(--vp-duration-med, 220ms) var(--vp-ease-standard, ease);
 }
 
@@ -109,14 +118,15 @@
   content: attr(data-label);
   display: inline-block;
   margin: 0 0 0.55em -0.15rem;
-  padding: 0.08em 0.6em;
+  padding: 0.14em 0.55em;
   border: 1px solid var(--vp-section-color);
-  border-radius: 999px;
+  /* Stamp, not pill (BUILD-PAPER §2.5): squared mono section mark. */
+  border-radius: 6px;
   color: var(--vp-section-color);
-  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
   font-size: 0.68em;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   line-height: 1.5;
   text-transform: uppercase;
   max-width: 100%;
@@ -146,11 +156,11 @@
 .vp-editor-surface p.vp-bar-line::before {
   content: attr(data-bar);
   position: absolute;
-  left: calc(-1 * var(--vp-editor-gutter, 3.4rem) + 4px);
-  width: calc(var(--vp-editor-gutter, 3.4rem) - 10px);
+  left: calc(-1 * var(--vp-editor-gutter, 3.4rem) + 19px);
+  width: calc(var(--vp-editor-gutter, 3.4rem) - 25px);
   text-align: right;
   color: var(--vp-color-muted, #9ba1b1);
-  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
   font-size: 0.72em;
   line-height: inherit;
   user-select: none;
@@ -307,25 +317,77 @@
    into global.css. Viewport classes audited: 320x568, 360x640,
    412x915, 600x960, 800x1280, landscape 915x412 / 640x360. */
 
-/* Toolbar: 8 controls cannot fit 412px at 44px targets — scroll
-   horizontally instead of clipping or shrinking targets. */
-.vp-toolbar {
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-left: max(var(--vp-space-3, 12px), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--vp-space-3, 12px), env(safe-area-inset-right, 0px));
+/* Two-zone toolbar (identity lane 3, BUILD-PAPER §5.3/§7.3):
+   Zone 1 primary acts share the width equally (flex-basis 0,
+   min-width 0) with wrapping mono labels, so a labelled act can
+   never clip at 320-430px or 1.3x font scale — labels wrap to two
+   lines instead of sliding off-screen. Zone 2 is the single
+   labelled "More" act. Horizontal scrolling is gone. */
+.vp-toolbar.vp-toolbar--two-zone {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: visible;
+  padding-left: max(8px, env(safe-area-inset-left, 0px));
+  padding-right: max(8px, env(safe-area-inset-right, 0px));
+  padding-top: 4px;
+  padding-bottom: 4px;
+  max-width: var(--vp-content-max-width, 760px);
+  margin-inline: auto;
+  box-sizing: border-box;
+  width: 100%;
 }
 
-.vp-toolbar::-webkit-scrollbar {
-  display: none;
+.vp-toolbar__act {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vp-color-text, #eceef4);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.vp-toolbar > * {
-  flex-shrink: 0;
+.vp-toolbar__act:active {
+  background: var(--vp-color-surface-raised, #1f2129);
 }
 
-.vp-toolbar__spacer {
-  flex: 1 0 8px;
+.vp-toolbar__act--active {
+  color: var(--vp-color-accent, #e8b34b);
+  border-color: var(--vp-color-border, #2b2e38);
+  background: var(--vp-color-surface-raised, #1f2129);
+}
+
+/* "More" is Zone 2: same labelled grammar, hairline seam before it
+   so the two zones read as zones, not one pill row. */
+.vp-toolbar__act--more {
+  border-left: 1px solid var(--vp-color-border, #2b2e38);
+  border-radius: 0 8px 8px 0;
+  color: var(--vp-color-muted, #9ba1b1);
+}
+
+.vp-toolbar__act-label {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  text-align: center;
+  /* Wrap, never clip/ellipsis: "Pure Focus" becomes two lines on a
+     320px phone or at large font scale and stays fully readable. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 100%;
 }
 
 .vp-canvas__header {
@@ -440,4 +502,508 @@ html[data-vp-motion="reduced"] .vp-pure-exit,
 html[data-vp-motion="reduced"] .vp-toast,
 html[data-vp-motion="reduced"] .vp-canvas__banner {
   animation: none;
+}
+
+/* ============================================================
+   Identity lane 3 — canvas / toolbar / living margin
+   (docs/BUILD-PAPER-IDENTITY.md §2-§3, §5.3, §7.2-§7.5)
+   The page is the interface; instruments live in the margin.
+   Amber = active only. Rhyme colours = content only.
+   ============================================================ */
+
+/* ---------- Living margin: rhyme dot + thread ----------
+   Each rhymed line gets a dot in the left margin in its family
+   colour, threaded to the next line, so rhyme families read as
+   ink structure down the margin. Pure CSS :has() over the
+   existing rhyme decorations: no extra DOM, nothing runs while
+   typing, camera behaviour untouched. A paragraph holding two
+   families shows the later family's dot (one dot per line). */
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme)::after {
+  content: "";
+  position: absolute;
+  left: calc(9px - var(--vp-editor-gutter, 3.4rem));
+  top: 0.3em;
+  bottom: -0.45em;
+  width: 9px;
+  pointer-events: none;
+  user-select: none;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--0)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-0, #e8b34b) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-0, #e8b34b) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-0, #e8b34b) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--1)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-1, #7bb8e8) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-1, #7bb8e8) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-1, #7bb8e8) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--2)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-2, #e88bb0) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-2, #e88bb0) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-2, #e88bb0) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--3)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-3, #7bc47f) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-3, #7bc47f) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-3, #7bc47f) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--4)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-4, #b49ae0) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-4, #b49ae0) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-4, #b49ae0) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--5)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-5, #e89a5b) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-5, #e89a5b) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-5, #e89a5b) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--6)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-6, #6fd3c9) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-6, #6fd3c9) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-6, #6fd3c9) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+.vp-editor--rhyme-margin .vp-editor-surface p:has(.vp-rhyme--7)::after {
+  background:
+    radial-gradient(circle at 50% 4.5px, var(--vp-rhyme-7, #f0716b) 3.5px, transparent 4.2px),
+    linear-gradient(color-mix(in srgb, var(--vp-rhyme-7, #f0716b) 50%, transparent), color-mix(in srgb, var(--vp-rhyme-7, #f0716b) 50%, transparent)) center top / 2px 100% no-repeat;
+}
+
+/* ---------- Margin rail (tools serving the writing) ---------- */
+.vp-canvas-editor-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.vp-canvas-editor-wrap .vp-canvas-editor {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Reserve the rail's width in the page column so it never covers
+   a line ending (where the rhyme ink lives). */
+.vp-canvas-editor-wrap .vp-editor-surface {
+  padding-right: max(58px, calc(env(safe-area-inset-right, 0px) + 52px));
+}
+
+/* Wide screens: the 42rem column centres with side room to spare,
+   so the rail docks in that room without reserving column width. */
+@media (min-width: 900px) {
+  .vp-canvas-editor-wrap .vp-editor-surface {
+    padding-right: max(clamp(12px, 4vw, 20px), env(safe-area-inset-right, 0px));
+  }
+}
+
+/* Pure Focus is page only: rail gone, column reclaims its width.
+   Exit control and typewriter camera are untouched. */
+.vp-canvas--pure .vp-margin-rail {
+  display: none;
+}
+
+.vp-canvas--pure .vp-canvas-editor-wrap .vp-editor-surface {
+  padding-right: max(clamp(12px, 4vw, 20px), env(safe-area-inset-right, 0px));
+}
+
+.vp-margin-rail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 48px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding-top: 10px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  /* Translucent ruled strip + margin rule seam (BUILD-PAPER §3.3). */
+  background: color-mix(
+    in srgb,
+    var(--vp-color-surface, #17181d) 86%,
+    transparent
+  );
+  border-left: 1px solid var(--vp-color-border, #2b2e38);
+  transition: opacity var(--vp-duration-med, 220ms) var(--vp-ease-standard, ease);
+}
+
+.vp-margin-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.vp-margin-rail--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vp-margin-rail__act {
+  min-height: 52px;
+  min-width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 1px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vp-color-muted, #9ba1b1);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vp-margin-rail__act span {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+  max-width: 100%;
+}
+
+/* Amber ink = active only. */
+.vp-margin-rail__act--active {
+  color: var(--vp-color-accent, #e8b34b);
+}
+
+.vp-margin-rail__act:active {
+  background: var(--vp-color-surface-raised, #1f2129);
+}
+
+/* ---------- StructureRail: contents leaf / binder tabs ---------- */
+.vp-rail__contents-label {
+  flex-shrink: 0;
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted, #9ba1b1);
+  padding-right: 2px;
+}
+
+/* Binder tab, not pill: squared top, seam, mono kind, line tally. */
+.vp-rail .vp-chip {
+  border-radius: 8px 8px 2px 2px;
+  box-shadow: none;
+  min-height: 48px;
+}
+
+.vp-chip__label {
+  max-width: min(38vw, 200px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-chip__kind {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.vp-chip__tally {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vp-color-muted, #9ba1b1);
+  border-left: 1px solid var(--vp-color-border, #2b2e38);
+  padding-left: 7px;
+}
+
+/* Current section (caret inside): amber ink line under the tab. */
+.vp-rail .vp-chip--current {
+  box-shadow: inset 0 -2px 0 var(--vp-color-accent, #e8b34b);
+}
+
+.vp-rail__menu-item,
+.vp-rail__action {
+  border-radius: 6px;
+  min-height: 48px;
+}
+
+/* ---------- StatsBar: margin tallies ---------- */
+.vp-stats__bar {
+  min-height: 48px;
+  column-gap: 14px;
+}
+
+.vp-stats__tally-label {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted, #9ba1b1);
+}
+
+.vp-stats__value {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-stats__toggle {
+  min-height: 48px;
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-radius: 6px;
+}
+
+/* Per-line readout: rhyme dot threaded down the margin. */
+.vp-lines__row {
+  position: relative;
+}
+
+.vp-lines__syllables {
+  border-radius: 6px;
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+}
+
+/* ---------- SaveStatus: ink stamp ---------- */
+.vp-save-status--stamp {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--vp-color-border, #2b2e38);
+  border-radius: 6px;
+  padding: 3px 7px;
+  min-width: 0;
+}
+
+.vp-save-status--stamp .vp-save-status__retry {
+  border-radius: 6px;
+  font-family: inherit;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* ---------- Search/replace: margin note, not a panel ---------- */
+.vp-searchbar--margin {
+  border-left: 2px solid var(--vp-color-accent, #e8b34b);
+}
+
+.vp-searchbar--margin .vp-btn,
+.vp-searchbar--margin .vp-input {
+  border-radius: 6px;
+  min-height: 48px;
+}
+
+/* ---------- Sheets: peek / dock / full, pad stays visible ---------- */
+.vp-sheet-backdrop--dock {
+  /* Page readable above the sheet; tap above still dismisses. */
+  background: color-mix(in srgb, var(--vp-color-bg, #101114) 22%, transparent);
+}
+
+.vp-sheet--peek {
+  max-height: calc(var(--app-height, 100dvh) * 0.28);
+}
+
+.vp-sheet--dock {
+  max-height: calc(var(--app-height, 100dvh) * 0.55);
+}
+
+.vp-sheet--full {
+  max-height: calc(var(--app-height, 100dvh) * 0.92);
+}
+
+.vp-sheet {
+  border-radius: 10px 10px 0 0;
+}
+
+.vp-sheet__detent {
+  flex-shrink: 0;
+  min-height: 48px;
+  min-width: 96px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 12px 2px;
+  border: none;
+  background: transparent;
+  color: var(--vp-color-muted, #9ba1b1);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vp-sheet__detent .vp-sheet__grab {
+  margin: 0;
+}
+
+.vp-sheet__detent-label {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ---------- More (overflow) sheet rows ---------- */
+.vp-more-sheet__rows {
+  gap: 0;
+  padding-top: 0;
+}
+
+.vp-more-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 4px;
+  border: none;
+  border-bottom: 1px solid var(--vp-color-border, #2b2e38);
+  background: transparent;
+  color: var(--vp-color-text, #eceef4);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vp-more-row:active {
+  background: var(--vp-color-surface-raised, #1f2129);
+}
+
+.vp-more-row:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vp-more-row__label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.vp-more-row__hint {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--vp-color-muted, #9ba1b1);
+  flex-shrink: 0;
+}
+
+.vp-more-sheet__export {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 8px 31px;
+}
+
+.vp-more-sheet__export .vp-menu__item {
+  min-height: 48px;
+  border-radius: 6px;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+/* ---------- Instant sheet skeleton (never blank/null) ---------- */
+.vp-sheet-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  background: var(--vp-color-surface, #17181d);
+  color: var(--vp-color-muted, #9ba1b1);
+  border-top: 1px solid var(--vp-color-border-strong, #3a3e4c);
+  border-radius: 10px 10px 0 0;
+  max-height: calc(var(--app-height, 100dvh) * 0.55);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.vp-sheet-skeleton__label {
+  font-family: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.vp-sheet-skeleton__tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.vp-sheet-skeleton__tabs span {
+  flex: 1 1 0;
+  height: 48px;
+  border: 1px solid var(--vp-color-border, #2b2e38);
+  border-radius: 8px 8px 2px 2px;
+  background: var(--vp-color-surface-raised, #1f2129);
+}
+
+.vp-sheet-skeleton__rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.vp-sheet-skeleton__rows span {
+  height: 48px;
+  border-bottom: 1px solid var(--vp-color-border, #2b2e38);
+  background:
+    linear-gradient(
+      var(--vp-color-border-strong, #3a3e4c),
+      var(--vp-color-border-strong, #3a3e4c)
+    )
+    left center / 46% 9px no-repeat;
+  opacity: 0.55;
+}
+
+.vp-sheet-skeleton__rows span:nth-child(2n) {
+  background-size: 62% 9px;
+}
+
+.vp-sheet-skeleton__rows span:nth-child(3n) {
+  background-size: 34% 9px;
+}
+
+/* ToolsHub/Reader lazy boundaries: skeleton docks like the sheet
+   it stands in for, page still visible above it. */
+.vp-reader-skeleton,
+.vp-sheet-skeleton-dock {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-end;
+  background: color-mix(in srgb, var(--vp-color-bg, #101114) 22%, transparent);
+}
+
+.vp-reader-skeleton .vp-sheet-skeleton,
+.vp-sheet-skeleton-dock .vp-sheet-skeleton {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Reduced motion: margin/sheet furniture settles instantly. */
+@media (prefers-reduced-motion: reduce) {
+  .vp-margin-rail {
+    transition: none;
+  }
+}
+
+html[data-vp-motion="reduced"] .vp-margin-rail {
+  transition: none;
 }

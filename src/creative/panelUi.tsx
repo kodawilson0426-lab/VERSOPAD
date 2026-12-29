@@ -1,8 +1,10 @@
 // Shared chrome for the S6 creative panels (History / Clipboard /
-// Inbox): self-contained inline styles over the --vp-* design tokens
-// (with fallbacks, same pattern as CommandPalette/PresentationView),
-// so coordinators can drop a panel into any sheet or screen without
-// shared stylesheet edits. Original code, no external assets.
+// Inbox): class-based pad identity (src/components/panels.css, lane 7
+// panels migration — margin rule, serif titles, mono stamps, de-pilled
+// 48dp controls). Each host panel imports panels.css itself; this
+// module deliberately does not, because it sits in the initial graph
+// (focus trap) and the panel styles must stay in lazy chunks.
+// Original code, no external assets.
 
 import {
   useCallback,
@@ -41,7 +43,7 @@ const c = panelColors;
  * CSS px, density-independent: Android WebView reports CSS px already
  * divided by density, so these hold across densities. Font scale is
  * handled by rem-based text + wrapping, never fixed-height text boxes. */
-export const TOUCH_TARGET_PX = 44;
+export const TOUCH_TARGET_PX = 48;
 /** Panels cap + center on tablet/foldable instead of stretching. */
 export const PANEL_MAX_WIDTH_PX = 760;
 export const VIEWPORT_CLASSES = [
@@ -91,157 +93,10 @@ export function presentationFontPx(viewportWidthPx: number): number {
   return Math.min(28, Math.max(20, viewportWidthPx * 0.045));
 }
 
-export const panelStyles = {
-  root: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 14,
-    color: c.text,
-    fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
-    boxSizing: "border-box",
-    minWidth: 0,
-    width: "100%",
-    maxWidth: "var(--vp-content-max-width, 760px)",
-    marginInline: "auto",
-    overflowWrap: "anywhere",
-    paddingBottom: "env(safe-area-inset-bottom, 0px)",
-  } satisfies CSSProperties,
-  header: {
-    display: "flex",
-    alignItems: "flex-start",
-    gap: 10,
-    flexWrap: "wrap",
-    minWidth: 0,
-  } satisfies CSSProperties,
-  title: {
-    margin: 0,
-    fontSize: "var(--vp-text-lg, 1.25rem)",
-    fontWeight: 650,
-    lineHeight: 1.25,
-    overflowWrap: "anywhere",
-  } satisfies CSSProperties,
-  subtitle: {
-    margin: "2px 0 0",
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    color: c.muted,
-    lineHeight: 1.45,
-  } satisfies CSSProperties,
-  card: {
-    background: c.surface,
-    border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-md, 12px)",
-    padding: "12px 14px",
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-    minWidth: 0,
-  } satisfies CSSProperties,
-  input: {
-    width: "100%",
-    boxSizing: "border-box",
-    minHeight: 44,
-    padding: "10px 12px",
-    fontSize: "var(--vp-text-base, 1rem)",
-    fontFamily: "inherit",
-    color: c.text,
-    background: c.raised,
-    border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-sm, 8px)",
-    outline: "none",
-  } satisfies CSSProperties,
-  textarea: {
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "10px 12px",
-    fontSize: "var(--vp-text-base, 1rem)",
-    fontFamily: "inherit",
-    lineHeight: 1.5,
-    color: c.text,
-    background: c.raised,
-    border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-sm, 8px)",
-    outline: "none",
-    resize: "vertical",
-    minHeight: 44,
-    maxHeight: "40dvh",
-  } satisfies CSSProperties,
-  select: {
-    minHeight: 44,
-    maxWidth: "100%",
-    minWidth: 0,
-    flex: "1 1 140px",
-    padding: "8px 10px",
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    fontFamily: "inherit",
-    color: c.text,
-    background: c.raised,
-    border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-sm, 8px)",
-  } satisfies CSSProperties,
-  label: {
-    display: "block",
-    fontSize: "var(--vp-text-xs, 0.75rem)",
-    fontWeight: 600,
-    letterSpacing: "0.05em",
-    textTransform: "uppercase",
-    color: c.faint,
-    marginBottom: 6,
-  } satisfies CSSProperties,
-  meta: {
-    fontSize: "var(--vp-text-xs, 0.75rem)",
-    color: c.muted,
-    display: "flex",
-    gap: 8,
-    flexWrap: "wrap",
-    alignItems: "center",
-  } satisfies CSSProperties,
-  bodyText: {
-    margin: 0,
-    fontSize: "var(--vp-text-base, 1rem)",
-    lineHeight: 1.55,
-    whiteSpace: "pre-wrap",
-    overflowWrap: "anywhere",
-  } satisfies CSSProperties,
-  row: {
-    display: "flex",
-    gap: 8,
-    flexWrap: "wrap",
-    alignItems: "center",
-  } satisfies CSSProperties,
-  empty: {
-    color: c.muted,
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    lineHeight: 1.55,
-    padding: "18px 14px",
-    border: `1px dashed ${c.borderStrong}`,
-    borderRadius: "var(--vp-radius-md, 12px)",
-    textAlign: "center",
-  } satisfies CSSProperties,
-  confirmBox: {
-    background: c.accentSoft,
-    border: `1px solid ${c.accent}`,
-    borderRadius: "var(--vp-radius-md, 12px)",
-    padding: "12px 14px",
-    display: "flex",
-    flexDirection: "column",
-    gap: 10,
-  } satisfies CSSProperties,
-  error: {
-    margin: 0,
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    lineHeight: 1.5,
-    color: c.danger,
-    background: c.dangerSoft,
-    border: `1px solid ${c.danger}`,
-    borderRadius: "var(--vp-radius-sm, 8px)",
-    padding: "10px 12px",
-  } satisfies CSSProperties,
-  feedback: {
-    margin: 0,
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    color: c.success,
-  } satisfies CSSProperties,
-};
+/* Panel layout/type/control styles live in src/components/panels.css
+ * (.vp-pad* classes) since the lane 7 migration; the style-object
+ * helpers below remain only as a tested compat surface for callers
+ * that still size a one-off control, de-pilled to the same grammar. */
 
 export type PanelButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 
@@ -256,7 +111,7 @@ export function panelButtonStyle(
     overflowWrap: "anywhere",
     transition:
       "background var(--vp-motion-fast, 140ms ease), opacity var(--vp-motion-fast, 140ms ease), transform var(--vp-motion-fast, 140ms ease)",
-    borderRadius: "var(--vp-radius-full, 999px)",
+    borderRadius: 6,
     fontSize: "var(--vp-text-sm, 0.875rem)",
     fontFamily: "inherit",
     fontWeight: 600,
@@ -293,7 +148,7 @@ export function PanelButton({
   return (
     <button
       type="button"
-      style={panelButtonStyle(variant, disabled)}
+      className={`vp-pad__btn${variant === "secondary" ? "" : ` vp-pad__btn--${variant}`}`}
       disabled={disabled}
       aria-label={ariaLabel}
       title={title}
@@ -312,7 +167,7 @@ export function chipStyle(active: boolean): CSSProperties {
     overflowWrap: "anywhere",
     transition:
       "background var(--vp-motion-fast, 140ms ease), color var(--vp-motion-fast, 140ms ease)",
-    borderRadius: "var(--vp-radius-full, 999px)",
+    borderRadius: 6,
     fontSize: "var(--vp-text-sm, 0.875rem)",
     fontFamily: "inherit",
     fontWeight: active ? 650 : 500,
@@ -337,7 +192,7 @@ export function FilterChip({
   return (
     <button
       type="button"
-      style={chipStyle(active)}
+      className="vp-pad__chip"
       aria-pressed={active}
       aria-label={ariaLabel}
       onClick={onClick}
@@ -348,23 +203,8 @@ export function FilterChip({
 }
 
 export function Badge({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "accent" | "danger" }) {
-  const color = tone === "accent" ? c.accentStrong : tone === "danger" ? c.danger : c.muted;
   return (
-    <span
-      style={{
-        fontSize: "var(--vp-text-xs, 0.75rem)",
-        fontWeight: 600,
-        letterSpacing: "0.04em",
-        textTransform: "uppercase",
-        color,
-        background: tone === "accent" ? c.accentSoft : c.raised,
-        border: `1px solid ${tone === "accent" ? c.accent : c.border}`,
-        borderRadius: "var(--vp-radius-full, 999px)",
-        padding: "2px 8px",
-        maxWidth: "100%",
-        overflowWrap: "anywhere",
-      }}
-    >
+    <span className={`vp-pad__stamp${tone === "muted" ? "" : ` vp-pad__stamp--${tone}`}`}>
       {children}
     </span>
   );
@@ -381,25 +221,17 @@ export function PanelHeader({
   onClose?: () => void;
 }) {
   return (
-    <div style={panelStyles.header}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <h2 style={panelStyles.title}>{title}</h2>
-        {subtitle ? <p style={panelStyles.subtitle}>{subtitle}</p> : null}
+    <div className="vp-pad__header">
+      <div className="vp-pad__header-text">
+        <h2 className="vp-pad__title">{title}</h2>
+        {subtitle ? <p className="vp-pad__subtitle">{subtitle}</p> : null}
       </div>
       {onClose ? (
         <button
           type="button"
+          className="vp-pad__close"
           aria-label={`Close ${title}`}
           onClick={onClose}
-          style={{
-            ...panelButtonStyle("ghost", false),
-            minWidth: 44,
-            minHeight: 44,
-            padding: 8,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
         >
           <CloseIcon size={20} />
         </button>
@@ -411,21 +243,8 @@ export function PanelHeader({
 /** Plaintext-storage warning for private/journal documents (see panelLogic). */
 export function PrivateDocumentWarningBanner({ text }: { text: string }) {
   return (
-    <div
-      role="note"
-      style={{
-        display: "flex",
-        gap: 10,
-        alignItems: "flex-start",
-        background: c.dangerSoft,
-        border: `1px solid ${c.danger}`,
-        borderRadius: "var(--vp-radius-md, 12px)",
-        padding: "12px 14px",
-        fontSize: "var(--vp-text-sm, 0.875rem)",
-        lineHeight: 1.55,
-      }}
-    >
-      <span style={{ color: c.danger, flexShrink: 0, display: "inline-flex", marginTop: 1 }}>
+    <div role="note" className="vp-pad__warning">
+      <span className="vp-pad__warning-icon">
         <AlertIcon size={18} />
       </span>
       <span>{text}</span>
@@ -436,7 +255,7 @@ export function PrivateDocumentWarningBanner({ text }: { text: string }) {
 export function PanelError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="alert" style={panelStyles.error}>
+    <p role="alert" className="vp-pad__error">
       {message}
     </p>
   );
@@ -445,7 +264,7 @@ export function PanelError({ message }: { message: string | null }) {
 export function PanelFeedback({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="status" aria-live="polite" style={panelStyles.feedback}>
+    <p role="status" aria-live="polite" className="vp-pad__feedback">
       {message}
     </p>
   );

@@ -1,0 +1,693 @@
+/*
+ * Word Lab — "The Pad" identity (docs/BUILD-PAPER-IDENTITY.md §7.6).
+ *
+ * The looked-up word is a dictionary headword on a ruled page; the
+ * modes are stamps down the margin (stamped = active, amber ink);
+ * results are ruled page entries; saved words live in a margin bank.
+ * No pills, no rainbow chrome: amber means active only, rhyme colours
+ * never appear here at all (they belong to the writing).
+ *
+ * Ownership: this file supersedes the .vp-wordlab__* / .vp-kind-badge
+ * rules still sitting in src/design/global.css (that file is owned by
+ * another lane; selectors here carry .vp-wordlab-sheet specificity so
+ * they win regardless of bundle order, and the global copies can be
+ * deleted without changing rendering). Imported by WordLab.tsx.
+ *
+ * Readability floor kept: sentence text >= 14px (--vp-text-sm),
+ * instrument/mono data >= 12px (--vp-text-xs), every control >= 48dp.
+ * Density comes from shrinking furniture, never the words.
+ */
+
+.vp-wordlab-sheet {
+  --wl-mono: var(--vp-font-mono, ui-monospace, "Roboto Mono", monospace);
+  --wl-rule: color-mix(in srgb, var(--vp-color-border) 72%, transparent);
+  color: var(--vp-color-text);
+  font-family: var(--vp-font-ui);
+}
+
+/* ---------- header: printed label, not a shout ---------- */
+
+.vp-wordlab-sheet .vp-wl__header {
+  align-items: center;
+  gap: var(--vp-space-2);
+  padding-top: var(--vp-space-1);
+  padding-bottom: var(--vp-space-1);
+}
+.vp-wordlab-sheet .vp-wl__title {
+  margin: 0;
+  font-family: var(--vp-font-body);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.vp-wordlab-sheet .vp-wl__subtitle {
+  flex: 1;
+  min-width: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.vp-wordlab-sheet .vp-wl__close {
+  flex: none;
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* ---------- layout: margin rail + page ---------- */
+
+.vp-wordlab-sheet .vp-wl__scroll {
+  padding-top: var(--vp-space-2);
+  gap: 0;
+}
+.vp-wordlab-sheet .vp-wl__layout {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--vp-space-3);
+  min-width: 0;
+}
+
+/* The margin: stamps + saved bank, sticky so modes stay reachable
+   while the page of results scrolls. Its own quiet scroll if the
+   bank grows taller than the sheet. */
+.vp-wordlab-sheet .vp-wl__margin {
+  flex: 0 0 5.25rem;
+  position: sticky;
+  top: 0;
+  max-height: calc(var(--app-height, 100dvh) * 0.76);
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-4);
+  padding-right: var(--vp-space-2);
+  /* The margin rule: where instruments end and writing begins. */
+  border-right: 1px solid var(--wl-rule);
+}
+.vp-wordlab-sheet .vp-wl__margin::-webkit-scrollbar {
+  display: none;
+}
+.vp-wordlab-sheet .vp-wl__page {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-3);
+}
+
+/* ---------- margin stamps (modes) ---------- */
+
+.vp-wordlab-sheet .vp-wl__stamps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vp-wordlab-sheet .vp-wl__stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 52px;
+  min-width: 48px;
+  padding: 6px 4px;
+  border: 1px solid var(--wl-rule);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vp-color-muted);
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    color var(--vp-motion-fast),
+    border-color var(--vp-motion-fast),
+    background var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-wordlab-sheet .vp-wl__stamp:active {
+  transform: scale(0.97);
+}
+.vp-wordlab-sheet .vp-wl__stamp:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: 2px;
+}
+/* Stamped: inked amber, double-ruled, slightly turned — state shown
+   on the object, per the identity paper. */
+.vp-wordlab-sheet .vp-wl__stamp--active {
+  color: var(--vp-color-accent);
+  border-color: var(--vp-color-accent);
+  background: var(--vp-color-accent-soft);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--vp-color-accent) 45%, transparent);
+  transform: rotate(-1.5deg);
+}
+.vp-wordlab-sheet .vp-wl__stamp--active:active {
+  transform: rotate(-1.5deg) scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .vp-wordlab-sheet .vp-wl__stamp--active {
+    transform: none;
+  }
+}
+html[data-vp-motion="reduced"] .vp-wordlab-sheet .vp-wl__stamp--active {
+  transform: none;
+}
+
+/* ---------- saved-words margin bank ---------- */
+
+.vp-wordlab-sheet .vp-wl__margin-label {
+  margin: 0 0 6px;
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted);
+  line-height: 1.3;
+}
+.vp-wordlab-sheet .vp-wl__bank-count {
+  color: var(--vp-color-text);
+  font-variant-numeric: tabular-nums;
+}
+.vp-wordlab-sheet .vp-wl__bank-note {
+  margin: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+}
+.vp-wordlab-sheet .vp-wl__bank {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.vp-wordlab-sheet .vp-wl__bank-entry {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--wl-rule);
+}
+.vp-wordlab-sheet .vp-wl__bank-entry:last-child {
+  border-bottom: none;
+}
+.vp-wordlab-sheet .vp-wl__bank-word {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 2px;
+  text-align: left;
+  font-family: var(--vp-font-body);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--vp-color-text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.vp-wordlab-sheet .vp-wl__bank-word:active {
+  background: var(--vp-color-surface-raised);
+}
+.vp-wordlab-sheet .vp-wl__bank-remove {
+  flex: none;
+  min-height: 48px;
+  min-width: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vp-color-accent);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+/* ---------- headline word on the ruled page ---------- */
+
+.vp-wordlab-sheet .vp-wl__headline {
+  border-bottom: 1px solid var(--vp-color-border-strong);
+  padding-bottom: var(--vp-space-2);
+  /* One inked verse line under the headword: the pad's signature. */
+  box-shadow: 0 3px 0 -2px var(--vp-color-accent);
+}
+.vp-wordlab-sheet .vp-wl__headword {
+  margin: 0;
+  font-family: var(--vp-font-body);
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.vp-wordlab-sheet .vp-wl__headword--empty {
+  color: var(--vp-color-muted);
+  font-style: italic;
+  font-weight: 400;
+}
+.vp-wordlab-sheet .vp-wl__headmeta {
+  margin: 4px 0 0;
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.04em;
+  color: var(--vp-color-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vp-wordlab-sheet .vp-wl__headmeta code {
+  font-family: var(--wl-mono);
+  color: var(--vp-color-text);
+}
+.vp-wordlab-sheet .vp-wl__help {
+  margin: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+}
+
+/* ---------- search row ---------- */
+
+.vp-wordlab-sheet .vp-wordlab__search {
+  display: flex;
+  gap: var(--vp-space-2);
+  align-items: flex-end;
+}
+.vp-wordlab-sheet .vp-wordlab__search .vp-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vp-wordlab-sheet .vp-field__label {
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted);
+  line-height: 1.3;
+}
+.vp-wordlab-sheet .vp-input {
+  min-height: 48px;
+  border-radius: 6px;
+  font-size: var(--vp-text-base);
+}
+.vp-wordlab-sheet .vp-input::placeholder {
+  color: var(--vp-color-muted);
+}
+.vp-wordlab-sheet .vp-wordlab__search .vp-btn {
+  flex: none;
+  min-height: 48px;
+  border-radius: 6px;
+}
+.vp-wordlab-sheet .vp-btn {
+  border-radius: 6px;
+}
+.vp-wordlab-sheet .vp-wordlab__suggested {
+  align-self: flex-start;
+  min-height: 48px;
+  padding: 0 var(--vp-space-3);
+  border: 1px dashed var(--vp-color-border-strong);
+  border-radius: 6px;
+  color: var(--vp-color-accent);
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ---------- controls: one ruled disclosure row, results sooner ---------- */
+
+.vp-wordlab-sheet .vp-wl__controls {
+  border-top: 1px solid var(--wl-rule);
+  border-bottom: 1px solid var(--wl-rule);
+}
+.vp-wordlab-sheet .vp-wl__controls-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-2);
+  min-height: 48px;
+  padding: 4px 2px;
+  cursor: pointer;
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+  color: var(--vp-color-text);
+  list-style: none;
+}
+.vp-wordlab-sheet .vp-wl__controls-summary::-webkit-details-marker {
+  display: none;
+}
+.vp-wordlab-sheet .vp-wl__controls-summary:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: -2px;
+}
+.vp-wordlab-sheet .vp-wl__controls-label {
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-muted);
+  flex: none;
+}
+.vp-wordlab-sheet .vp-wl__controls-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vp-wordlab-sheet .vp-wl__controls-chevron {
+  flex: none;
+  color: var(--vp-color-muted);
+  transition: transform var(--vp-motion-fast);
+}
+.vp-wordlab-sheet .vp-wl__controls[open] .vp-wl__controls-chevron {
+  transform: rotate(180deg);
+}
+.vp-wordlab-sheet .vp-wl__controls-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+  padding: 0 2px var(--vp-space-3);
+}
+.vp-wordlab-sheet .vp-field--slider input[type="range"] {
+  width: 100%;
+  min-height: 48px;
+  accent-color: var(--vp-color-accent);
+  margin: 0;
+}
+.vp-wordlab-sheet .vp-wordlab__filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--vp-space-2);
+}
+@media (min-width: 600px) {
+  .vp-wordlab-sheet .vp-wordlab__filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* ---------- status / banners ---------- */
+
+.vp-wordlab-sheet .vp-wordlab__status {
+  margin: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+}
+.vp-wordlab-sheet .vp-wordlab__status code,
+.vp-wordlab-sheet .vp-wordlab__section code {
+  font-family: var(--wl-mono);
+  color: var(--vp-color-text);
+}
+.vp-wordlab-sheet .vp-wordlab__error {
+  margin: 0;
+  color: var(--vp-color-danger);
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.vp-wordlab-sheet .vp-wordlab__notice {
+  margin: 0;
+  color: var(--vp-color-success);
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.vp-wordlab-sheet .vp-banner {
+  border-radius: 6px;
+}
+.vp-wordlab-sheet .vp-banner__text {
+  line-height: 1.45;
+}
+.vp-wordlab-sheet .vp-banner .vp-btn {
+  min-height: 48px;
+  flex: none;
+}
+
+/* ---------- results: ruled page entries ---------- */
+
+.vp-wordlab-sheet .vp-wl__group {
+  margin-top: var(--vp-space-3);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+.vp-wordlab-sheet .vp-wl__group:first-of-type {
+  margin-top: var(--vp-space-1);
+}
+.vp-wordlab-sheet .vp-wl__group-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--vp-space-2);
+  margin: 0;
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-color-text);
+  line-height: 1.35;
+}
+.vp-wordlab-sheet .vp-wl__group-count {
+  color: var(--vp-color-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vp-wordlab-sheet .vp-wl__group-help {
+  margin: 2px 0 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+}
+.vp-wordlab-sheet .vp-wordlab__results {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.vp-wordlab-sheet .vp-wordlab__result {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--wl-rule);
+}
+.vp-wordlab-sheet .vp-wordlab__result:last-child {
+  border-bottom: none;
+}
+.vp-wordlab-sheet .vp-wordlab__result-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px var(--vp-space-3);
+  padding: 6px 2px;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--vp-motion-fast);
+}
+.vp-wordlab-sheet .vp-wordlab__result-main:active {
+  background: var(--vp-color-surface-raised);
+}
+.vp-wordlab-sheet .vp-wordlab__result-main:focus-visible,
+.vp-wordlab-sheet .vp-wordlab__bank-word:focus-visible,
+.vp-wordlab-sheet .vp-wordlab__bank-remove:focus-visible,
+.vp-wordlab-sheet .vp-wordlab__star:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: -2px;
+}
+.vp-wordlab-sheet .vp-wordlab__word {
+  font-family: var(--vp-font-body);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.vp-wordlab-sheet .vp-wordlab__meta {
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.03em;
+  color: var(--vp-color-muted);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+/* Kind is a quiet ink stamp on the entry — never a pill, never a
+   rhyme colour (those belong to the writing), never amber. */
+.vp-wordlab-sheet .vp-kind-badge {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--vp-color-border-strong);
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--vp-color-muted);
+}
+.vp-wordlab-sheet .vp-wordlab__copied {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vp-color-success);
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.vp-wordlab-sheet .vp-wordlab__copy-hint {
+  color: var(--vp-color-muted);
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.vp-wordlab-sheet .vp-wordlab__star {
+  flex: none;
+  align-self: center;
+  min-height: 48px;
+  min-width: 48px;
+  color: var(--vp-color-muted);
+}
+.vp-wordlab-sheet .vp-wordlab__star--saved {
+  color: var(--vp-color-accent);
+}
+.vp-wordlab-sheet .vp-wl__more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: var(--vp-space-2);
+  border: 1px solid var(--wl-rule);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vp-color-text);
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.vp-wordlab-sheet .vp-wl__more:active {
+  background: var(--vp-color-surface-raised);
+}
+
+/* ---------- teach a pronunciation ---------- */
+
+.vp-wordlab-sheet .vp-wordlab__section {
+  border-top: 1px solid var(--vp-color-border-strong);
+  padding-top: var(--vp-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+}
+.vp-wordlab-sheet .vp-wordlab__heading {
+  margin: 0;
+  font-family: var(--vp-font-body);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.vp-wordlab-sheet .vp-wl__teach-legend {
+  margin: 0;
+  font-family: var(--wl-mono);
+  font-size: var(--vp-text-xs);
+  letter-spacing: 0.04em;
+  color: var(--vp-color-muted);
+  line-height: 1.5;
+}
+.vp-wordlab-sheet .vp-wordlab__override-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+}
+@media (min-width: 600px) {
+  .vp-wordlab-sheet .vp-wordlab__override-fields {
+    flex-direction: row;
+  }
+  .vp-wordlab-sheet .vp-wordlab__override-fields .vp-field:first-child {
+    flex: 1 1 0;
+  }
+  .vp-wordlab-sheet .vp-wordlab__override-fields .vp-field:last-child {
+    flex: 1.4 1 0;
+  }
+}
+.vp-wordlab-sheet .vp-input--mono {
+  font-family: var(--wl-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vp-wordlab-sheet .vp-wl__phoneme-check {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+}
+.vp-wordlab-sheet .vp-wl__phoneme-check--ok {
+  color: var(--vp-color-success);
+  font-weight: 600;
+}
+.vp-wordlab-sheet .vp-wl__phoneme-check--bad {
+  color: var(--vp-color-danger);
+  font-weight: 600;
+}
+.vp-wordlab-sheet .vp-wordlab__override-actions {
+  display: flex;
+  gap: var(--vp-space-2);
+  flex-wrap: wrap;
+}
+.vp-wordlab-sheet .vp-wordlab__override-actions .vp-btn {
+  flex: 1 1 auto;
+  min-height: 48px;
+}
+
+/* ---------- narrow phones: margin slims, page keeps the width ---------- */
+
+@media (max-width: 379px) {
+  .vp-wordlab-sheet .vp-wl__margin {
+    flex-basis: 4.5rem;
+    padding-right: 6px;
+  }
+  .vp-wordlab-sheet .vp-wl__layout {
+    gap: var(--vp-space-2);
+  }
+  .vp-wordlab-sheet .vp-wl__subtitle {
+    display: none;
+  }
+  .vp-wordlab-sheet .vp-wl__headword {
+    font-size: 1.5rem;
+  }
+}
+
+/* Wide sheet (tablet / side presentation): margin breathes. */
+@media (min-width: 600px) {
+  .vp-wordlab-sheet .vp-wl__margin {
+    flex-basis: 6.5rem;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vp-wordlab-sheet .vp-wordlab__result-main:hover {
+    background: var(--vp-color-surface-raised);
+  }
+  .vp-wordlab-sheet .vp-wl__stamp:hover {
+    color: var(--vp-color-text);
+    border-color: var(--vp-color-border-strong);
+  }
+  .vp-wordlab-sheet .vp-wl__stamp--active:hover {
+    color: var(--vp-color-accent);
+    border-color: var(--vp-color-accent);
+  }
+}

@@ -715,6 +715,14 @@ export const SCALED_TEXT_TOKENS = [
   "--vp-text-base",
   "--vp-text-lg",
   "--vp-text-xl",
+  // Pad density scale (identity overhaul): pad surfaces must grow
+  // with the same font-scale setting as legacy surfaces.
+  "--vp-pad-text-display",
+  "--vp-pad-text-section",
+  "--vp-pad-text-body",
+  "--vp-pad-text-secondary",
+  "--vp-pad-text-instrument",
+  "--vp-pad-text-data",
 ] as const;
 
 const DURATION_VARS = Object.keys(MOTION_DURATIONS_MS).map(

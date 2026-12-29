@@ -508,6 +508,18 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       [],
     );
 
-    return <div ref={mountRef} className="vp-editor" />;
+    // Living margin (identity lane 3): when rhyme families exist,
+    // editor.css draws a rhyme dot + thread in the left margin for
+    // each rhymed line (pure CSS :has() over the existing rhyme
+    // decorations — no extra DOM, no per-keystroke JS, camera and
+    // decoration behaviour untouched).
+    const hasRhymeMargin =
+      rhymeGroups?.some((group) => group !== null && group >= 0) ?? false;
+    return (
+      <div
+        ref={mountRef}
+        className={"vp-editor" + (hasRhymeMargin ? " vp-editor--rhyme-margin" : "")}
+      />
+    );
   },
 );
