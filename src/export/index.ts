@@ -36,6 +36,11 @@
 import type { DocumentType, SectionKind, VersoDocument } from "../contract";
 import { cleanSectionLabel, sliceCodePoints } from "./docx";
 
+// Format modules are imported directly (./docx, ./epub, ./pdf,
+// ./fdx, ./compile, ./importers, ./compilePresets) — star-barrelling
+// them here pulled every format into the entry chunk (wave 8 perf
+// budget). Direct imports keep them in lazy chunks.
+
 export type ImportKind = "txt" | "markdown" | "json";
 
 export interface ImportedDocument {
