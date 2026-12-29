@@ -196,9 +196,9 @@ export function groupDocuments(
   for (const doc of sorted) {
     if (groupBy === "folder") {
       if (doc.folder) push(doc.folder, doc.folder, doc);
-      else push("__unfiled__", "Unfiled", doc);
+      else push("__unfiled__", "Unfiled (not in a folder)", doc);
     } else if (groupBy === "tag") {
-      if (doc.tags.length === 0) push("__untagged__", "Untagged", doc);
+      if (doc.tags.length === 0) push("__untagged__", "Untagged (no tags)", doc);
       else for (const tag of doc.tags) push(tag, `#${tag}`, doc);
     } else {
       push(doc.docType, docTypeDefaults(doc.docType).label, doc);

@@ -258,5 +258,119 @@ class RhymeSearch(unittest.TestCase):
             [("zpresent", "multisyllabic"), ("asent", "perfect")])
 
 
+class Wave6EdgeCases(unittest.TestCase):
+    """Hand-computed expectations for the wave-6 golden additions.
+
+    These pin the reference itself (heuristic syllable counts are the
+    contract's, not linguistic truth), so regenerating the vectors
+    cannot silently bless a change in either implementation.
+    """
+
+    def analyze(self, text, **kwargs):
+        kwargs.setdefault("dictionary", DICTIONARY)
+        return ref.analyze_text_v2(text, **kwargs)
+
+    def test_syllable_heuristic_edges(self):
+        expected = {
+            # Consonant+le keeps a syllable; y+le does not.
+            "aisle": 2, "eagle": 2, "style": 1, "syllable": 3,
+            # y is a vowel and merges into adjacent vowel groups.
+            "syzygy": 3, "yoyo": 1, "yyyy": 1, "rhythm": 1,
+            # -ed/-es after a vowel still subtracts (minimum 1).
+            "dyed": 1, "agreed": 1, "babies": 1, "goes": 1,
+            # Vowel hiatus is one group; silent-e still subtracts.
+            "canoe": 1, "recipe": 2, "poem": 1, "science": 1,
+            # Apostrophes drop out before counting.
+            "o'clock": 2, "ma'am": 1, "y'all": 1,
+        }
+        for word, syllables in expected.items():
+            self.assertEqual(ref.count_syllables(word), syllables, word)
+        # Digits and underscores split words.
+        result = ref.analyze_text("abc123def under_score")
+        self.assertEqual((result["wordCount"], result["totalSyllables"]),
+                         (4, 5))
+
+    def test_transitive_grouping_and_tail_edges(self):
+        # cat-can assonance + can-sun perfect (alternate) union all
+        # three lines; cat/sun alone would not rhyme.
+        result = self.analyze("cat\ncan\nsun", strictness=0.4)
+        self.assertEqual(result["rhymeGroupCount"], 1)
+        self.assertEqual(kinds(result), [(0, "assonance"), (0, "perfect"),
+                                         (0, "perfect")])
+        # No primary stress: tail from the last vowel.
+        result = self.analyze(
+            "zalpha\nzbeta",
+            overrides={"zalpha": "AE2 L F AH0", "zbeta": "B AH0"})
+        self.assertEqual(kinds(result), [(0, "perfect"), (0, "perfect")])
+        self.assertEqual([l["stress"] for l in result["lines"]],
+                         ["20", "0"])
+        # Both end in a vowel, stressed vowel equal, tails differ.
+        result = self.analyze("see\nbeeta",
+                              overrides={"beeta": "B IY1 T AH0"})
+        self.assertEqual(kinds(result), [(0, "slant"), (0, "slant")])
+        # Heteronym stress from the first pronunciation; best kind
+        # across alternates for the identical-word match.
+        result = self.analyze("present\npresent")
+        self.assertEqual([l["stress"] for l in result["lines"]],
+                         ["10", "10"])
+        self.assertEqual(kinds(result), [(0, "multisyllabic")] * 2)
+
+    def test_override_and_strictness_edges(self):
+        # Key normalization + lenient pronunciation parsing; the
+        # missing stress digit means stress "0".
+        result = self.analyze("yeet\nbeat",
+                              overrides={"'YEET'": "  y iy t "})
+        self.assertEqual(kinds(result), [(0, "perfect"), (0, "perfect")])
+        self.assertEqual(result["lines"][0]["stress"], "0")
+        self.assertFalse(result["lines"][0]["estimated"])
+        # No-vowel override ignored, dictionary still applies.
+        result = self.analyze("cat\nhat", overrides={"cat": "K T"})
+        self.assertEqual(kinds(result), [(0, "perfect"), (0, "perfect")])
+        # Strictness clamps into [0, 1].
+        self.assertEqual(kinds(self.analyze("cat\ncast", strictness=1.5)),
+                         [(-1, "none"), (-1, "none")])
+        self.assertEqual(kinds(self.analyze("cat\ncan", strictness=-0.5)),
+                         [(0, "assonance"), (0, "assonance")])
+        # Unknown multisyllable fallback: one '0' per heuristic
+        # syllable, and the line still groups on its known end word.
+        result = self.analyze("syzygy cat\nhat")
+        self.assertEqual((result["lines"][0]["syllables"],
+                          result["lines"][0]["stress"],
+                          result["lines"][0]["estimated"]),
+                         (4, "0001", True))
+        self.assertEqual(kinds(result), [(0, "perfect"), (0, "perfect")])
+
+    def test_search_edges(self):
+        def words(result):
+            return [r["word"] for r in result["results"]]
+
+        # Outer apostrophes normalize away; whitespace does not trim.
+        self.assertEqual(words(ref.rhyme_search("'CAT'",
+                                                dictionary=DICTIONARY)),
+                         ["bat", "flat", "hat", "cast", "last"])
+        self.assertEqual(ref.rhyme_search("cat ", dictionary=DICTIONARY),
+                         {"results": [], "dictionaryLoaded": True})
+        self.assertEqual(
+            ref.rhyme_search("cat", dictionary=DICTIONARY,
+                             limit=-3)["results"], [])
+        self.assertEqual(
+            ref.rhyme_search("cat", dictionary=DICTIONARY, min_syllables=3,
+                             max_syllables=1)["results"], [])
+        # Query override replaces all alternates (can loses run/sun).
+        self.assertEqual(
+            ref.rhyme_search("can", dictionary=DICTIONARY,
+                             overrides={"can": "K AE1 N"})["results"], [])
+        # Candidate override changes kind/syllables/stress in results.
+        result = ref.rhyme_search("cat", dictionary=DICTIONARY,
+                                  strictness=0.4,
+                                  overrides={"hat": "HH AE1 T AH0"})
+        self.assertEqual(words(result),
+                         ["bat", "flat", "cast", "last", "hat",
+                          "cab", "can", "cap", "tag"])
+        hat = result["results"][4]
+        self.assertEqual((hat["kind"], hat["syllables"], hat["stress"]),
+                         ("assonance", 2, "10"))
+
+
 if __name__ == "__main__":
     unittest.main()

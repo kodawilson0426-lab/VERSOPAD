@@ -2361,6 +2361,706 @@
         ],
         "dictionaryLoaded": true
       }
+    },
+    {
+      "name": "transitive-group-via-alternate",
+      "kind": "analysis",
+      "input": {
+        "text": "cat\ncan\nsun",
+        "strictness": 0.4
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 3,
+        "wordCount": 3,
+        "charCount": 11,
+        "totalSyllables": 3,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "cat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "assonance"
+          },
+          {
+            "index": 1,
+            "text": "can",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "can",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 2,
+            "text": "sun",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "sun",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "no-primary-stress-tail-from-last-vowel",
+      "kind": "analysis",
+      "input": {
+        "text": "zalpha\nzbeta",
+        "overrides": {
+          "zalpha": "AE2 L F AH0",
+          "zbeta": "B AH0"
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 12,
+        "totalSyllables": 3,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "zalpha",
+            "wordCount": 1,
+            "syllables": 2,
+            "endWord": "zalpha",
+            "stress": "20",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "zbeta",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "zbeta",
+            "stress": "0",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vowel-final-slant",
+      "kind": "analysis",
+      "input": {
+        "text": "see\nbeeta",
+        "overrides": {
+          "beeta": "B IY1 T AH0"
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 9,
+        "totalSyllables": 3,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "see",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "see",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "slant"
+          },
+          {
+            "index": 1,
+            "text": "beeta",
+            "wordCount": 1,
+            "syllables": 2,
+            "endWord": "beeta",
+            "stress": "10",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "slant"
+          }
+        ]
+      }
+    },
+    {
+      "name": "override-key-and-pronunciation-normalized",
+      "kind": "analysis",
+      "input": {
+        "text": "yeet\nbeat",
+        "overrides": {
+          "'YEET'": "  y iy t "
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 9,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "yeet",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "yeet",
+            "stress": "0",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "beat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "beat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "override-no-vowel-ignored",
+      "kind": "analysis",
+      "input": {
+        "text": "cat\nhat",
+        "overrides": {
+          "cat": "K T"
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 7,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "cat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "hat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "hat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "strictness-clamped-above-one",
+      "kind": "analysis",
+      "input": {
+        "text": "cat\ncast",
+        "strictness": 1.5
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 8,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 0,
+        "lines": [
+          {
+            "index": 0,
+            "text": "cat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": -1,
+            "rhymeKind": "none"
+          },
+          {
+            "index": 1,
+            "text": "cast",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cast",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": -1,
+            "rhymeKind": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "strictness-clamped-below-zero",
+      "kind": "analysis",
+      "input": {
+        "text": "cat\ncan",
+        "strictness": -0.5
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 7,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "cat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "assonance"
+          },
+          {
+            "index": 1,
+            "text": "can",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "can",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "assonance"
+          }
+        ]
+      }
+    },
+    {
+      "name": "identical-heteronym-first-pronunciation-stress",
+      "kind": "analysis",
+      "input": {
+        "text": "present\npresent"
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 15,
+        "totalSyllables": 4,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "present",
+            "wordCount": 1,
+            "syllables": 2,
+            "endWord": "present",
+            "stress": "10",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "multisyllabic"
+          },
+          {
+            "index": 1,
+            "text": "present",
+            "wordCount": 1,
+            "syllables": 2,
+            "endWord": "present",
+            "stress": "10",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "multisyllabic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "endword-before-trailing-numbers",
+      "kind": "analysis",
+      "input": {
+        "text": "cat 2026\n''' 16\nhat!"
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 3,
+        "wordCount": 2,
+        "charCount": 20,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "cat 2026",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "cat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "''' 16",
+            "wordCount": 0,
+            "syllables": 0,
+            "endWord": "",
+            "stress": "",
+            "estimated": false,
+            "rhymeGroup": -1,
+            "rhymeKind": "none"
+          },
+          {
+            "index": 2,
+            "text": "hat!",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "hat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "estimated-multisyllable-unknown-still-groups",
+      "kind": "analysis",
+      "input": {
+        "text": "syzygy cat\nhat"
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 3,
+        "charCount": 14,
+        "totalSyllables": 5,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "syzygy cat",
+            "wordCount": 2,
+            "syllables": 4,
+            "endWord": "cat",
+            "stress": "0001",
+            "estimated": true,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "hat",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "hat",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "apostrophe-endword-rhymes",
+      "kind": "analysis",
+      "input": {
+        "text": "don't\nwont",
+        "overrides": {
+          "wont": "W OW1 N T"
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 10,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "don't",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "don't",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "wont",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "wont",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "override-repeated-unknown-groups",
+      "kind": "analysis",
+      "input": {
+        "text": "yeet\nyeet",
+        "overrides": {
+          "yeet": "Y IY1 T"
+        }
+      },
+      "expected": {
+        "schemaVersion": 2,
+        "dictionaryLoaded": true,
+        "lineCount": 2,
+        "wordCount": 2,
+        "charCount": 9,
+        "totalSyllables": 2,
+        "rhymeGroupCount": 1,
+        "lines": [
+          {
+            "index": 0,
+            "text": "yeet",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "yeet",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          },
+          {
+            "index": 1,
+            "text": "yeet",
+            "wordCount": 1,
+            "syllables": 1,
+            "endWord": "yeet",
+            "stress": "1",
+            "estimated": false,
+            "rhymeGroup": 0,
+            "rhymeKind": "perfect"
+          }
+        ]
+      }
+    },
+    {
+      "name": "search-query-apostrophes-normalized",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "'CAT'"
+      },
+      "expected": {
+        "results": [
+          {
+            "word": "bat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "flat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "hat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "cast",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "last",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          }
+        ],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-query-whitespace-not-trimmed",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat "
+      },
+      "expected": {
+        "results": [],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-negative-limit",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat",
+        "limit": -3
+      },
+      "expected": {
+        "results": [],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-inverted-syllable-filters",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat",
+        "minSyllables": 3,
+        "maxSyllables": 1
+      },
+      "expected": {
+        "results": [],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-query-override-replaces-alternates",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "can",
+        "overrides": {
+          "can": "K AE1 N"
+        }
+      },
+      "expected": {
+        "results": [],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-candidate-override-changes-kind-and-syllables",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat",
+        "strictness": 0.4,
+        "overrides": {
+          "hat": "HH AE1 T AH0"
+        }
+      },
+      "expected": {
+        "results": [
+          {
+            "word": "bat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "flat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "cast",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "last",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "hat",
+            "syllables": 2,
+            "stress": "10",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "cab",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "can",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "cap",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "tag",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          }
+        ],
+        "dictionaryLoaded": true
+      }
     }
   ]
 }

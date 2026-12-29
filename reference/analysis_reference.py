@@ -601,6 +601,10 @@ def rhyme_search(word, dictionary=None, strictness=DEFAULT_STRICTNESS,
 # multi-line, blank lines, trailing newline, whitespace-only, tabs,
 # ALL CAPS, y-as-vowel, vowel-less words, unicode letters, emoji and
 # ZWJ/combining sequences (code-point charCount), rap-like lines, long line.
+# Wave-6 additions pin heuristic (not linguistic) counts where vowel-group
+# merging and the -ed/-es subtractions undercount: aisle/eagle/style/
+# syllable, syzygy/yoyo/yyyy, dyed/agreed/babies/goes, canoe/recipe/poem/
+# science, internal-apostrophe words, and digit/underscore word splits.
 VECTOR_INPUTS = [
     "",
     "hello",
@@ -643,6 +647,18 @@ VECTOR_INPUTS = [
     "  leading and trailing spaces  ",
     " ".join(["word"] * 200),
     "\n".join("line %d of the verse" % i for i in range(1, 41)),
+    # Wave-6 syllable edge cases (heuristic counts, hand-checked in
+    # test_analysis_reference.py): consonant+le keeps its syllable
+    # (aisle/eagle 2) while y+le does not (style 1); y merges into
+    # adjacent vowel groups (yoyo/yyyy 1, syzygy 3); -ed/-es after a
+    # vowel still subtracts (dyed/agreed/babies/goes 1); vowel hiatus
+    # counts as one group (canoe/poem/science 1, recipe 2).
+    "aisle eagle style syllable",
+    "syzygy yoyo yyyy rhythm",
+    "dyed agreed babies goes",
+    "canoe recipe poem science",
+    "o'clock ma'am y'all",
+    "abc123def under_score",
 ]
 
 
@@ -808,6 +824,84 @@ VECTOR_V2_CASES = [
      "input": {"word": "present",
                "overrides": {"asent": "AH0 S EH1 N T",
                              "zpresent": "AH0 K EH1 Z AH0 N T"}}},
+    # --- wave-6 parity edges (hand-checked in test_analysis_reference.py) ---
+    # Transitive grouping: cat-can assonance and can-sun perfect (via
+    # can's alternate AH1 N) union all three lines even though cat and
+    # sun do not rhyme; each line reports its best kind to a group mate.
+    {"name": "transitive-group-via-alternate", "kind": "analysis",
+     "input": {"text": "cat\ncan\nsun", "strictness": 0.4}},
+    # No primary stress anywhere: the tail starts at the LAST vowel,
+    # so zalpha (AE2 L F AH0) tails as AH and rhymes perfectly with
+    # zbeta (B AH0); a secondary-stress tail start would not rhyme.
+    {"name": "no-primary-stress-tail-from-last-vowel", "kind": "analysis",
+     "input": {"text": "zalpha\nzbeta",
+               "overrides": {"zalpha": "AE2 L F AH0", "zbeta": "B AH0"}}},
+    # Both pronunciations end in a vowel and the stressed vowel
+    # matches but tails differ: slant, not assonance.
+    {"name": "vowel-final-slant", "kind": "analysis",
+     "input": {"text": "see\nbeeta",
+               "overrides": {"beeta": "B IY1 T AH0"}}},
+    # Override keys normalize (case + outer apostrophes) and override
+    # pronunciations parse case-insensitively with surrounding space
+    # and a missing stress digit (= 0, so yeet's stress is "0").
+    {"name": "override-key-and-pronunciation-normalized", "kind": "analysis",
+     "input": {"text": "yeet\nbeat",
+               "overrides": {"'YEET'": "  y iy t "}}},
+    # A no-vowel override is invalid and ignored; the dictionary
+    # pronunciation still applies (distinct from unknown-phoneme).
+    {"name": "override-no-vowel-ignored", "kind": "analysis",
+     "input": {"text": "cat\nhat", "overrides": {"cat": "K T"}}},
+    # Strictness clamps into [0, 1] at the engine level.
+    {"name": "strictness-clamped-above-one", "kind": "analysis",
+     "input": {"text": "cat\ncast", "strictness": 1.5}},
+    {"name": "strictness-clamped-below-zero", "kind": "analysis",
+     "input": {"text": "cat\ncan", "strictness": -0.5}},
+    # Heteronym: syllables/stress from the FIRST pronunciation
+    # (present = "10") while the identical-word match takes the best
+    # kind across alternates (multisyllabic tail EH Z AH N T).
+    {"name": "identical-heteronym-first-pronunciation-stress",
+     "kind": "analysis", "input": {"text": "present\npresent"}},
+    # End word is the last word token: trailing numbers do not become
+    # the end word, and an apostrophe/number-only line has none.
+    {"name": "endword-before-trailing-numbers", "kind": "analysis",
+     "input": {"text": "cat 2026\n''' 16\nhat!"}},
+    # Unknown multisyllable word: heuristic syllables with one '0' of
+    # stress each (syzygy = 3), line still groups on its end word.
+    {"name": "estimated-multisyllable-unknown-still-groups",
+     "kind": "analysis", "input": {"text": "syzygy cat\nhat"}},
+    # Internal-apostrophe end word rhymes via its dictionary entry.
+    {"name": "apostrophe-endword-rhymes", "kind": "analysis",
+     "input": {"text": "don't\nwont",
+               "overrides": {"wont": "W OW1 N T"}}},
+    # Repeated unknown end words group once an override pronounces
+    # them (contrast unknown-repeated-never-groups).
+    {"name": "override-repeated-unknown-groups", "kind": "analysis",
+     "input": {"text": "yeet\nyeet", "overrides": {"yeet": "Y IY1 T"}}},
+    # Query normalization strips outer apostrophes like end words.
+    {"name": "search-query-apostrophes-normalized", "kind": "rhymeSearch",
+     "input": {"word": "'CAT'"}},
+    # The engine does not trim query whitespace (callers trim), so a
+    # trailing space makes the query unknown: honest empty results.
+    {"name": "search-query-whitespace-not-trimmed", "kind": "rhymeSearch",
+     "input": {"word": "cat "}},
+    {"name": "search-negative-limit", "kind": "rhymeSearch",
+     "input": {"word": "cat", "limit": -3}},
+    # Inverted filters match nothing rather than erroring.
+    {"name": "search-inverted-syllable-filters", "kind": "rhymeSearch",
+     "input": {"word": "cat", "minSyllables": 3, "maxSyllables": 1}},
+    # A query override replaces ALL dictionary alternates: can pinned
+    # to AE1 N loses its AH1 N perfect rhymes (run/sun) and, at
+    # default strictness, has no allowed rhyme left.
+    {"name": "search-query-override-replaces-alternates",
+     "kind": "rhymeSearch",
+     "input": {"word": "can", "overrides": {"can": "K AE1 N"}}},
+    # A candidate override changes its kind, syllables, and stress in
+    # the results: hat as HH AE1 T AH0 drops from perfect to
+    # assonance (2 syllables) and sorts after the slant pair.
+    {"name": "search-candidate-override-changes-kind-and-syllables",
+     "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.4,
+               "overrides": {"hat": "HH AE1 T AH0"}}},
 ]
 
 

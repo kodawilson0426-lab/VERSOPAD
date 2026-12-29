@@ -32,9 +32,17 @@
  *
  * Styling: inline styles over design tokens (var(--vp-*) with fallbacks)
  * so the component works before/without a board stylesheet. No assets.
+ *
+ * Readability (wave 12 re-audit, src/design/readability.ts): body text
+ * on --vp-text-sm/base (>= 14px), secondary on --vp-text-xs (>= 12px),
+ * line-height >= 1.45, every target >= 48dp with >= 8dp separation,
+ * and no icon-only controls — drag/move/open carry visible words,
+ * selection is named in text (not outline color alone), and the goal
+ * bar is a real progressbar. Card tap still selects; the labelled
+ * Open button is the keyboard/AT path to the same action.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent, PointerEvent } from "react";
 import type { DocumentType } from "../contract";
 import {
@@ -91,7 +99,10 @@ const c = {
 };
 
 const styles: Record<string, CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", gap: 12, color: c.text },
+  root: {
+    display: "flex", flexDirection: "column", gap: 12, color: c.text,
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
+  },
   grid: {
     display: "grid", gap: 10, minWidth: 0,
     // G10: never wider than the container (320px phones, split-screen,
@@ -108,51 +119,88 @@ const styles: Record<string, CSSProperties> = {
     position: "absolute", left: 0, top: 0, bottom: 0, width: 5,
     borderRadius: "12px 0 0 12px",
   },
-  head: { display: "flex", alignItems: "baseline", gap: 6 },
+  head: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
   icon: {
-    fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.04em",
+    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, fontWeight: 700,
+    letterSpacing: "0.04em",
     background: c.raised, border: `1px solid ${c.border}`,
-    borderRadius: 6, padding: "1px 5px", color: c.muted, flexShrink: 0,
+    borderRadius: 6, padding: "2px 6px", color: c.muted, flexShrink: 0,
   },
-  label: { fontWeight: 600, fontSize: "0.95rem", overflowWrap: "anywhere" },
-  kind: { fontSize: "0.72rem", color: c.muted, textTransform: "uppercase", letterSpacing: "0.06em" },
+  label: {
+    fontWeight: 600, fontSize: "var(--vp-text-base, 1rem)", lineHeight: 1.45,
+    overflowWrap: "anywhere",
+  },
+  selectedTag: {
+    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, fontWeight: 700,
+    background: c.accentSoft, color: c.accent, border: `1px solid ${c.accent}`,
+    borderRadius: 999, padding: "2px 8px",
+  },
+  kind: {
+    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, color: c.muted,
+    textTransform: "uppercase", letterSpacing: "0.06em",
+  },
   preview: {
-    fontSize: "0.82rem", color: c.muted, lineHeight: 1.45, flex: 1,
+    fontSize: "var(--vp-text-sm, 0.875rem)", color: c.muted, lineHeight: 1.5, flex: 1,
     display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden",
   },
-  counts: { fontSize: "0.75rem", color: c.muted, display: "flex", gap: 8, flexWrap: "wrap" },
-  badges: { display: "flex", gap: 4, flexWrap: "wrap" },
-  badge: {
-    fontSize: "0.68rem", background: c.accentSoft, color: c.accent,
-    borderRadius: 999, padding: "1px 7px",
+  counts: {
+    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, color: c.muted,
+    display: "flex", gap: 8, flexWrap: "wrap",
   },
-  moveRow: { display: "flex", gap: 6, justifyContent: "flex-end" },
+  badges: { display: "flex", gap: 6, flexWrap: "wrap" },
+  badge: {
+    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45,
+    background: c.accentSoft, color: c.accent,
+    borderRadius: 999, padding: "2px 8px",
+  },
+  moveRow: { display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" },
   moveBtn: {
-    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, fontSize: "1rem", cursor: "pointer",
+    minWidth: 48, minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, cursor: "pointer",
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
+    padding: "8px 12px", display: "inline-flex", alignItems: "center",
+    justifyContent: "center", gap: 6,
   },
   goalTrack: { height: 8, borderRadius: 999, background: c.raised, overflow: "hidden" },
   goalFill: { height: "100%", width: "100%", background: c.accent, borderRadius: 999 },
-  goalLabel: { fontSize: "0.78rem", color: c.muted },
-  empty: { color: c.muted, fontSize: "0.9rem", padding: "16px 4px" },
+  goalLabel: {
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5, color: c.muted,
+  },
+  goalHeading: {
+    fontSize: "var(--vp-text-base, 1rem)", lineHeight: 1.45, fontWeight: 700,
+    color: c.text,
+  },
+  fieldLabel: {
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
+    color: c.text,
+  },
+  empty: {
+    color: c.muted, fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
+    padding: "16px 4px",
+  },
   grip: {
-    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.muted, fontSize: "1rem", cursor: "grab",
+    minWidth: 48, minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, cursor: "grab",
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
+    padding: "8px 12px", display: "inline-flex", alignItems: "center",
+    justifyContent: "center", gap: 6,
     // Only the grip blocks scrolling; the rest of the card scrolls the board.
     touchAction: "none", userSelect: "none", WebkitUserSelect: "none",
   },
-  chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
+  chipRow: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" },
   chip: {
-    minHeight: 44, borderRadius: 999, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "4px 12px",
-    fontSize: "0.82rem", cursor: "pointer",
+    minWidth: 48, minHeight: 48, borderRadius: 999, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, padding: "8px 14px",
+    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, cursor: "pointer",
   },
   chipActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
   goalInput: {
-    width: "min(120px, 100%)", minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem", minWidth: 0,
+    width: "min(160px, 100%)", minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem", lineHeight: 1.45, minWidth: 0,
   },
-  error: { color: c.danger, fontSize: "0.82rem" },
+  error: {
+    color: c.danger, fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
+  },
 };
 
 /* ---------------- GoalEditor (small, universal) ---------------- */
@@ -175,6 +223,7 @@ export interface GoalEditorProps {
  *  clear), custom amount, progress + optional pace. Controlled. */
 export function GoalEditor(props: GoalEditorProps) {
   const { currentWords, goalWords, docType, onGoalChange, readOnly } = props;
+  const customInputId = useId();
   const [custom, setCustom] = useState("");
   const [error, setError] = useState<string | null>(null);
   const progress = goalProgress(currentWords, goalWords);
@@ -206,11 +255,13 @@ export function GoalEditor(props: GoalEditorProps) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}
-      aria-label={progress ? `Word goal: ${progress.label}` : "Set a word goal"}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={styles.goalHeading}>Word goal</div>
       {progress ? (
         <>
-          <div style={styles.goalTrack}>
+          <div style={styles.goalTrack} role="progressbar"
+            aria-label="Word goal progress" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={progress.percent} aria-valuetext={progress.label}>
             <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
           </div>
           <div style={styles.goalLabel}>
@@ -239,9 +290,11 @@ export function GoalEditor(props: GoalEditorProps) {
       )}
       {!readOnly && (
         <>
+          <div style={styles.fieldLabel}>Word goal presets (words)</div>
           <div style={styles.chipRow} role="group" aria-label="Word goal presets">
             {presets.map((preset) => (
               <button key={preset} type="button" className="vp-pressable" aria-pressed={goalWords === preset}
+                aria-label={`${preset.toLocaleString("en-US")} words${goalWords === preset ? ", selected — tap to clear" : ""}`}
                 style={{ ...styles.chip, ...(goalWords === preset ? styles.chipActive : {}) }}
                 onClick={() => onGoalChange(goalWords === preset ? null : preset)}>
                 {preset.toLocaleString("en-US")}
@@ -252,9 +305,12 @@ export function GoalEditor(props: GoalEditorProps) {
                 onClick={() => onGoalChange(null)}>Clear goal</button>
             )}
           </div>
+          <label style={styles.fieldLabel} htmlFor={customInputId}>
+            Custom word goal (words)
+          </label>
           <div style={styles.chipRow}>
-            <input style={styles.goalInput} inputMode="numeric" value={custom}
-              placeholder="Custom words" aria-label="Custom word goal"
+            <input id={customInputId} style={styles.goalInput} inputMode="numeric" value={custom}
+              placeholder="e.g. 5,000"
               onChange={(e) => setCustom(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") applyCustom(); }} />
             <button type="button" className="vp-pressable" style={styles.chip} onClick={applyCustom}>
@@ -441,8 +497,10 @@ export function BoardView(props: BoardViewProps) {
           sessionStartWords={props.sessionStartWords}
         />
       ) : progress && (
-        <div aria-label={`Word goal: ${progress.label}`}>
-          <div style={styles.goalTrack}>
+        <div>
+          <div style={styles.goalTrack} role="progressbar"
+            aria-label="Word goal progress" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={progress.percent} aria-valuetext={progress.label}>
             <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
           </div>
           <div style={styles.goalLabel}>
@@ -450,9 +508,9 @@ export function BoardView(props: BoardViewProps) {
           </div>
         </div>
       )}
-      {touchDragId && (
+      {activeDragId && (
         <div style={styles.goalLabel} aria-live="polite">
-          Drag to reorder — release to drop.
+          {`Moving ${cards.find((card) => card.id === activeDragId)?.label ?? "section"} — drag to reorder, release to drop.`}
         </div>
       )}
       <div style={styles.grid} role="list" aria-label={`${defaults.label} board`}>
@@ -467,7 +525,8 @@ export function BoardView(props: BoardViewProps) {
                 else cardRefs.current.delete(card.id);
               }}
               role="listitem"
-              aria-label={`${card.label}, ${card.kindLabel}, ${card.wordCount} words`}
+              aria-current={selectedId === card.id ? true : undefined}
+              aria-label={`${card.label}, ${card.kindLabel}, ${i + 1} of ${cards.length}, ${card.wordCount} words${selectedId === card.id ? ", selected" : ""}`}
               draggable={canMove}
               onDragStart={(e) => {
                 setDragId(card.id);
@@ -490,6 +549,7 @@ export function BoardView(props: BoardViewProps) {
               }}
               style={{
                 ...styles.card,
+                cursor: onSelect || canMove ? "pointer" : "default",
                 opacity: dragId === card.id ? 0.45 : 1,
                 transform: touchDragId === card.id ? "scale(1.03)" : undefined,
                 boxShadow: touchDragId === card.id
@@ -506,42 +566,57 @@ export function BoardView(props: BoardViewProps) {
               <div style={styles.head}>
                 <span style={styles.icon} aria-hidden>{card.iconText}</span>
                 <span style={styles.label}>{card.label}</span>
+                {selectedId === card.id && (
+                  <span style={styles.selectedTag}>Selected</span>
+                )}
               </div>
               <div style={styles.kind}>{card.kindLabel}</div>
               <div style={styles.preview}>
                 {card.isEmpty ? defaults.emptyCardText : card.firstLines.join("\n")}
               </div>
               {badges.length > 0 && (
-                <div style={styles.badges}>
-                  {badges.map((name) => <span key={name} style={styles.badge}>{name}</span>)}
+                <div style={styles.badges} role="group" aria-label={`People and places in ${card.label}: ${badges.join(", ")}`}>
+                  {badges.map((name) => <span key={name} style={styles.badge} aria-hidden>{name}</span>)}
                 </div>
               )}
               <div style={styles.counts}>
+                <span>{`${i + 1} of ${cards.length}`}</span>
                 <span>{`${card.wordCount.toLocaleString("en-US")} words`}</span>
                 <span>{`${card.barCount} ${unit}`}</span>
               </div>
-              {canMove && (
+              {(canMove || onSelect) && (
                 <div style={styles.moveRow}>
-                  <button
-                    type="button" className="vp-pressable" style={styles.grip}
-                    aria-label={`Press and hold, then drag to reorder ${card.label}`}
-                    onPointerDown={(e) => onGripPointerDown(e, card.id)}
-                    onPointerMove={onGripPointerMove}
-                    onPointerUp={onGripPointerEnd}
-                    onPointerCancel={onGripPointerCancel}
-                    onContextMenu={(e) => e.preventDefault()}
-                    onClick={(e) => e.stopPropagation()}
-                  >⠿</button>
-                  <button
-                    type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === 0}
-                    aria-label={`Move ${card.label} earlier`}
-                    onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, -1)); }}
-                  >←</button>
-                  <button
-                    type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === cards.length - 1}
-                    aria-label={`Move ${card.label} later`}
-                    onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, 1)); }}
-                  >→</button>
+                  {canMove && (
+                    <>
+                      <button
+                        type="button" className="vp-pressable" style={styles.grip}
+                        aria-label={`Press and hold, then drag to reorder ${card.label}`}
+                        onPointerDown={(e) => onGripPointerDown(e, card.id)}
+                        onPointerMove={onGripPointerMove}
+                        onPointerUp={onGripPointerEnd}
+                        onPointerCancel={onGripPointerCancel}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={(e) => e.stopPropagation()}
+                      ><span aria-hidden>⠿</span> Drag</button>
+                      <button
+                        type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === 0}
+                        aria-label={i === 0 ? `${card.label} is already first` : `Move ${card.label} earlier`}
+                        onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, -1)); }}
+                      ><span aria-hidden>←</span> Earlier</button>
+                      <button
+                        type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === cards.length - 1}
+                        aria-label={i === cards.length - 1 ? `${card.label} is already last` : `Move ${card.label} later`}
+                        onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, 1)); }}
+                      >Later <span aria-hidden>→</span></button>
+                    </>
+                  )}
+                  {onSelect && (
+                    <button
+                      type="button" className="vp-pressable" style={styles.moveBtn}
+                      aria-label={`Open ${card.label}`}
+                      onClick={(e) => { e.stopPropagation(); onSelect(card.id); }}
+                    >Open</button>
+                  )}
                 </div>
               )}
             </article>

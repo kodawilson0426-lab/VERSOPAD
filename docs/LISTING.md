@@ -1,8 +1,12 @@
-# VersoPad — Store Listing Draft (D3 + G8; updated L4 2026-12-28 for 1.2.0)
+# VersoPad — Store Listing Draft (D3 + G8; L4 1.2.0; wave6 lane8 2026-12-28 for 1.7.0)
 
 Draft only. Nothing here is submitted, and no store account action has
-been taken. Copy is written to match the 1.2.0 build as verified
-off-device (`STATE.md`, vitest 1195/1195, verify-apk 8/8);
+been taken. Copy is written to match the 1.7.0 build as verified
+off-device (`STATE.md`, vitest 1983/1983, verify-apk 8/8, tsc clean;
+1.3.0–1.7.0 overnight waves: Tools hub/analyzers, genre packs,
+rehearsal, poem forms, journal depth, FDX export, global search).
+Privacy companion draft: `docs/PRIVACY-DRAFT.md` (not hosted, not
+legal advice; Jane gates marked there).
 items that still need Jane's on-device test,
 his keystore, or provider registration are marked
 **[device-unverified]** / **[pending]** and must be re-checked against
@@ -44,8 +48,8 @@ beat playback on real hardware]**
 **One library for everything you write.** The same section engine
 carries novels (chapters, scenes, board and binder, character/place
 entities, word goals), poems (stanzas, flow view with dictionary-wide
-internal rhyme), screenplays (Fountain import/export, scene/character
-panels, page/runtime estimates), journals (calendar, streaks, daily
+internal rhyme), screenplays (Fountain import/export, Final Draft
+FDX export, scene/character panels, page/runtime estimates), journals (calendar, streaks, daily
 prompts, writing stats that never count private words), and
 general documents. Snapshots, branching, diff, command palette, and
 stage-light focus mode — current section lit, the rest dimmed — work
@@ -56,6 +60,17 @@ contrast), text size and line spacing, focus-dimming and
 rhyme-highlight toggles, reduced motion, and built-in help are in
 Settings. **[device-unverified: Reader/Pure Focus/settings rendering
 on real hardware]**
+
+**Tools that read the page with you — on-device.** The Tools hub
+gathers flow, layers/strata, scene and voice, tension and motif,
+harmony, rhetoric, and continuity checks, plus genre packs,
+dictionary definitions and quick-search, knowledge lenses, poem
+forms, and a rehearsal mode for reading work aloud. These are
+writing aids, not verdicts: they surface patterns in your text
+locally and leave every decision to you. Global search finds text
+across your library (private entries stay out of it while locked).
+**[device-unverified: Tools hub/analyzers/rehearsal/global search
+rendering and performance on real hardware]**
 
 **Private means private.** Mark an entry private and its body is
 encrypted on-device with AES-GCM, key derived from your passphrase.
@@ -68,7 +83,7 @@ beats attached to a private document are encrypted the same way and
 cannot be recorded or played while it is locked.
 
 **Your files, your formats.** Export TXT, Markdown, Word (DOCX), PDF,
-EPUB, JSON backup, and Fountain for screenplays, through the system
+EPUB, JSON backup, and Fountain/FDX for screenplays, through the system
 share sheet. Compile a novel into a manuscript (title page, contents,
 chapter page breaks), songs into a songbook, or a screenplay into a
 Courier-formatted PDF. Import brings documents in as new copies — it
@@ -116,10 +131,15 @@ capturing ideas against the page.
 - Word Lab: rhyme search, thesaurus, alliteration, pattern, saved words
 - Metronome, per-song beat player, voice takes pinned to sections
   **[device-unverified]**
-- Novel board/binder/entities/goals; screenplay Fountain round-trip
+- Novel board/binder/entities/goals; screenplay Fountain round-trip + FDX export
+- Tools hub: flow/layers/scene/tension/harmony/rhetoric/continuity
+  analyzers, genre packs, poem forms, rehearsal mode, dictionary
+  definitions/quick-search **[device-unverified]**
+- Global search across the library (locked private entries excluded)
+  **[device-unverified]**
 - Private entries, AES-GCM encrypted (body, voice takes, beats),
   passphrase unlock; locked = no record/play
-- Export TXT/Markdown/DOCX/PDF/EPUB/JSON/Fountain; safe import
+- Export TXT/Markdown/DOCX/PDF/EPUB/JSON/Fountain/FDX; safe import
 - Compile manuscript/songbook/screenplay-PDF with title page +
   contents **[device-unverified]**; PDF is WinAnsi (see limits)
 - Library bulk select/tag/export/delete, duplicate, sort, pin;
@@ -159,7 +179,9 @@ VersoPad account or server, iOS/desktop versions, collaboration.
 ## Privacy / Data-safety answers (draft)
 
 Re-verify against the final submitted manifest and feature set
-(`docs/RELEASE.md` gate). Based on the 1.2.0 manifest (unchanged permissions since 0.8.0)
+(`docs/RELEASE.md` gate). Plain-language companion:
+`docs/PRIVACY-DRAFT.md`. Based on the 1.7.0 manifest (permissions
+re-checked wave6 lane8: unchanged since 0.8.0)
 (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `INTERNET`) and code:
 
 - **Data collected by VersoPad/developer: none.** No account, no
@@ -214,7 +236,7 @@ Re-verify against the final submitted manifest and feature set
   app-defined signature-level permission added by AndroidX in the
   merged manifest (protects dynamically registered receivers); it
   grants nothing to other apps and collects nothing. Present in the
-  0.8.0 release badging (lane H3; re-check at 1.2.0 R8 re-run) — expect it in store permission
+  0.8.0 release badging (lane H3; re-check at final R8 re-run) — expect it in store permission
   lists; it needs no user-facing justification.
 - `INTERNET`: solely optional, user-configured sync of the encrypted
   backup bundle to the user's own server/account. No request is made
@@ -256,8 +278,11 @@ throughout; 6–8 shots, phone portrait first.
    only if/when Connect actually ships; otherwise crop or omit).
    Caption: "Optional encrypted backup. Your server, your keys."
 10. Optional: **performance strip / metronome + take** once
-   device-verified. Caption: "Metronome, beat and voice takes on the
-   page."
+    device-verified. Caption: "Metronome, beat and voice takes on
+    the page."
+11. Optional: **Tools hub** — one analyzer (flow/tension/continuity)
+    on original sample text, only once device-verified.
+    Caption: "Tools that read the page with you, on your device."
 
 Also needed at submission: app icon (exists in-app; export store
 sizes), feature graphic (1024×500, original artwork only — verse-line
@@ -270,7 +295,10 @@ support is claimed (currently not claimed).
       (mic, share sheet, picker, WebDAV round-trip).
 - [ ] Provider sync either registered + real-account tested (then
       update copy) or still clearly setup-needed / unverified.
-- [ ] Privacy policy URL live; contact email set; price decided.
+- [ ] Privacy policy: Jane reviews/approves `docs/PRIVACY-DRAFT.md`,
+      fills every **[JANE GATE]** (contact, effective date, hosting
+      URL), hosts it, and puts the live URL here + in the store form.
+      Contact email set; price decided.
 - [ ] Data-safety form answers re-verified against submitted build.
 - [ ] Screenshots from the submitted build, original sample text.
 - [ ] Signing configured by Jane; listing submitted under his account.

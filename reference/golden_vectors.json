@@ -969,5 +969,113 @@
         }
       ]
     }
+  },
+  {
+    "input": "aisle eagle style syllable",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 26,
+      "totalSyllables": 8,
+      "lines": [
+        {
+          "index": 0,
+          "text": "aisle eagle style syllable",
+          "wordCount": 4,
+          "syllables": 8
+        }
+      ]
+    }
+  },
+  {
+    "input": "syzygy yoyo yyyy rhythm",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 23,
+      "totalSyllables": 6,
+      "lines": [
+        {
+          "index": 0,
+          "text": "syzygy yoyo yyyy rhythm",
+          "wordCount": 4,
+          "syllables": 6
+        }
+      ]
+    }
+  },
+  {
+    "input": "dyed agreed babies goes",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 23,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "dyed agreed babies goes",
+          "wordCount": 4,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "canoe recipe poem science",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 25,
+      "totalSyllables": 5,
+      "lines": [
+        {
+          "index": 0,
+          "text": "canoe recipe poem science",
+          "wordCount": 4,
+          "syllables": 5
+        }
+      ]
+    }
+  },
+  {
+    "input": "o'clock ma'am y'all",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 3,
+      "charCount": 19,
+      "totalSyllables": 4,
+      "lines": [
+        {
+          "index": 0,
+          "text": "o'clock ma'am y'all",
+          "wordCount": 3,
+          "syllables": 4
+        }
+      ]
+    }
+  },
+  {
+    "input": "abc123def under_score",
+    "expected": {
+      "schemaVersion": 1,
+      "lineCount": 1,
+      "wordCount": 4,
+      "charCount": 21,
+      "totalSyllables": 5,
+      "lines": [
+        {
+          "index": 0,
+          "text": "abc123def under_score",
+          "wordCount": 4,
+          "syllables": 5
+        }
+      ]
+    }
   }
 ]

@@ -108,7 +108,7 @@ function highlightedText(
           color: `var(--vp-rhyme-${family.colorIndex})`,
           "--vp-i": memberIndex,
         } as CSSProperties}
-        title={`internal rhyme (${family.kind}): ${family.members
+        title={`Rhymes inside the line: ${family.members
           .map((member) => member.word)
           .join(" · ")}`}
       >
@@ -169,8 +169,8 @@ function FlowRow({
         style={color ? { color } : undefined}
         title={
           line.rhymeGroup >= 0
-            ? `rhyme ${line.schemeLetter} (${line.rhymeKind})`
-            : "no rhyme group"
+            ? `Rhyme group ${line.schemeLetter} — lines with this letter rhyme`
+            : "This line doesn’t rhyme with another"
         }
       >
         {line.schemeLetter || "·"}
@@ -183,20 +183,30 @@ function FlowRow({
       </span>
       <span className="vp-flow__meta">
         {line.endWord && (
-          <span
-            className="vp-flow__endword vp-rhyme-in"
-            style={{ ...(color ? { color } : {}), "--vp-i": position } as CSSProperties}
-          >
-            {line.endWord}{" "}
-          </span>
+          <>
+            ends{" "}
+            <span
+              className="vp-flow__endword vp-rhyme-in"
+              style={{ ...(color ? { color } : {}), "--vp-i": position } as CSSProperties}
+            >
+              “{line.endWord}”
+            </span>{" "}
+            ·{" "}
+          </>
         )}
-        {line.syllables} syl{line.estimated ? " (est.)" : ""}
+        {line.syllables} {line.syllables === 1 ? "syllable" : "syllables"}
+        {line.estimated ? " (estimated)" : ""}
         {line.stressPattern && line.stressPattern !== "estimated" ? (
-          <span className="vp-flow__pattern"> · {line.stressPattern}</span>
+          <span className="vp-flow__pattern">
+            {" "}
+            · stress {line.stressPattern}
+          </span>
         ) : null}
-        {line.barsSpanned > 2 ? ` · spans ${line.barsSpanned} bars` : ""}
+        {line.barsSpanned > 2 ? ` · runs over ${line.barsSpanned} bars` : ""}
         {line.overflowSyllables > 0
-          ? ` · +${line.overflowSyllables} past bar`
+          ? ` · ${line.overflowSyllables} ${
+              line.overflowSyllables === 1 ? "syllable" : "syllables"
+            } past the bar`
           : ""}
       </span>
     </>
@@ -281,8 +291,8 @@ export function FlowView({
         <h3 className="vp-flow__title">{title}</h3>
         <p className="vp-flow__empty">
           {analysis
-            ? "Write a few lines and their rhythm, bars, and rhyme scheme will show here."
-            : "Analyzing…"}
+            ? "Write a few lines and this will show their bars, syllable counts, stress, and which lines rhyme."
+            : "Checking your lines…"}
         </p>
       </section>
     );
@@ -299,37 +309,47 @@ export function FlowView({
           {summary.rhymeScheme && (
             <span
               className="vp-flow__scheme"
-              title="Rhyme scheme (- = unrhymed line)"
+              title="Rhyme pattern: lines with the same letter rhyme; – means no rhyme"
             >
-              {summary.rhymeScheme}
+              Rhyme pattern:{" "}
+              <span className="vp-flow__scheme-letters">
+                {summary.rhymeScheme}
+              </span>
             </span>
           )}
           <span className="vp-flow__summary">
-            {summary.totalBars} bar{summary.totalBars === 1 ? "" : "s"} ·{" "}
-            {summary.avgSyllablesPerLine} syl/line ·{" "}
-            {Math.round(summary.rhymedLineRatio * 100)}% rhymed
+            {summary.totalBars} bar{summary.totalBars === 1 ? "" : "s"} ·
+            about {summary.avgSyllablesPerLine} syllables a line ·{" "}
+            {Math.round(summary.rhymedLineRatio * 100)}% of lines rhyme
+          </span>
+          <span className="vp-flow__note">
+            Lines with the same letter and color rhyme with each other.
+            The dots under a line show its stressed syllables — a bigger
+            dot is a stronger stress.
           </span>
           {(!summary.dictionaryLoaded || summary.estimatedLines > 0) && (
             <span className="vp-flow__note">
               {!summary.dictionaryLoaded
-                ? "Dictionary not loaded — syllables estimated, stress unknown."
-                : `${summary.estimatedLines} line${summary.estimatedLines === 1 ? "" : "s"} estimated (words not in dictionary).`}
+                ? "The pronunciation dictionary isn’t loaded, so syllable counts are estimates and stress isn’t shown."
+                : `${summary.estimatedLines} line${summary.estimatedLines === 1 ? "" : "s"} estimated, because some words aren’t in the dictionary.`}
             </span>
           )}
           {internal && internal.totalTokenCount > 0 && (
             <span className="vp-flow__note">
               {internal.families.length > 0
-                ? `${internal.families.length} internal rhyme ${internal.families.length === 1 ? "family" : "families"} underlined. `
-                : "No internal rhymes found. "}
+                ? `${internal.families.length} ${internal.families.length === 1 ? "group" : "groups"} of rhyming words inside lines ${internal.families.length === 1 ? "is" : "are"} underlined. `
+                : "No rhymes inside lines found. "}
               Checked {internal.knownTokenCount} of {internal.totalTokenCount}{" "}
-              words with a known pronunciation (
+              words — the ones with a known pronunciation (
               {dictionaryState === "loaded"
-                ? "dictionary + slang seed + taught words"
+                ? "dictionary, built-in slang, and words you taught"
                 : dictionaryState === "loading"
-                  ? "slang seed + taught words so far; dictionary still loading"
-                  : "slang seed + taught words; dictionary not available in this build"}
-              ); the rest are never guessed.
-              {internal.truncated ? " Long document: scan was capped." : ""}
+                  ? "built-in slang and words you taught so far; the dictionary is still loading"
+                  : "built-in slang and words you taught; the dictionary isn’t available in this build"}
+              ). The rest are never guessed.
+              {internal.truncated
+                ? " This is a long document, so only part of it was checked."
+                : ""}
             </span>
           )}
         </div>

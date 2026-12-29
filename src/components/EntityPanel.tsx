@@ -282,9 +282,9 @@ export function EntityPanel(props: EntityPanelProps) {
 
       {isPrivateDocument && (
         <div style={styles.banner} role="alert">
-          This is a private document. Entity notes are stored separately in
-          plaintext — do not add names or notes here that must stay encrypted
-          until an encrypted entity store exists.
+          This is a private document. People-and-places notes are stored
+          separately as plain, readable text, outside its encryption — do
+          not add names or notes here that need to stay locked.
         </div>
       )}
 
