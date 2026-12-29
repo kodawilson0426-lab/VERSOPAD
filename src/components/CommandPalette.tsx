@@ -1,8 +1,10 @@
 // Command palette (S6 / M7): fuzzy-searchable command list with full
 // keyboard navigation. Commands are passed as props — the coordinator
-// owns what commands exist and what running one does. Styling is
-// self-contained (design tokens via CSS variables with fallbacks) so
-// this component needs no shared stylesheet edits.
+// owns what commands exist and what running one does. Styling is the
+// contents-index grammar in panels.css (serif title, mono act
+// headings, ruled rows, amber ink bar on the active row); the overlay
+// keeps the keyboard-aware --app-height cap and safe-area padding
+// there. Focus trap: useDialogFocusTrap below, unchanged.
 //
 // Readability pass (wave 4): plain command names with a one-line
 // explanation under each, plain-language category headings, rows at
@@ -12,7 +14,8 @@
 // and running a command does exactly what it did before. Callers may
 // supply `description` to override the built-in explanation.
 
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import "./panels.css";
 import { fuzzyMatch, rankCommands, type CommandLike } from "../creative/fuzzy";
 import { useDialogFocusTrap } from "../creative/panelUi";
 import { toolLabel } from "../design/readability";
@@ -281,96 +284,6 @@ function plainCommandText(command: PaletteCommand): {
   return { name: command.title };
 }
 
-/* ------------------------------------------------------------------ */
-/* Styles                                                              */
-/* ------------------------------------------------------------------ */
-
-const overlayStyle: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  zIndex: 60,
-  background: "rgba(0, 0, 0, 0.55)",
-  display: "flex",
-  alignItems: "flex-start",
-  justifyContent: "center",
-  // G11: keyboard-aware (--app-height from visualViewport) + safe areas;
-  // small top inset so landscape/keyboard heights keep results visible.
-  padding:
-    "max(env(safe-area-inset-top, 0px), min(10dvh, 56px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
-  boxSizing: "border-box",
-};
-
-const panelStyle: CSSProperties = {
-  width: "min(560px, 100%)",
-  marginInline: "auto",
-  maxHeight: "min(calc(var(--app-height, 100dvh) - 32px), 70dvh)",
-  minHeight: 0,
-  display: "flex",
-  flexDirection: "column",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-  color: "var(--vp-color-text, #eceef4)",
-  border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-  borderRadius: "var(--vp-radius-lg, 16px)",
-  boxShadow: "0 18px 50px var(--vp-color-shadow, rgba(0,0,0,0.45))",
-  overflow: "hidden",
-  fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
-};
-
-const headerStyle: CSSProperties = {
-  padding: "14px 16px 2px",
-  flexShrink: 0,
-};
-
-const inputStyle: CSSProperties = {
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "14px 16px",
-  minHeight: 52,
-  flexShrink: 0,
-  fontSize: "var(--vp-text-base, 1rem)",
-  lineHeight: 1.45,
-  background: "transparent",
-  color: "inherit",
-  border: "none",
-  borderBottom: "1px solid var(--vp-color-border, #2b2e38)",
-  outline: "none",
-};
-
-const headingStyle: CSSProperties = {
-  // Sticky so the group a row belongs to stays visible while scrolling.
-  position: "sticky",
-  top: 0,
-  zIndex: 1,
-  padding: "14px 16px 4px",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  fontWeight: 650,
-  letterSpacing: "0.02em",
-  // Faint is audited >= 4.5:1 on the raised surface (readability.ts).
-  color: "var(--vp-color-faint, #868da3)",
-  overflowWrap: "anywhere",
-};
-
-function rowStyle(active: boolean, disabled: boolean): CSSProperties {
-  return {
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-    // Readability standard: touch targets at least 48dp tall.
-    minHeight: 48,
-    boxSizing: "border-box",
-    gap: 2,
-    padding: "10px 16px",
-    cursor: disabled ? "default" : "pointer",
-    opacity: disabled ? 0.45 : 1,
-    background: active ? "var(--vp-color-accent-soft, rgba(232,179,75,0.14))" : "transparent",
-    borderLeft: active
-      ? "3px solid var(--vp-color-accent, #e8b34b)"
-      : "3px solid transparent",
-  };
-}
-
 function HighlightedTitle({ title, indices }: { title: string; indices: number[] }) {
   if (indices.length === 0) return <>{title}</>;
   const marked = new Set(indices);
@@ -378,10 +291,7 @@ function HighlightedTitle({ title, indices }: { title: string; indices: number[]
     <>
       {[...title].map((char, i) =>
         marked.has(i) ? (
-          <strong
-            key={i}
-            style={{ color: "var(--vp-color-accent-strong, #f2c66d)", fontWeight: 700 }}
-          >
+          <strong key={i} className="vp-pad-dialog__match">
             {char}
           </strong>
         ) : (
@@ -508,44 +418,30 @@ export function CommandPalette({
 
   return (
     <div
-      style={overlayStyle}
+      className="vp-pad-overlay"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <style>{`@keyframes vp-g11-palette-in{from{transform:translateY(10px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-g11-palette{animation:none!important}}html[data-vp-motion="reduced"] .vp-g11-palette{animation:none!important}`}</style>
       <div
         ref={panelRef}
-        className="vp-g11-palette"
-        style={{ ...panelStyle, animation: "vp-g11-palette-in var(--vp-motion-med, 220ms ease)" }}
+        className="vp-pad-dialog vp-pad-dialog--palette"
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
       >
-        <div style={headerStyle}>
-          <div
-            style={{
-              fontSize: "var(--vp-text-lg, 1.1875rem)",
-              lineHeight: 1.3,
-              fontWeight: 650,
-            }}
-          >
-            All commands
-          </div>
-          <div
-            style={{
-              fontSize: "var(--vp-text-sm, 0.875rem)",
-              lineHeight: 1.45,
-              color: "var(--vp-color-muted, #9ba1b1)",
-            }}
-          >
-            Search every action by name, then tap one to run it.
+        <div className="vp-pad-dialog__header">
+          <div className="vp-pad__header-text">
+            <div className="vp-pad-dialog__title">All commands</div>
+            <div className="vp-pad-dialog__subtitle">
+              Search every action by name, then tap one to run it.
+            </div>
           </div>
         </div>
         <input
           ref={inputRef}
-          style={inputStyle}
+          className="vp-pad-dialog__input vp-pad-dialog__input--ruled"
           value={query}
           placeholder={placeholder}
           aria-label="Search commands"
@@ -568,23 +464,10 @@ export function CommandPalette({
           id="vp-palette-list"
           role="listbox"
           aria-label="Commands"
-          style={{
-            overflowY: "auto",
-            overscrollBehavior: "contain",
-            WebkitOverflowScrolling: "touch",
-            minHeight: 0,
-            padding: "2px 0 8px",
-          }}
+          className="vp-pad-dialog__list"
         >
           {results.length === 0 ? (
-            <div
-              style={{
-                padding: "16px",
-                color: "var(--vp-color-muted, #9ba1b1)",
-                fontSize: "var(--vp-text-base, 1rem)",
-                lineHeight: 1.45,
-              }}
-            >
+            <div className="vp-pad-dialog__empty">
               No commands match “{query}”. Try a shorter word, like “export” or “rhyme”.
             </div>
           ) : (
@@ -608,7 +491,7 @@ export function CommandPalette({
               return (
                 <Fragment key={command.id}>
                   {showHeading ? (
-                    <div style={headingStyle} role="presentation" aria-hidden="true">
+                    <div className="vp-pad-dialog__heading" role="presentation" aria-hidden="true">
                       {heading}
                     </div>
                   ) : null}
@@ -620,7 +503,7 @@ export function CommandPalette({
                     aria-label={[heading, name, explanation, command.hint]
                       .filter(Boolean)
                       .join(". ")}
-                    style={rowStyle(active, Boolean(command.disabled))}
+                    className={`vp-pad-dialog__row${active ? " vp-pad-dialog__row--active" : ""}${command.disabled ? " vp-pad-dialog__row--disabled" : ""}`}
                     onMouseEnter={() => {
                       if (!command.disabled) setActiveIndex(index);
                     }}
@@ -631,48 +514,18 @@ export function CommandPalette({
                       onClose();
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "baseline",
-                        flexWrap: "wrap",
-                        gap: "2px 12px",
-                      }}
-                    >
-                      <span
-                        style={{
-                          flex: "1 1 160px",
-                          minWidth: 0,
-                          overflowWrap: "anywhere",
-                          fontSize: "var(--vp-text-base, 1rem)",
-                          lineHeight: 1.45,
-                          fontWeight: 550,
-                        }}
-                      >
+                    <div className="vp-pad-dialog__row-main">
+                      <span className="vp-pad-dialog__row-name">
                         <HighlightedTitle title={name} indices={titleIndices} />
                       </span>
                       {command.hint ? (
-                        <span
-                          style={{
-                            fontSize: "var(--vp-text-sm, 0.875rem)",
-                            lineHeight: 1.45,
-                            color: "var(--vp-color-muted, #9ba1b1)",
-                            overflowWrap: "anywhere",
-                          }}
-                        >
+                        <span className="vp-pad-dialog__hint">
                           {command.hint}
                         </span>
                       ) : null}
                     </div>
                     {explanation ? (
-                      <div
-                        style={{
-                          fontSize: "var(--vp-text-sm, 0.875rem)",
-                          lineHeight: 1.45,
-                          color: "var(--vp-color-muted, #9ba1b1)",
-                          overflowWrap: "anywhere",
-                        }}
-                      >
+                      <div className="vp-pad-dialog__explain">
                         {explanation}
                       </div>
                     ) : null}
@@ -682,19 +535,7 @@ export function CommandPalette({
             })
           )}
         </div>
-        <div
-          style={{
-            padding: "8px 16px",
-            borderTop: "1px solid var(--vp-color-border, #2b2e38)",
-            fontSize: "var(--vp-text-sm, 0.875rem)",
-            lineHeight: 1.45,
-            color: "var(--vp-color-muted, #9ba1b1)",
-            display: "flex",
-            flexWrap: "wrap",
-            flexShrink: 0,
-            gap: "4px 14px",
-          }}
-        >
+        <div className="vp-pad-dialog__footer">
           <span>Arrow keys: move</span>
           <span>Enter: run</span>
           <span>Esc: close</span>

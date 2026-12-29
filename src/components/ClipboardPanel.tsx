@@ -21,6 +21,7 @@ import {
   type PanelActionResult,
   type PrivateDocumentWarning,
 } from "../creative/panelLogic";
+import "./panels.css";
 import {
   Badge,
   FilterChip,
@@ -29,8 +30,6 @@ import {
   PanelFeedback,
   PanelHeader,
   PrivateDocumentWarningBanner,
-  panelColors,
-  panelStyles,
   usePanelAction,
 } from "../creative/panelUi";
 
@@ -163,7 +162,7 @@ export function ClipboardPanel({
   };
 
   return (
-    <section aria-label="Creative clipboard" className={className} style={panelStyles.root}>
+    <section aria-label="Creative clipboard" className={`vp-pad vp-pad--tray${className ? ` ${className}` : ""}`}>
       <PanelHeader
         title="Creative clipboard"
         subtitle="Saved bars, phrases, and paragraphs. Search by words or tags, then insert or copy."
@@ -174,12 +173,12 @@ export function ClipboardPanel({
       <PanelFeedback message={feedback} />
 
       <div>
-        <label htmlFor="vp-clipboard-search" style={panelStyles.label}>
+        <label htmlFor="vp-clipboard-search" className="vp-pad__label">
           Search clips
         </label>
         <input
           id="vp-clipboard-search"
-          style={panelStyles.input}
+          className="vp-pad__input"
           value={query}
           placeholder="Words, tags, or source title…"
           autoFocus={autoFocusSearch}
@@ -191,7 +190,7 @@ export function ClipboardPanel({
         />
       </div>
 
-      <div style={panelStyles.row} role="group" aria-label="Filter by kind">
+      <div className="vp-pad__row" role="group" aria-label="Filter by kind">
         {KIND_FILTERS.map(({ kind, label }) => (
           <FilterChip
             key={label}
@@ -204,7 +203,7 @@ export function ClipboardPanel({
       </div>
 
       {tags.length > 0 ? (
-        <div style={panelStyles.row} role="group" aria-label="Filter by tag">
+        <div className="vp-pad__row" role="group" aria-label="Filter by tag">
           {tags.map(({ tag, count }) => (
             <FilterChip
               key={tag}
@@ -220,13 +219,13 @@ export function ClipboardPanel({
       ) : null}
 
       {clips.length === 0 ? (
-        <div style={panelStyles.empty}>
+        <div className="vp-pad__empty">
           Nothing saved yet. Select a bar, phrase, or paragraph in a document and
           save it here to reuse it anywhere.
         </div>
       ) : filtered.length === 0 ? (
-        <div style={panelStyles.empty}>
-          <p style={{ margin: "0 0 10px" }}>
+        <div className="vp-pad__empty">
+          <p className="vp-pad__empty-text">
             No clips match
             {query.trim() ? ` “${query.trim()}”` : ""}
             {tagFilter ? ` with tag #${tagFilter}` : ""}
@@ -236,7 +235,7 @@ export function ClipboardPanel({
         </div>
       ) : (
         <>
-          <p style={{ ...panelStyles.meta, margin: 0 }} aria-live="polite">
+          <p className="vp-pad__meta vp-pad__meta--plain" aria-live="polite">
             {`Showing ${visible.length} of ${plural(filtered.length, "clip")}${
               filtersActive ? ` (${clips.length} saved in total)` : ""
             }`}
@@ -245,17 +244,17 @@ export function ClipboardPanel({
             const confirmingDelete = confirmDeleteId === clip.id;
             const editingTags = editingTagsId === clip.id;
             return (
-              <article key={clip.id} style={panelStyles.card}>
-                <div style={panelStyles.row}>
+              <article key={clip.id} className="vp-pad__card">
+                <div className="vp-pad__row">
                   <Badge tone="accent">{clip.kind}</Badge>
                   {clip.sourceTitle ? (
-                    <span style={panelStyles.meta}>{`from “${clip.sourceTitle}”`}</span>
+                    <span className="vp-pad__meta">{`from “${clip.sourceTitle}”`}</span>
                   ) : null}
-                  <span style={panelStyles.meta} title={formatPanelTimeTitle(clip.createdAt)}>
+                  <span className="vp-pad__meta" title={formatPanelTimeTitle(clip.createdAt)}>
                     {`saved ${formatPanelTime(clip.createdAt, clock)}`}
                   </span>
                   {clip.useCount > 0 ? (
-                    <span style={panelStyles.meta}>
+                    <span className="vp-pad__meta">
                       {`used ${plural(clip.useCount, "time")}${
                         clip.lastUsedAt
                           ? ` · last ${formatPanelTime(clip.lastUsedAt, clock)}`
@@ -265,10 +264,10 @@ export function ClipboardPanel({
                   ) : null}
                 </div>
 
-                <p style={panelStyles.bodyText}>{previewText(clip.text)}</p>
+                <p className="vp-pad__body">{previewText(clip.text)}</p>
 
                 {clip.tags.length > 0 && !editingTags ? (
-                  <div style={panelStyles.row} role="group" aria-label="Clip tags">
+                  <div className="vp-pad__row" role="group" aria-label="Clip tags">
                     {clip.tags.map((tag) => (
                       <FilterChip
                         key={tag}
@@ -283,12 +282,12 @@ export function ClipboardPanel({
 
                 {editingTags && onUpdateClipTags ? (
                   <div>
-                    <label htmlFor={`vp-clip-tags-${clip.id}`} style={panelStyles.label}>
+                    <label htmlFor={`vp-clip-tags-${clip.id}`} className="vp-pad__label">
                       Tags (comma or space separated)
                     </label>
                     <input
                       id={`vp-clip-tags-${clip.id}`}
-                      style={panelStyles.input}
+                      className="vp-pad__input"
                       value={tagsDraft}
                       placeholder="hook, dark, bridge"
                       disabled={anyBusy}
@@ -305,7 +304,7 @@ export function ClipboardPanel({
                         }
                       }}
                     />
-                    <div style={{ ...panelStyles.row, marginTop: 8 }}>
+                    <div className="vp-pad__row vp-pad__row--spaced">
                       <PanelButton
                         variant="primary"
                         disabled={anyBusy}
@@ -325,17 +324,17 @@ export function ClipboardPanel({
                   </div>
                 ) : confirmingDelete ? (
                   <div
-                    style={panelStyles.confirmBox}
+                    className="vp-pad__card vp-pad__card--confirm"
                     role="group"
                     aria-label="Confirm clip delete"
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setConfirmDeleteId(null);
                     }}
                   >
-                    <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                    <p className="vp-pad__body vp-pad__body--sm">
                       Delete this {clip.kind}? The document it came from is not changed.
                     </p>
-                    <div style={panelStyles.row}>
+                    <div className="vp-pad__row">
                       <PanelButton
                         variant="danger"
                         disabled={anyBusy}
@@ -354,7 +353,7 @@ export function ClipboardPanel({
                     </div>
                   </div>
                 ) : (
-                  <div style={panelStyles.row}>
+                  <div className="vp-pad__row">
                     {onUseClip ? (
                       <PanelButton
                         variant="primary"
@@ -414,7 +413,7 @@ export function ClipboardPanel({
             </PanelButton>
           ) : null}
           {onUseClip ? (
-            <p style={{ ...panelStyles.meta, margin: 0, color: panelColors.faint }}>
+            <p className="vp-pad__meta vp-pad__meta--plain vp-pad__meta--faint">
               Insert places the clip at the cursor in the open document.
             </p>
           ) : null}

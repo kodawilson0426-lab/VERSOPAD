@@ -30,8 +30,12 @@
  *   entityBadges? Map<sectionId, string[]> of entity names to chip on cards
  *               (build via entitiesByCard in src/board/entities).
  *
- * Styling: inline styles over design tokens (var(--vp-*) with fallbacks)
- * so the component works before/without a board stylesheet. No assets.
+ * Identity (lane 5): index cards on a ruled board — spine band mirrors
+ * the library shelf (kind in vertical instrument type, thread ticks),
+ * status as a mono stamp (kind / Empty / Selected; the board data has
+ * no draft/final status, so none is invented), serif title + italic
+ * first lines, counts as margin tallies. Classes live in
+ * src/screens/library.css, imported here so they travel with the chunk.
  *
  * Readability (wave 12 re-audit, src/design/readability.ts): body text
  * on --vp-text-sm/base (>= 14px), secondary on --vp-text-xs (>= 12px),
@@ -60,6 +64,7 @@ import {
 } from "../board/panels";
 import type { CardRect } from "../board/panels";
 import { useDialogFocusTrap } from "../creative/panelUi";
+import "../screens/library.css";
 
 export interface BoardViewProps {
   sections: readonly BoardSectionInput[];
@@ -86,122 +91,6 @@ export interface BoardViewProps {
    *  sheet; enables the focus trap + Escape-to-close. Omit inline. */
   onRequestClose?: () => void;
 }
-
-const c = {
-  surface: "var(--vp-color-surface, #17181d)",
-  raised: "var(--vp-color-surface-raised, #1f2129)",
-  border: "var(--vp-color-border, #2b2e38)",
-  text: "var(--vp-color-text, #eceef4)",
-  muted: "var(--vp-color-muted, #9ba1b1)",
-  accent: "var(--vp-color-accent, #e8b34b)",
-  accentSoft: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-  danger: "var(--vp-color-danger, #f0716b)",
-};
-
-const styles: Record<string, CSSProperties> = {
-  root: {
-    display: "flex", flexDirection: "column", gap: 12, color: c.text,
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
-  },
-  grid: {
-    display: "grid", gap: 10, minWidth: 0,
-    // G10: never wider than the container (320px phones, split-screen,
-    // foldable cover); column floor grows via token on larger screens.
-    gridTemplateColumns:
-      "repeat(auto-fill, minmax(min(100%, var(--vp-card-min-width, 10rem)), 1fr))",
-  },
-  card: {
-    position: "relative", background: c.surface, border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-md, 12px)", padding: "10px 12px 10px 16px",
-    cursor: "pointer", minHeight: 108, display: "flex", flexDirection: "column", gap: 6,
-  },
-  spine: {
-    position: "absolute", left: 0, top: 0, bottom: 0, width: 5,
-    borderRadius: "12px 0 0 12px",
-  },
-  head: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  icon: {
-    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, fontWeight: 700,
-    letterSpacing: "0.04em",
-    background: c.raised, border: `1px solid ${c.border}`,
-    borderRadius: 6, padding: "2px 6px", color: c.muted, flexShrink: 0,
-  },
-  label: {
-    fontWeight: 600, fontSize: "var(--vp-text-base, 1rem)", lineHeight: 1.45,
-    overflowWrap: "anywhere",
-  },
-  selectedTag: {
-    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, fontWeight: 700,
-    background: c.accentSoft, color: c.accent, border: `1px solid ${c.accent}`,
-    borderRadius: 999, padding: "2px 8px",
-  },
-  kind: {
-    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, color: c.muted,
-    textTransform: "uppercase", letterSpacing: "0.06em",
-  },
-  preview: {
-    fontSize: "var(--vp-text-sm, 0.875rem)", color: c.muted, lineHeight: 1.5, flex: 1,
-    display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden",
-  },
-  counts: {
-    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45, color: c.muted,
-    display: "flex", gap: 8, flexWrap: "wrap",
-  },
-  badges: { display: "flex", gap: 6, flexWrap: "wrap" },
-  badge: {
-    fontSize: "var(--vp-text-xs, 0.75rem)", lineHeight: 1.45,
-    background: c.accentSoft, color: c.accent,
-    borderRadius: 999, padding: "2px 8px",
-  },
-  moveRow: { display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" },
-  moveBtn: {
-    minWidth: 48, minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, cursor: "pointer",
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
-    padding: "8px 12px", display: "inline-flex", alignItems: "center",
-    justifyContent: "center", gap: 6,
-  },
-  goalTrack: { height: 8, borderRadius: 999, background: c.raised, overflow: "hidden" },
-  goalFill: { height: "100%", width: "100%", background: c.accent, borderRadius: 999 },
-  goalLabel: {
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5, color: c.muted,
-  },
-  goalHeading: {
-    fontSize: "var(--vp-text-base, 1rem)", lineHeight: 1.45, fontWeight: 700,
-    color: c.text,
-  },
-  fieldLabel: {
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
-    color: c.text,
-  },
-  empty: {
-    color: c.muted, fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
-    padding: "16px 4px",
-  },
-  grip: {
-    minWidth: 48, minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, cursor: "grab",
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, fontWeight: 600,
-    padding: "8px 12px", display: "inline-flex", alignItems: "center",
-    justifyContent: "center", gap: 6,
-    // Only the grip blocks scrolling; the rest of the card scrolls the board.
-    touchAction: "none", userSelect: "none", WebkitUserSelect: "none",
-  },
-  chipRow: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" },
-  chip: {
-    minWidth: 48, minHeight: 48, borderRadius: 999, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "8px 14px",
-    fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.45, cursor: "pointer",
-  },
-  chipActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
-  goalInput: {
-    width: "min(160px, 100%)", minHeight: 48, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem", lineHeight: 1.45, minWidth: 0,
-  },
-  error: {
-    color: c.danger, fontSize: "var(--vp-text-sm, 0.875rem)", lineHeight: 1.5,
-  },
-};
 
 /* ---------------- GoalEditor (small, universal) ---------------- */
 
@@ -255,16 +144,16 @@ export function GoalEditor(props: GoalEditorProps) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={styles.goalHeading}>Word goal</div>
+    <div className="vp-l5-goal">
+      <div className="vp-l5-goal__heading">Word goal</div>
       {progress ? (
         <>
-          <div style={styles.goalTrack} role="progressbar"
+          <div className="vp-l5-goal-track" role="progressbar"
             aria-label="Word goal progress" aria-valuemin={0} aria-valuemax={100}
             aria-valuenow={progress.percent} aria-valuetext={progress.label}>
-            <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
+            <div className="vp-goal-fill vp-l5-goal-fill" style={{ transform: `scaleX(${progress.percent / 100})` }} />
           </div>
-          <div style={styles.goalLabel}>
+          <div className="vp-l5-goal__label">
             {progress.label}
             {progress.reached
               ? progress.overBy > 0
@@ -275,12 +164,12 @@ export function GoalEditor(props: GoalEditorProps) {
           </div>
         </>
       ) : (
-        <div style={styles.goalLabel}>
+        <div className="vp-l5-goal__label">
           No word goal set · {currentWords.toLocaleString("en-US")} words so far
         </div>
       )}
       {(daily || streak || session) && (
-        <div style={styles.goalLabel}>
+        <div className="vp-l5-goal__label">
           {daily && <div>{`${daily.label} · ${daily.streak.label}`}</div>}
           {streak && streak.activeDays > 0 && (
             <div>{`${streak.label} · ${streak.wordsLast7Days.toLocaleString("en-US")} words in the last 7 days`}</div>
@@ -290,33 +179,32 @@ export function GoalEditor(props: GoalEditorProps) {
       )}
       {!readOnly && (
         <>
-          <div style={styles.fieldLabel}>Word goal presets (words)</div>
-          <div style={styles.chipRow} role="group" aria-label="Word goal presets">
+          <div className="vp-l5-field-label">Word goal presets (words)</div>
+          <div className="vp-l5-chip-row" role="group" aria-label="Word goal presets">
             {presets.map((preset) => (
-              <button key={preset} type="button" className="vp-pressable" aria-pressed={goalWords === preset}
+              <button key={preset} type="button" className="vp-pressable vp-l5-chip" aria-pressed={goalWords === preset}
                 aria-label={`${preset.toLocaleString("en-US")} words${goalWords === preset ? ", selected — tap to clear" : ""}`}
-                style={{ ...styles.chip, ...(goalWords === preset ? styles.chipActive : {}) }}
                 onClick={() => onGoalChange(goalWords === preset ? null : preset)}>
                 {preset.toLocaleString("en-US")}
               </button>
             ))}
             {goalWords != null && (
-              <button type="button" className="vp-pressable" style={styles.chip}
+              <button type="button" className="vp-pressable vp-l5-chip"
                 onClick={() => onGoalChange(null)}>Clear goal</button>
             )}
           </div>
-          <label style={styles.fieldLabel} htmlFor={customInputId}>
+          <label className="vp-l5-field-label" htmlFor={customInputId}>
             Custom word goal (words)
           </label>
-          <div style={styles.chipRow}>
-            <input id={customInputId} style={styles.goalInput} inputMode="numeric" value={custom}
+          <div className="vp-l5-chip-row">
+            <input id={customInputId} className="vp-l5-input vp-l5-goal-input" inputMode="numeric" value={custom}
               placeholder="e.g. 5,000"
               onChange={(e) => setCustom(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") applyCustom(); }} />
-            <button type="button" className="vp-pressable" style={styles.chip} onClick={applyCustom}>
+            <button type="button" className="vp-pressable vp-l5-chip" onClick={applyCustom}>
               Set goal
             </button>
-            {error && <span style={styles.error} role="alert">{error}</span>}
+            {error && <span className="vp-l5-error" role="alert">{error}</span>}
           </div>
         </>
       )}
@@ -481,11 +369,11 @@ export function BoardView(props: BoardViewProps) {
   };
 
   if (cards.length === 0) {
-    return <div ref={trapRootRef} className="vp-anim-panel-in" style={styles.empty}>No sections yet — add a {defaults.defaultKind} to start the board.</div>;
+    return <div ref={trapRootRef} className="vp-anim-panel-in vp-l5-empty">No sections yet — add a {defaults.defaultKind} to start the board.</div>;
   }
 
   return (
-    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in" style={styles.root}>
+    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in vp-l5-board">
       {onGoalChange && !readOnly ? (
         <GoalEditor
           currentWords={words} goalWords={goalWords} docType={docType}
@@ -497,23 +385,23 @@ export function BoardView(props: BoardViewProps) {
           sessionStartWords={props.sessionStartWords}
         />
       ) : progress && (
-        <div>
-          <div style={styles.goalTrack} role="progressbar"
+        <div className="vp-l5-goal">
+          <div className="vp-l5-goal-track" role="progressbar"
             aria-label="Word goal progress" aria-valuemin={0} aria-valuemax={100}
             aria-valuenow={progress.percent} aria-valuetext={progress.label}>
-            <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
+            <div className="vp-goal-fill vp-l5-goal-fill" style={{ transform: `scaleX(${progress.percent / 100})` }} />
           </div>
-          <div style={styles.goalLabel}>
+          <div className="vp-l5-goal__label">
             {progress.label}{progress.reached ? " · goal reached" : ` · ${progress.remaining.toLocaleString("en-US")} to go`}
           </div>
         </div>
       )}
       {activeDragId && (
-        <div style={styles.goalLabel} aria-live="polite">
+        <div className="vp-l5-goal__label" aria-live="polite">
           {`Moving ${cards.find((card) => card.id === activeDragId)?.label ?? "section"} — drag to reorder, release to drop.`}
         </div>
       )}
-      <div style={styles.grid} role="list" aria-label={`${defaults.label} board`}>
+      <div className="vp-l5-board__grid" role="list" aria-label={`${defaults.label} board`}>
         {cards.map((card, i) => {
           const badges = entityBadges?.get(card.id) ?? [];
           const unit = card.barCount === 1 ? defaults.lineUnitSingular : defaults.lineUnitLabel;
@@ -538,7 +426,7 @@ export function BoardView(props: BoardViewProps) {
               onDrop={(e) => onDrop(e, card.id)}
               onDragEnd={() => { setDragId(null); setOverId(null); }}
               className={[
-                "vp-board-card vp-anim-card-in",
+                "vp-board-card vp-anim-card-in vp-l5-index-card",
                 touchDragId === card.id ? "vp-board-card--dragging" : "",
                 overId === card.id && activeDragId !== card.id
                   ? "vp-board-card--drop-target" : "",
@@ -548,7 +436,6 @@ export function BoardView(props: BoardViewProps) {
                 onSelect?.(card.id);
               }}
               style={{
-                ...styles.card,
                 cursor: onSelect || canMove ? "pointer" : "default",
                 opacity: dragId === card.id ? 0.45 : 1,
                 transform: touchDragId === card.id ? "scale(1.03)" : undefined,
@@ -556,40 +443,51 @@ export function BoardView(props: BoardViewProps) {
                   ? "0 8px 24px var(--vp-color-shadow, rgba(0,0,0,0.45))" : undefined,
                 zIndex: touchDragId === card.id ? 2 : undefined,
                 outline: overId === card.id && activeDragId !== card.id
-                  ? `2px solid ${c.accent}`
-                  : selectedId === card.id ? `2px solid ${c.accent}` : "none",
+                  ? "2px solid var(--vp-color-accent, #e8b34b)"
+                  : selectedId === card.id ? "2px solid var(--vp-color-accent, #e8b34b)" : "none",
                 outlineOffset: -2,
                 "--vp-i": i,
+                "--vp-spine": card.spineColor,
               } as CSSProperties}
             >
-              <div className={selectedId === card.id ? "vp-spine-glow" : undefined} style={{ ...styles.spine, background: card.spineColor }} aria-hidden />
-              <div style={styles.head}>
-                <span style={styles.icon} aria-hidden>{card.iconText}</span>
-                <span style={styles.label}>{card.label}</span>
+              <span className="vp-l5-spine-band" aria-hidden>
+                <span className="vp-g6-type-mark">{card.iconText}</span>
+                <span className="vp-g6-spine">
+                  {Array.from(
+                    { length: Math.min(8, Math.max(1, Math.ceil(card.barCount / 4))) },
+                    (_, t) => <i key={t} />,
+                  )}
+                </span>
+              </span>
+              <div className="vp-l5-index-card__body">
+              <div className="vp-l5-index-card__head">
+                <span className="vp-l5-index-card__title">{card.label}</span>
+                <span className="vp-l5-stamp">
+                  {card.isEmpty ? "Empty" : card.kindLabel}
+                </span>
                 {selectedId === card.id && (
-                  <span style={styles.selectedTag}>Selected</span>
+                  <span className="vp-l5-stamp vp-l5-stamp--ink">Selected</span>
                 )}
               </div>
-              <div style={styles.kind}>{card.kindLabel}</div>
-              <div style={styles.preview}>
+              <div className="vp-l5-index-card__preview">
                 {card.isEmpty ? defaults.emptyCardText : card.firstLines.join("\n")}
               </div>
               {badges.length > 0 && (
-                <div style={styles.badges} role="group" aria-label={`People and places in ${card.label}: ${badges.join(", ")}`}>
-                  {badges.map((name) => <span key={name} style={styles.badge} aria-hidden>{name}</span>)}
+                <div className="vp-l5-badges" role="group" aria-label={`People and places in ${card.label}: ${badges.join(", ")}`}>
+                  {badges.map((name) => <span key={name} className="vp-l5-badge" aria-hidden>{name}</span>)}
                 </div>
               )}
-              <div style={styles.counts}>
+              <div className="vp-l5-tally">
                 <span>{`${i + 1} of ${cards.length}`}</span>
                 <span>{`${card.wordCount.toLocaleString("en-US")} words`}</span>
                 <span>{`${card.barCount} ${unit}`}</span>
               </div>
               {(canMove || onSelect) && (
-                <div style={styles.moveRow}>
+                <div className="vp-l5-move-row">
                   {canMove && (
                     <>
                       <button
-                        type="button" className="vp-pressable" style={styles.grip}
+                        type="button" className="vp-pressable vp-l5-move-btn vp-l5-grip"
                         aria-label={`Press and hold, then drag to reorder ${card.label}`}
                         onPointerDown={(e) => onGripPointerDown(e, card.id)}
                         onPointerMove={onGripPointerMove}
@@ -599,12 +497,12 @@ export function BoardView(props: BoardViewProps) {
                         onClick={(e) => e.stopPropagation()}
                       ><span aria-hidden>⠿</span> Drag</button>
                       <button
-                        type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === 0}
+                        type="button" className="vp-pressable vp-l5-move-btn" disabled={i === 0}
                         aria-label={i === 0 ? `${card.label} is already first` : `Move ${card.label} earlier`}
                         onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, -1)); }}
                       ><span aria-hidden>←</span> Earlier</button>
                       <button
-                        type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === cards.length - 1}
+                        type="button" className="vp-pressable vp-l5-move-btn" disabled={i === cards.length - 1}
                         aria-label={i === cards.length - 1 ? `${card.label} is already last` : `Move ${card.label} later`}
                         onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, 1)); }}
                       >Later <span aria-hidden>→</span></button>
@@ -612,13 +510,14 @@ export function BoardView(props: BoardViewProps) {
                   )}
                   {onSelect && (
                     <button
-                      type="button" className="vp-pressable" style={styles.moveBtn}
+                      type="button" className="vp-pressable vp-l5-move-btn"
                       aria-label={`Open ${card.label}`}
                       onClick={(e) => { e.stopPropagation(); onSelect(card.id); }}
                     >Open</button>
                   )}
                 </div>
               )}
+              </div>
             </article>
           );
         })}

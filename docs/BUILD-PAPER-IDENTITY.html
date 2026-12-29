@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VersoPad — Identity Overhaul Build Paper</title>
+<style>
+:root{
+  --bg:#101114; --page:#17181d; --raised:#1e1f26; --sheet:#23242d;
+  --ink:#f2efe6; --muted:#a8a49a; --faint:#6f6c64;
+  --amber:#e8b34b; --seam:rgba(242,239,230,.14); --seam2:rgba(242,239,230,.07);
+  --r0:#e8b34b; --r1:#e07a5f; --r2:#81b29a; --r3:#7aa5c4; --r4:#b388c7; --r5:#d1607a;
+  --serif:Georgia,'Times New Roman',Times,serif;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,'SF Mono','Roboto Mono',Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.62;-webkit-font-smoothing:antialiased}
+a{color:var(--amber);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px 90px}
+/* ---------- cover ---------- */
+.cover{padding:64px 0 40px;border-bottom:1px solid var(--seam)}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--amber);margin:0 0 18px}
+.kicker .dim{color:var(--faint)}
+h1{font-family:var(--serif);font-weight:400;font-size:clamp(34px,6vw,58px);line-height:1.08;margin:0 0 14px;letter-spacing:-.01em}
+h1 em{font-style:italic;color:var(--amber)}
+.standfirst{font-size:clamp(16px,2.4vw,19px);color:var(--muted);max-width:42em;margin:0 0 30px}
+.verse{margin:34px 0 6px;max-width:560px}
+.verse div{border-bottom:1px solid var(--seam2);height:26px;position:relative}
+.verse div span{position:absolute;left:0;bottom:4px;font-family:var(--serif);font-style:italic;font-size:15px;color:var(--muted)}
+.verse div b{font-weight:400;border-bottom:2px solid;padding-bottom:1px}
+.b0{color:var(--r0);border-color:var(--r0)} .b1{color:var(--r1);border-color:var(--r1)}
+.b2{color:var(--r2);border-color:var(--r2)} .b3{color:var(--r3);border-color:var(--r3)}
+.meta{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--seam);border-radius:8px;overflow:hidden;margin-top:36px}
+.meta div{flex:1 1 180px;padding:14px 18px;border-right:1px solid var(--seam2);background:var(--page)}
+.meta div:last-child{border-right:0}
+.meta dt{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint);margin:0 0 5px}
+.meta dd{margin:0;font-size:14px;color:var(--ink)}
+/* ---------- contents ---------- */
+.toc{display:flex;flex-wrap:wrap;gap:6px 22px;padding:20px 0 4px;font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase}
+.toc a{color:var(--muted)} .toc a:hover{color:var(--amber);text-decoration:none}
+.toc i{font-style:normal;color:var(--amber);margin-right:6px}
+/* ---------- sections with margin rail ---------- */
+section{display:grid;grid-template-columns:150px 1fr;gap:0 34px;padding:52px 0 8px;border-bottom:1px solid var(--seam2)}
+.margin{border-right:1px solid var(--seam);padding-right:20px;text-align:right}
+.margin .no{font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--amber)}
+.margin .tag{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin-top:8px;line-height:1.9}
+.body{min-width:0;padding-bottom:34px}
+h2{font-family:var(--serif);font-weight:400;font-size:clamp(24px,3.6vw,32px);line-height:1.15;margin:0 0 16px}
+h3{font-size:16px;font-weight:650;margin:30px 0 8px}
+h3 .lab{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--amber);display:block;margin-bottom:4px;font-weight:400}
+p{margin:0 0 13px;max-width:46em}
+.muted{color:var(--muted)} .small{font-size:13.5px}
+strong{font-weight:650}
+blockquote{margin:22px 0;padding:4px 0 4px 20px;border-left:2px solid var(--amber);font-family:var(--serif);font-style:italic;font-size:20px;line-height:1.4;color:var(--ink)}
+ul{margin:0 0 14px;padding-left:20px;max-width:46em}
+li{margin-bottom:6px}
+li::marker{color:var(--amber)}
+code{font-family:var(--mono);font-size:.86em;background:var(--raised);border:1px solid var(--seam2);border-radius:4px;padding:1px 5px;color:var(--ink)}
+/* verdict split */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+.panel{background:var(--page);border:1px solid var(--seam);border-radius:8px;padding:20px 22px}
+.panel h4{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 12px;font-weight:400}
+.panel.alive h4{color:var(--r2)} .panel.basic h4{color:var(--r1)}
+.panel ul{padding-left:17px;font-size:14px;color:var(--muted)}
+.panel li strong{color:var(--ink)}
+/* tables */
+table{width:100%;border-collapse:collapse;margin:18px 0 24px;font-size:14px}
+th{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);text-align:left;font-weight:400;padding:8px 12px 8px 0;border-bottom:1px solid var(--seam)}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--seam2);vertical-align:top;color:var(--muted)}
+td:first-child{color:var(--ink)}
+td .mono,th .mono{font-family:var(--mono);font-size:12px}
+.num{font-family:var(--mono);font-size:13px;color:var(--amber);white-space:nowrap}
+/* binder tabs demo */
+.binder{border:1px solid var(--seam);border-radius:10px;background:var(--page);overflow:hidden;margin:22px 0}
+.tabs{display:flex;border-bottom:1px solid var(--seam);background:var(--bg)}
+.tabs span{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);padding:13px 18px;border-right:1px solid var(--seam2);position:relative}
+.tabs span.on{color:var(--amber);background:var(--page)}
+.tabs span.on::after{content:"";position:absolute;left:14px;right:14px;bottom:-1px;height:2px;background:var(--amber)}
+.binder .inner{display:grid;grid-template-columns:1fr 220px;gap:0}
+.rows{padding:8px 22px 16px}
+.row{display:flex;justify-content:space-between;gap:16px;padding:11px 0;border-bottom:1px solid var(--seam2);font-size:14px}
+.row:last-child{border-bottom:0}
+.row .m{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);white-space:nowrap;padding-top:3px}
+.preview{border-left:1px solid var(--seam);padding:18px 20px;background:var(--raised)}
+.preview .lab{font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint);margin-bottom:12px}
+.preview p{font-family:var(--serif);font-size:14.5px;line-height:1.85;color:var(--muted);margin:0}
+.stamp{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--amber);border:1.5px solid var(--amber);border-radius:4px;padding:2px 8px;transform:rotate(-2deg)}
+.stamp.quiet{color:var(--muted);border-color:var(--faint)}
+/* swatches */
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}
+.sw{border:1px solid var(--seam);border-radius:8px;overflow:hidden;background:var(--page)}
+.sw i{display:block;height:44px}
+.sw div{padding:9px 12px;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);line-height:1.7}
+.sw b{color:var(--ink);font-weight:400;display:block;font-size:11px}
+/* waves */
+.waves{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:20px 0}
+.wave{background:var(--page);border:1px solid var(--seam);border-radius:8px;padding:18px 20px}
+.wave .w{font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--amber)}
+.wave h4{font-family:var(--serif);font-weight:400;font-size:18px;margin:7px 0 8px}
+.wave p{font-size:13.5px;color:var(--muted);margin:0}
+.wave .apk{margin-top:12px}
+/* budgets */
+.budget{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:18px 0}
+.budget div{background:var(--page);border:1px solid var(--seam);border-radius:8px;padding:16px 18px}
+.budget .v{font-family:var(--mono);font-size:24px;color:var(--amber)}
+.budget .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-top:5px;line-height:1.7}
+footer{padding:44px 0 0;color:var(--faint);font-size:13px}
+footer .verse{max-width:420px}
+@media(max-width:760px){
+  section{grid-template-columns:1fr}
+  .margin{border-right:0;text-align:left;padding:0 0 10px}
+  .margin .tag{display:inline;margin-left:14px}
+  .split{grid-template-columns:1fr}
+  .binder .inner{grid-template-columns:1fr}
+  .preview{border-left:0;border-top:1px solid var(--seam)}
+  .tabs{overflow-x:auto}.tabs span{white-space:nowrap}
+}
+@media print{
+  :root{--bg:#fff;--page:#fff;--raised:#f6f4ee;--sheet:#fff;--ink:#17181d;--muted:#44423c;--faint:#77736a;--seam:rgba(0,0,0,.25);--seam2:rgba(0,0,0,.12);--amber:#9a6d14}
+  body{background:#fff;font-size:11.5pt}
+  .wrap{max-width:none;padding:0}
+  section{break-inside:avoid-page;padding:30px 0 4px}
+  .toc{display:none}
+  a{color:inherit}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="cover">
+  <p class="kicker">VersoPad <span class="dim">· Build paper · Identity overhaul · Baseline 4.5.0</span></p>
+  <h1>This ain't a DAW.<br>It's a <em>writer's pad.</em></h1>
+  <p class="standfirst">Jane's verdict on 4.5.0 split the app in two: the writing itself — rhyme ink, scheme, flow, Reader, Pure Focus — is alive. The furniture around it — pill walls, clipped toolbars, giant type, sheets that eat the page, tools that lag — is basic. This paper is the blueprint for closing that gap: one identity, <strong>The Pad</strong>, applied to every surface, with the performance defect fixed at the root.</p>
+  <div class="verse" aria-hidden="true">
+    <div><span>the margin holds the <b class="b0">count</b></span></div>
+    <div><span>the ink shows where sounds <b class="b1">meet</b></span></div>
+    <div><span>the spine keeps every <b class="b2">section</b></span></div>
+    <div><span>and the page stays <b class="b3">the page</b></span></div>
+  </div>
+  <dl class="meta">
+    <div><dt>Status</dt><dd>Blueprint — docs only, no code in this paper</dd></div>
+    <div><dt>Scope</dt><dd>Every surface · identity, density, motion, performance</dd></div>
+    <div><dt>Build</dt><dd>8 waves, file-disjoint lanes · APKs at W2 / W4 / W8</dd></div>
+    <div><dt>Rules</dt><dd>Original · no external assets · unbiased · all genres</dd></div>
+  </dl>
+  <nav class="toc">
+    <a href="#verdict"><i>00</i>Verdict</a><a href="#research"><i>01</i>Research</a><a href="#pad"><i>02</i>The Pad</a>
+    <a href="#nav"><i>03</i>Navigation</a><a href="#density"><i>04</i>Density</a><a href="#motion"><i>06</i>Motion</a>
+    <a href="#surfaces"><i>07</i>Surfaces</a><a href="#perf"><i>08</i>Performance</a><a href="#waves"><i>10</i>Waves</a>
+  </nav>
+</header>
+
+<section id="verdict">
+  <aside class="margin"><span class="no">00</span><span class="tag">The verdict<br>4.5.0 screenshots</span></aside>
+  <div class="body">
+    <h2>Alive in the writing, basic in the furniture</h2>
+    <div class="split">
+      <div class="panel alive"><h4>Alive — keep, refine</h4>
+        <ul>
+          <li><strong>Rhyme colour-coding, scheme, flow</strong> — the writing itself is coloured, so the tool disappears into the work.</li>
+          <li><strong>Pure Focus &amp; Reader</strong> — clean, quiet, page-first. They already look like a pad.</li>
+        </ul>
+      </div>
+      <div class="panel basic"><h4>Basic — the reason for this paper</h4>
+        <ul>
+          <li><strong>ToolsHub:</strong> a wall of pill buttons, 19 tabs as a text grid.</li>
+          <li><strong>Word Lab:</strong> mode pills, same disease smaller.</li>
+          <li><strong>Toolbar clips:</strong> “Word Lab” / “Pure focus” cut off — 700px+ of content in a 412px phone.</li>
+          <li><strong>Giant type, low density</strong> — labels shouting, content whispering.</li>
+          <li><strong>Sheets cover the canvas</strong> — the page vanishes when you ask for help with it.</li>
+          <li><strong>Generic dark cards; text-heavy theme cards.</strong></li>
+          <li><strong>Opening tools lags.</strong> Structural — see §08.</li>
+        </ul>
+      </div>
+    </div>
+    <blockquote>“this ain't a daw its a writerspad”</blockquote>
+    <p>VersoPad has music tools because songwriters need them — the way a songwriter's notebook has chord scribbles in the margin. The moment the chrome looks like a DAW, the app has misidentified itself. Everything below is downstream of one sentence: <strong>music tools serve the writing, from the margin.</strong></p>
+  </div>
+</section>
+
+<section id="research">
+  <aside class="margin"><span class="no">01</span><span class="tag">Research<br>synthesis</span></aside>
+  <div class="body">
+    <h2>What the lanes taught us</h2>
+    <table>
+      <tr><th style="width:26%">Reference</th><th>Lesson taken</th><th style="width:30%">Refused</th></tr>
+      <tr><td>GarageBand · Drambo · Koala</td><td>Tools as graspable objects with fixed place and visible state; the content is the control — tap a line ending, drag a card.</td><td>Literal skeuomorphic costume; DAW module density as the app's face.</td></tr>
+      <tr><td>iA Writer · Bear · Ulysses · Scrivener</td><td>Typography as interface; theme = page treatment, previewed as a page; a sustained physical metaphor; <strong>binder + index cards</strong> are writing's native objects.</td><td>Austerity with nowhere to house 19 tool families; desktop menu depth on a phone.</td></tr>
+      <tr><td>Procreate · Halide · VSCO</td><td>Canvas primacy, tools docked at edges; instrument labels (mono caps, small, quiet); accent colour means <em>active</em> only.</td><td>—</td></tr>
+      <tr><td>Teenage Engineering · Nothing</td><td>Exposed structure, hairline seams, printed labels, one accent. Show the spine, the margin rule, the join.</td><td>Novelty glyphs that don't inform.</td></tr>
+      <tr><td>Material 3 · Apple fluid interface · FLIP · CSS <code>linear()</code></td><td>Spatial vs effects springs; interruptible, velocity-carrying motion; rubber-banding; FLIP card→page on transform/opacity; true springs as CSS easing.</td><td>Per-frame JS animation; bounce the hand didn't earn.</td></tr>
+      <tr><td>Functional skeuomorphism · NN/g · radial-menu limits · Android a11y</td><td>Metaphor only where it teaches behaviour; state shown on the object; 48dp targets, 4.5:1 contrast, reduced motion.</td><td>Fake texture; radial menus for 19 families (discovery + a11y fail).</td></tr>
+    </table>
+    <p><strong>The synthesis:</strong> the alive parts of 4.5.0 share one property — <em>the writing is the interface</em>. The basic parts share the opposite — <em>the interface is a menu about the writing</em>. Make the objects of writing (page, margin, line, card, spine, stamp) into the controls.</p>
+  </div>
+</section>
+
+<section id="pad">
+  <aside class="margin"><span class="no">02</span><span class="tag">Identity<br>“The Pad”</span></aside>
+  <div class="body">
+    <h2>The Pad</h2>
+    <p>VersoPad is a bound writer's pad. <strong>The page</strong> is where writing happens — largest, quietest surface. <strong>The margin</strong> is the instrument rail: counts, rhyme letters, chord scribbles, tallies — where writers have always put the working marks. <strong>Ink is state.</strong> <strong>Spine and binder tabs</strong> are navigation. <strong>Index cards</strong> are the movable unit of structure. <strong>The prompt book</strong> is Reader / Pure Focus / performance: the page presented, lit, nothing competing.</p>
+    <p class="muted">Test for any proposed element: if it can't be described in pad vocabulary — page, margin, ink, spine, tab, card, stamp, tally, cover, contents — it's probably DAW vocabulary in a costume.</p>
+    <h3><span class="lab">Colour law</span>Amber is active. Rhyme colour is content.</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#101114"></i><div><b>Graphite</b>#101114 · ground</div></div>
+      <div class="sw"><i style="background:#e8b34b"></i><div><b>Amber ink</b>#e8b34b · active only</div></div>
+      <div class="sw"><i style="background:#e07a5f"></i><div><b>Rhyme family</b>content ink</div></div>
+      <div class="sw"><i style="background:#81b29a"></i><div><b>Rhyme family</b>content ink</div></div>
+      <div class="sw"><i style="background:#7aa5c4"></i><div><b>Rhyme family</b>content ink</div></div>
+      <div class="sw"><i style="background:#b388c7"></i><div><b>Rhyme family</b>content ink</div></div>
+    </div>
+    <ul>
+      <li><strong>Amber = active/live/selected, nothing else.</strong> Never decoration, never a heading.</li>
+      <li><strong>Rhyme colours = the writing's sound structure</strong> — line endings, scheme letters, margin brackets, flow blocks. Never buttons or chrome.</li>
+      <li>Chrome is graphite steps + paper-white text. <strong>No rainbow icons, no gradient blobs, no glass, no glow.</strong></li>
+    </ul>
+    <h3><span class="lab">Typography · three jobs</span>Serif titles, sans body, mono instruments</h3>
+    <table>
+      <tr><th>Job</th><th>Face (system only)</th><th>Used for</th></tr>
+      <tr><td>Display serif</td><td>Georgia / platform serif</td><td>Piece titles, Word Lab headline, Reader text</td></tr>
+      <tr><td>UI sans</td><td>system-ui / Roboto</td><td>Body, controls, explanations</td></tr>
+      <tr><td>Instrument mono</td><td>ui-monospace, caps, letterspaced</td><td>Margin labels, counts, scheme letters, stamps, meta</td></tr>
+    </table>
+    <h3><span class="lab">Material</span>Seams, not shadows</h3>
+    <p>Four graphite surface steps separated by hairline seams. Radii 6–10px. <strong>Pills abolished</strong> as a default shape — the wall of pills was the single most “basic” signal in 4.5.0. Status is a <span class="stamp">Stamp</span> on the object; dividers use the verse-line motif. No fake paper texture, ever — metaphor only where it teaches behaviour.</p>
+  </div>
+</section>
+
+<section id="nav">
+  <aside class="margin"><span class="no">03</span><span class="tag">Navigation<br>spine · tabs<br>margin · sheets</span></aside>
+  <div class="body">
+    <h2>Binder tabs by writing act</h2>
+    <p>ToolsHub's 19 tabs are re-homed under five acts — the order a writer moves through work. Every tab survives; the grouping <em>is</em> the navigation. Genre-neutral verbs: a novelist lives in Shape/Keep, a rapper in Write/Sound-out, a journaller in Write/Keep. No act is “the music act” — Sound-out houses chords beside rhyme and rehearsal because all three are <em>hearing the words</em>.</p>
+    <div class="binder" role="img" aria-label="Binder mock: act tabs across the top, tool rows, page preview at right">
+      <div class="tabs"><span>Write</span><span>Shape</span><span class="on">Sound-out</span><span>Knowledge</span><span>Keep</span></div>
+      <div class="inner">
+        <div class="rows">
+          <div class="row"><span>Rhyme scheme</span><span class="m">ink families · brackets</span></div>
+          <div class="row"><span>Flow &amp; cadence</span><span class="m">verse blocks · graph paper</span></div>
+          <div class="row"><span>Chords &amp; harmony</span><span class="m">margin scribbles</span></div>
+          <div class="row"><span>Rehearsal</span><span class="m">prompt book · recall</span></div>
+        </div>
+        <div class="preview"><div class="lab">Your page</div>
+          <p>ink in the margin, <b class="b0">count</b><br>where the endings <b class="b1">meet</b><br>every tool on the <b class="b2">page</b><br>serves the line, not the <b class="b3">beat</b></p>
+        </div>
+      </div>
+    </div>
+    <table>
+      <tr><th>Act</th><th>Question</th><th>Tabs housed</th></tr>
+      <tr><td>Write</td><td>What words, what lines?</td><td>Dictionary · Word layers · Genre packs · Journal prompts</td></tr>
+      <tr><td>Shape</td><td>What form does it take?</td><td>Poem forms · Story · Scene &amp; voice · Tension · Rhetoric · Continuity · Depth</td></tr>
+      <tr><td>Sound-out</td><td>How does it sound aloud?</td><td>Rhyme · Flow · Chords · Rehearsal</td></tr>
+      <tr><td>Knowledge</td><td>What do traditions notice?</td><td>Knowledge lenses (+ dictionary reference)</td></tr>
+      <tr><td>Keep</td><td>How do I hold onto it?</td><td>Goals · Themes · Shortcuts (+ History / Sync)</td></tr>
+    </table>
+    <h3><span class="lab">Sheets</span>Peek and dock — never cover</h3>
+    <p>Three detents: <strong>peek</strong> (~28%, default), <strong>dock</strong> (~55%, page still working above), <strong>full</strong> (~92%, only on explicit drag-up). Hard rule: <strong>a sheet may not cover the caret line</strong> — the camera moves the line into the visible band first, or the sheet opens at peek. Tested, not hoped.</p>
+  </div>
+</section>
+
+<section id="density">
+  <aside class="margin"><span class="no">04–05</span><span class="tag">Density<br>component<br>grammar</span></aside>
+  <div class="body">
+    <h2>Density, renegotiated</h2>
+    <p>“Giant type” and the readability rule were both right — applied to the wrong text. Density is achieved by shrinking <em>furniture</em>, never by shrinking <em>writing</em>.</p>
+    <table>
+      <tr><th>Role</th><th>Size</th><th>Rule</th></tr>
+      <tr><td>Display (title, headline word)</td><td class="num">22–26</td><td>Serif. The only big text in chrome.</td></tr>
+      <tr><td>Editor</td><td class="num">16–17</td><td>User-adjustable, line-height ≥ 1.55.</td></tr>
+      <tr><td>Body / control label</td><td class="num">14–15</td><td>Floor 14 for sentences.</td></tr>
+      <tr><td>Instrument label</td><td class="num">11</td><td>Mono caps. Small label, 48dp target.</td></tr>
+      <tr><td>Data / tally / tag</td><td class="num">11–12</td><td>Mono, quiet, dense — a margin full of marks.</td></tr>
+    </table>
+    <ul>
+      <li><strong>Floors:</strong> contrast ≥ 4.5:1, targets ≥ 48dp, font scaling to 1.3× without clipping.</li>
+      <li><strong>Explanation tax cut:</strong> explain once per family, not per section. One quiet line per act; hints per tab; depth lives in Help.</li>
+      <li><strong>Rows, not cards:</strong> ruled rows for lists; index cards only for genuinely movable units. If it can't be picked up, it isn't a card.</li>
+      <li><strong>The never-clip contract:</strong> two-zone toolbars (≤4 labelled primary acts + “More” sheet), no horizontal-scroll primary acts, automated viewport sweep at 320/360/412/430px × font-scale 1.0/1.3. The clipped toolbar becomes impossible by construction.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="motion">
+  <aside class="margin"><span class="no">06</span><span class="tag">Motion<br>calm weight</span></aside>
+  <div class="body">
+    <h2>Paper has weight; it settles</h2>
+    <p><strong>Spatial</strong> springs (position, size, sheet travel) may overshoot slightly — only when the gesture supplied velocity. <strong>Effects</strong> (opacity, colour, ink) never overshoot: ink doesn't bounce. Authored as CSS <code>linear()</code> spring curves, transform/opacity only, no per-frame JS.</p>
+    <table>
+      <tr><th>Token</th><th>Use</th><th>Character</th></tr>
+      <tr><td class="mono">press</td><td>Touch feedback</td><td class="num">90ms</td></tr>
+      <tr><td class="mono">ink</td><td>Amber state, stamp landing</td><td class="num">160ms · no overshoot</td></tr>
+      <tr><td class="mono">margin</td><td>Rail expand, brackets draw</td><td class="num">220ms spatial</td></tr>
+      <tr><td class="mono">page</td><td>Binder tab / section change</td><td class="num">260ms · slide ≤24px</td></tr>
+      <tr><td class="mono">section</td><td>Act change, shelf→pad</td><td class="num">320ms · FLIP</td></tr>
+      <tr><td class="mono">settle</td><td>Card drop, sheet detent</td><td>spring from gesture velocity</td></tr>
+      <tr><td class="mono">exit</td><td>Dismissals</td><td class="num">180ms · faster than entry</td></tr>
+    </table>
+    <ul>
+      <li><strong>Bounce is earned by gesture.</strong> A flicked card may overshoot; a tapped button may not.</li>
+      <li><strong>Sheet physics:</strong> 1:1 drag, velocity-aware detents, rubber-banding, interruptible mid-flight.</li>
+      <li><strong>FLIP</strong> card→page: the object the writer touched is the object that arrives.</li>
+      <li><strong>Never while typing.</strong> Camera band 16–68% preserved; Pure Focus never forces itself open.</li>
+      <li><strong>Reduced motion</strong> honoured; <strong>haptics at commit only</strong> — detent tick, stamp thock, nothing else.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="surfaces">
+  <aside class="margin"><span class="no">07</span><span class="tag">Every surface<br>no exceptions</span></aside>
+  <div class="body">
+    <h2>Per-surface overhaul</h2>
+    <table>
+      <tr><th style="width:24%">Surface</th><th>Becomes</th></tr>
+      <tr><td>Library</td><td><strong>Spines on a shelf</strong> — serif title, mono meta, section-ink band, status stamp. Tap opens (FLIP spine→page); actions collapse to one sheet. ≥7 pads visible.</td></tr>
+      <tr><td>Canvas / editor</td><td>The page, wider and quieter. Margin rail, section brackets with mono labels, rhyme ink unchanged and alive. Nothing animates while typing.</td></tr>
+      <tr><td>Toolbar</td><td><strong>Recomposed, never clips.</strong> Two-zone: ≤4 labelled acts by workspace + “More” sheet grouped by act. One map to learn.</td></tr>
+      <tr><td>StructureRail · StatsBar</td><td>Contents leaf in the margin; stats as <span class="mono" style="font-family:var(--mono);font-size:12px">LINES 48 · WORDS 312</span> tallies, not big numbers.</td></tr>
+      <tr><td>Word Lab</td><td><strong>Headline word</strong> in display serif — a dictionary entry. Modes as <strong>margin stamps</strong>, active stamp inked amber. Results as ruled rows; opens at peek.</td></tr>
+      <tr><td>ToolsHub</td><td><strong>The binder</strong> (§03): act tabs, contents rows, page preview centre, only the active tab mounted, instant skeleton shell.</td></tr>
+      <tr><td>Rhyme</td><td>Ink families with <strong>margin brackets</strong> in family colour; tap a family to isolate its lines.</td></tr>
+      <tr><td>Flow</td><td><strong>Verse blocks on graph paper</strong> — kept alive, refined. Grid measures, so it earns its place. Pulse travels the margin rule, not a DAW playhead.</td></tr>
+      <tr><td>Chords · Performance</td><td>Subordinate: chord scribbles as a margin strip; <strong>margin pulse + take cards</strong> with kept-stamps. Nothing that looks like a mixer.</td></tr>
+      <tr><td>Board · Binder · Entity</td><td>Index cards with status stamps (<span class="stamp quiet">Draft</span> <span class="stamp">Final</span>); contents leaf; cast/places as a card catalogue.</td></tr>
+      <tr><td>Journal</td><td><strong>Wall calendar with ink tallies</strong> — dot per entry, amber today, stamp for milestones. No gamified flames.</td></tr>
+      <tr><td>Screenplay</td><td>Page grammar literally: mono page option, scene headings as margin stamps, tools never over the page.</td></tr>
+      <tr><td>Reader · Pure Focus</td><td><strong>Kept as Jane approved</strong> — work is underneath: un-forked onto shared tokens. Explicit entry only; camera band preserved.</td></tr>
+      <tr><td>Settings</td><td><strong>Inside front cover.</strong> Ruled rows; <strong>theme cards show a mini page</strong> rendered in that theme — no more paragraphs describing a colour.</td></tr>
+      <tr><td>Help</td><td>The printed manual leaf — absorbs the long explanations evicted from sections.</td></tr>
+      <tr><td>Sync · History</td><td>Keep ledger with state stamps; earlier drafts as filed pages, diff shown as ink.</td></tr>
+      <tr><td>Clipboard · Inbox</td><td>Clippings tray; unfiled cards that FLIP into the binder when stamped.</td></tr>
+      <tr><td>Command palette · Search</td><td>Contents index grouped by act; results as margin-note rows, match inked amber.</td></tr>
+      <tr><td>Presentation</td><td>Prompt-book mode: page large, margin dark, one act to advance.</td></tr>
+      <tr><td>Errors · Onboarding · Empty</td><td>Torn-page notice; three leaves of the pad itself; verse-line motif + one serif line + one act. No mascots.</td></tr>
+    </table>
+    <p class="muted small">ToolsHub families share grammars so ~125 sections stop feeling like 125 inventions: headword entries (words/layers), index cards (genre packs, prompts), prompt book (rehearsal), margin notes pinned to preview lines (story/scene/tension/rhetoric/continuity/depth/knowledge), ruled template (poem forms), margin tallies (goals). No scores, no grades, anywhere. Full per-family spec in the Markdown paper, §7.8.</p>
+  </div>
+</section>
+
+<section id="perf">
+  <aside class="margin"><span class="no">08</span><span class="tag">Performance<br>root causes<br>&amp; budgets</span></aside>
+  <div class="body">
+    <h2>Why opening tools lags</h2>
+    <ul>
+      <li><strong>One 55,298-line file</strong> — ToolsHub's chunk is ~7.2MB of JS, parsed in the tap's critical path.</li>
+      <li><strong>Everything mounts, hidden</strong> — 19 tabs, ~125 sections, paid for on every open.</li>
+      <li><strong>Analysis recomputes on open</strong> — same text analysed many times, no shared cache.</li>
+      <li><strong>Unmount on close</strong> — reopening pays full price. <strong>Blank fallback</strong> — tap, nothing, then everything.</li>
+      <li><strong>No memo discipline, no budget test</strong> — 7.2MB happened gradually and invisibly.</li>
+    </ul>
+    <h3><span class="lab">The fix</span>Mount what was asked for. Cache what was computed.</h3>
+    <p>Binder shell + per-tab dynamic import; <strong>mount active only</strong>, visited-set keep-alive; preload on intent and idle; instant skeleton in the tap's frame; memoised sections with stable props; <strong>shared analysis cache</strong> keyed by document + text hash; virtualised lists; catalogues out of the JS parse path; <strong>perf-budget tests in CI</strong> so it can't creep back.</p>
+    <div class="budget">
+      <div><div class="v">≤50ms</div><div class="k">Shell paint after tap · p95 warm</div></div>
+      <div><div class="v">≤100ms</div><div class="k">Meaningful content</div></div>
+      <div><div class="v">≤150ms</div><div class="k">Interactive</div></div>
+      <div><div class="v">&lt;50ms</div><div class="k">Tab switch · visited</div></div>
+      <div><div class="v">0</div><div class="k">Long tasks &gt;50ms on open</div></div>
+      <div><div class="v">≤60KB</div><div class="k">Binder shell · gz</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="waves">
+  <aside class="margin"><span class="no">09–10</span><span class="tag">Acceptance<br>build waves</span></aside>
+  <div class="body">
+    <h2>Eight waves, file-disjoint lanes</h2>
+    <div class="waves">
+      <div class="wave"><span class="w">W1</span><h4>Foundation</h4><p>Tokens, primitives, motion springs, sheet physics, analysis cache, perf harness + CI budgets.</p></div>
+      <div class="wave"><span class="w">W2</span><h4>ToolsHub spine + split</h4><p>Binder shell, act grouping, per-tab chunks, mount-active, skeleton, preload. Pill wall dies here.</p><p class="apk"><span class="stamp">APK to Jane</span></p></div>
+      <div class="wave"><span class="w">W3</span><h4>Canvas · toolbar · margin</h4><p>Two-zone toolbar, margin rail, tallies, contents leaf, never-clip tests.</p></div>
+      <div class="wave"><span class="w">W4</span><h4>WordLab · rhyme · flow</h4><p>Headline word + stamps, margin brackets, graph-paper flow, margin pulse + take cards.</p><p class="apk"><span class="stamp">APK to Jane</span></p></div>
+      <div class="wave"><span class="w">W5</span><h4>Library · board · binder · journal</h4><p>Shelf spines, stamped index cards, contents leaf, wall calendar, card catalogue.</p></div>
+      <div class="wave"><span class="w">W6</span><h4>Reader · focus · settings · help</h4><p>Un-fork tokens, inside-cover settings, mini-page themes, manual leaf.</p></div>
+      <div class="wave"><span class="w">W7</span><h4>Panels migration</h4><p>Sync ledger, filed history, trays, contents index, inline→class sweep.</p></div>
+      <div class="wave"><span class="w">W8</span><h4>Audit · tests · APK</h4><p>Full acceptance run, a11y pass, perf audit, visual regression, release build.</p><p class="apk"><span class="stamp">APK to Jane</span></p></div>
+    </div>
+    <h3><span class="lab">Acceptance · measurable</span>Done means these pass</h3>
+    <ul>
+      <li>Never-clip sweep green (320–430px × font-scale 1.0/1.3); zero pill navigation.</li>
+      <li>Colour law audited; density targets met; contrast ≥4.5:1; targets ≥48dp.</li>
+      <li>No sheet covers the caret line (scripted); peek is default.</li>
+      <li>§08 budgets met in throttled harness; mount-count test passes.</li>
+      <li>Motion tokens only; reduced motion honoured; camera band + focus regression green.</li>
+      <li>All 19 tabs / ~125 sections reachable; existing suite green; nothing deleted to pass.</li>
+      <li>Screenshot set reads as <em>writer's pad</em> to a stranger. <strong>Jane's verdict is the final gate.</strong></li>
+    </ul>
+    <blockquote>Jane flips the binder to Sound-out; the tab is already there, instantly, because only what he asked for was ever mounted. Nothing clips. Nothing shouts. The chords are a scribble in the margin, where a songwriter would put them.</blockquote>
+  </div>
+</section>
+
+<footer>
+  <div class="verse" aria-hidden="true">
+    <div><span>it ain't a <b class="b1">daw</b></span></div>
+    <div><span>it's a writer's <b class="b0">pad</b></span></div>
+  </div>
+  <p>VersoPad identity overhaul build paper · Companion: <code>docs/BUILD-PAPER-IDENTITY.md</code> (full blueprint) · <code>docs/PLAN-IDENTITY-OVERHAUL.md</code> (revised plan). Original layout, system fonts, no external assets. Standing rules: original code, unbiased by design, all genres and workspaces, readability floor kept, camera/focus no regress, additive, pushes queued for Jane's approval.</p>
+</footer>
+
+</div>
+</body>
+</html>

@@ -8,23 +8,17 @@
 // are searchable (pass decrypted plaintext + unlocked:true for a
 // private piece that is open right now, and rebuild by passing a new
 // array when that changes) and what opening one does. Styling is
-// self-contained inline (design tokens via CSS variables with
-// fallbacks), mirroring CommandPalette, so no shared stylesheet
-// edits are needed.
+// the margin-note grammar in panels.css, mirroring CommandPalette:
+// ruled rows, match inked amber, mono tallies. Focus trap:
+// useDialogFocusTrap below, unchanged.
 //
 // Readability: plain labels everywhere ("Search everything",
 // "Pieces", "Sections"), a visible label on the search box, rows at
 // least 48dp tall, body text >= 14px at line-height >= 1.45, and no
 // truncated text — titles, context, and snippets wrap.
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import "./panels.css";
 import type { DocumentMetadata, DocumentType } from "../contract";
 import { useDialogFocusTrap } from "../creative/panelUi";
 import {
@@ -134,113 +128,6 @@ function updatedLabel(updatedAt: number): string {
   })}`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Styles (inline pattern, mirroring CommandPalette)                   */
-/* ------------------------------------------------------------------ */
-
-const overlayStyle: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  zIndex: 60,
-  background: "var(--vp-color-scrim, rgba(0,0,0,0.55))",
-  display: "flex",
-  alignItems: "flex-start",
-  justifyContent: "center",
-  padding:
-    "max(env(safe-area-inset-top, 0px), min(8dvh, 48px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
-  boxSizing: "border-box",
-};
-
-const panelStyle: CSSProperties = {
-  width: "min(600px, 100%)",
-  marginInline: "auto",
-  maxHeight: "min(calc(var(--app-height, 100dvh) - 32px), 82dvh)",
-  minHeight: 0,
-  display: "flex",
-  flexDirection: "column",
-  background: "var(--vp-color-surface-raised, #1f2129)",
-  color: "var(--vp-color-text, #eceef4)",
-  border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-  borderRadius: "var(--vp-radius-lg, 16px)",
-  boxShadow: "0 18px 50px var(--vp-color-shadow, rgba(0,0,0,0.45))",
-  overflow: "hidden",
-  fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
-};
-
-const mutedText: CSSProperties = {
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  color: "var(--vp-color-muted, #9ba1b1)",
-  overflowWrap: "anywhere",
-};
-
-function chipStyle(selected: boolean): CSSProperties {
-  return {
-    minHeight: 48,
-    padding: "8px 16px",
-    borderRadius: 999,
-    border: selected
-      ? "1px solid var(--vp-color-accent, #e8b34b)"
-      : "1px solid var(--vp-color-border-strong, #3a3e4c)",
-    background: selected
-      ? "var(--vp-color-accent-soft, rgba(232,179,75,0.14))"
-      : "transparent",
-    color: "inherit",
-    fontFamily: "inherit",
-    fontSize: "var(--vp-text-sm, 0.875rem)",
-    lineHeight: 1.45,
-    fontWeight: selected ? 650 : 500,
-    cursor: "pointer",
-  };
-}
-
-const smallButtonStyle: CSSProperties = {
-  minHeight: 48,
-  padding: "8px 14px",
-  borderRadius: "var(--vp-radius-md, 10px)",
-  border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-  background: "transparent",
-  color: "inherit",
-  fontFamily: "inherit",
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  fontWeight: 550,
-  cursor: "pointer",
-  flexShrink: 0,
-};
-
-function rowStyle(active: boolean): CSSProperties {
-  return {
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-    minHeight: 48,
-    boxSizing: "border-box",
-    gap: 2,
-    width: "100%",
-    textAlign: "left",
-    padding: "10px 16px",
-    border: "none",
-    borderLeft: active
-      ? "3px solid var(--vp-color-accent, #e8b34b)"
-      : "3px solid transparent",
-    background: active
-      ? "var(--vp-color-accent-soft, rgba(232,179,75,0.14))"
-      : "transparent",
-    color: "inherit",
-    fontFamily: "inherit",
-    cursor: "pointer",
-  };
-}
-
-const badgeStyle: CSSProperties = {
-  fontSize: "var(--vp-text-sm, 0.875rem)",
-  lineHeight: 1.45,
-  fontWeight: 600,
-  color: "var(--vp-color-accent-strong, #f2c66d)",
-  overflowWrap: "anywhere",
-};
-
 /** Snippet text with the matched words marked, ranges from the index. */
 function HighlightedSnippet({ snippet }: { snippet: GlobalSearchSnippet }) {
   const parts: ReactNode[] = [];
@@ -248,16 +135,7 @@ function HighlightedSnippet({ snippet }: { snippet: GlobalSearchSnippet }) {
   snippet.highlights.forEach((range, index) => {
     if (range.start > cursor) parts.push(snippet.text.slice(cursor, range.start));
     parts.push(
-      <mark
-        key={index}
-        style={{
-          background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-          color: "inherit",
-          fontWeight: 700,
-          borderRadius: 3,
-          padding: "0 1px",
-        }}
-      >
+      <mark key={index} className="vp-pad-dialog__mark">
         {snippet.text.slice(range.start, range.end)}
       </mark>,
     );
@@ -442,86 +320,41 @@ export function GlobalSearchPanel({
 
   return (
     <div
-      style={overlayStyle}
+      className="vp-pad-overlay"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <style>{`@keyframes vp-global-search-in{from{transform:translateY(10px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-global-search{animation:none!important}}html[data-vp-motion="reduced"] .vp-global-search{animation:none!important}`}</style>
       <div
         ref={panelRef}
-        className="vp-global-search"
-        style={{
-          ...panelStyle,
-          animation: "vp-global-search-in var(--vp-motion-med, 220ms ease)",
-        }}
+        className="vp-pad-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Search everything"
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "flex-start",
-            gap: 12,
-            padding: "14px 16px 2px",
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: "var(--vp-text-lg, 1.1875rem)",
-                lineHeight: 1.3,
-                fontWeight: 650,
-                overflowWrap: "anywhere",
-              }}
-            >
-              Search everything
-            </div>
-            <div style={mutedText}>
+        <div className="vp-pad-dialog__header">
+          <div className="vp-pad__header-text">
+            <div className="vp-pad-dialog__title">Search everything</div>
+            <div className="vp-pad-dialog__subtitle">
               Find a line, title, or tag across all your pieces, then tap a
               result to open it.
             </div>
           </div>
-          <button type="button" style={smallButtonStyle} onClick={onClose}>
+          <button type="button" className="vp-pad__btn" onClick={onClose}>
             Close
           </button>
         </div>
 
-        <div style={{ padding: "10px 16px 0", flexShrink: 0 }}>
-          <label
-            htmlFor="vp-global-search-input"
-            style={{
-              display: "block",
-              fontSize: "var(--vp-text-sm, 0.875rem)",
-              lineHeight: 1.45,
-              fontWeight: 600,
-              marginBottom: 6,
-            }}
-          >
+        <div className="vp-pad-dialog__search">
+          <label htmlFor="vp-global-search-input" className="vp-pad__label">
             Words to find
           </label>
-          <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
+          <div className="vp-pad-dialog__search-row">
             <input
               id="vp-global-search-input"
               ref={inputRef}
-              style={{
-                flex: "1 1 auto",
-                minWidth: 0,
-                boxSizing: "border-box",
-                padding: "12px 14px",
-                minHeight: 52,
-                fontSize: "var(--vp-text-base, 1rem)",
-                lineHeight: 1.45,
-                fontFamily: "inherit",
-                background: "var(--vp-color-surface, #17181d)",
-                color: "inherit",
-                border: "1px solid var(--vp-color-border-strong, #3a3e4c)",
-                borderRadius: "var(--vp-radius-md, 10px)",
-                outline: "none",
-              }}
+              className="vp-pad-dialog__input"
               value={query}
               placeholder="Type words from the piece…"
               role="combobox"
@@ -539,25 +372,19 @@ export function GlobalSearchPanel({
               onKeyDown={onInputKeyDown}
             />
             {hasQuery ? (
-              <button type="button" style={smallButtonStyle} onClick={clearSearch}>
+              <button type="button" className="vp-pad__btn" onClick={clearSearch}>
                 Clear
               </button>
             ) : null}
           </div>
-          <div style={{ ...mutedText, marginTop: 6 }}>
+          <div className="vp-pad-dialog__explain">
             Every word must match. Put words in “quotes” to find that exact
             phrase.
           </div>
         </div>
 
         <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 8,
-            padding: "12px 16px 0",
-            flexShrink: 0,
-          }}
+          className="vp-pad-dialog__filters"
           role="group"
           aria-label="Show results from"
         >
@@ -565,7 +392,7 @@ export function GlobalSearchPanel({
             <button
               key={filter.value}
               type="button"
-              style={chipStyle(kindFilter === filter.value)}
+              className="vp-pad__chip"
               aria-pressed={kindFilter === filter.value}
               onClick={() => {
                 setKindFilter(filter.value);
@@ -579,19 +406,13 @@ export function GlobalSearchPanel({
 
         {docTypesPresent.length > 1 ? (
           <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 8,
-              padding: "8px 16px 0",
-              flexShrink: 0,
-            }}
+            className="vp-pad-dialog__filters vp-pad-dialog__filters--tight"
             role="group"
             aria-label="Only search these kinds of pieces"
           >
             <button
               type="button"
-              style={chipStyle(docTypeFilter === "all")}
+              className="vp-pad__chip"
               aria-pressed={docTypeFilter === "all"}
               onClick={() => {
                 setDocTypeFilter("all");
@@ -604,7 +425,7 @@ export function GlobalSearchPanel({
               <button
                 key={docType}
                 type="button"
-                style={chipStyle(docTypeFilter === docType)}
+                className="vp-pad__chip"
                 aria-pressed={docTypeFilter === docType}
                 onClick={() => {
                   setDocTypeFilter(docType);
@@ -618,7 +439,7 @@ export function GlobalSearchPanel({
         ) : null}
 
         <div
-          style={{ ...mutedText, padding: "12px 16px 0", flexShrink: 0 }}
+          className="vp-pad-dialog__status"
           role="status"
           aria-live="polite"
         >
@@ -634,37 +455,16 @@ export function GlobalSearchPanel({
           id="vp-global-search-list"
           role="listbox"
           aria-label="Search results"
-          style={{
-            overflowY: "auto",
-            overscrollBehavior: "contain",
-            WebkitOverflowScrolling: "touch",
-            minHeight: 0,
-            padding: "6px 0 8px",
-          }}
+          className="vp-pad-dialog__list"
         >
           {!hasQuery ? (
-            <div
-              style={{
-                padding: "16px",
-                fontSize: "var(--vp-text-base, 1rem)",
-                lineHeight: 1.5,
-                color: "var(--vp-color-muted, #9ba1b1)",
-                overflowWrap: "anywhere",
-              }}
-            >
+            <div className="vp-pad-dialog__empty">
               Start typing above. Titles, tags, section names, and the words
               inside each piece are all searched.
             </div>
           ) : results.length === 0 ? (
-            <div style={{ padding: "16px" }}>
-              <div
-                style={{
-                  fontSize: "var(--vp-text-base, 1rem)",
-                  lineHeight: 1.5,
-                  color: "var(--vp-color-muted, #9ba1b1)",
-                  overflowWrap: "anywhere",
-                }}
-              >
+            <div className="vp-pad-dialog__empty">
+              <div>
                 Nothing matches “{query.trim()}”
                 {filtersActive ? " with these filters on" : ""}. Try fewer
                 words, or check the spelling.
@@ -672,7 +472,7 @@ export function GlobalSearchPanel({
               {filtersActive ? (
                 <button
                   type="button"
-                  style={{ ...smallButtonStyle, marginTop: 12 }}
+                  className="vp-pad__btn vp-pad-dialog__empty-action"
                   onClick={resetFilters}
                 >
                   Show everything again
@@ -705,65 +505,33 @@ export function GlobalSearchPanel({
                   ]
                     .filter(Boolean)
                     .join(". ")}
-                  style={rowStyle(active)}
+                  className={`vp-pad-dialog__row${active ? " vp-pad-dialog__row--active" : ""}`}
                   onMouseEnter={() => setActiveIndex(resultIndex)}
                   onClick={() => openResult(result)}
                 >
-                  <span
-                    style={{
-                      display: "flex",
-                      alignItems: "baseline",
-                      flexWrap: "wrap",
-                      gap: "2px 12px",
-                    }}
-                  >
-                    <span
-                      style={{
-                        flex: "1 1 180px",
-                        minWidth: 0,
-                        overflowWrap: "anywhere",
-                        fontSize: "var(--vp-text-base, 1rem)",
-                        lineHeight: 1.45,
-                        fontWeight: 600,
-                      }}
-                    >
+                  <span className="vp-pad-dialog__row-main">
+                    <span className="vp-pad-dialog__row-name vp-pad-dialog__row-name--strong">
                       {result.title}
                     </span>
-                    <span style={badgeStyle}>{kindLabel}</span>
+                    <span className="vp-pad__stamp vp-pad__stamp--accent">{kindLabel}</span>
                     {result.isPrivate ? (
-                      <span style={badgeStyle}>Private, unlocked</span>
+                      <span className="vp-pad__stamp vp-pad__stamp--accent">Private, unlocked</span>
                     ) : null}
                   </span>
-                  <span style={mutedText}>{result.contextLabel}</span>
+                  <span className="vp-pad-dialog__explain">{result.contextLabel}</span>
                   {result.snippet ? (
-                    <span
-                      style={{
-                        fontSize: "var(--vp-text-sm, 0.875rem)",
-                        lineHeight: 1.5,
-                        overflowWrap: "anywhere",
-                      }}
-                    >
+                    <span className="vp-pad-dialog__snippet">
                       <HighlightedSnippet snippet={result.snippet} />
                     </span>
                   ) : null}
-                  {metaLine ? <span style={mutedText}>{metaLine}</span> : null}
+                  {metaLine ? <span className="vp-pad-dialog__hint">{metaLine}</span> : null}
                 </button>
               );
             })
           )}
         </div>
 
-        <div
-          style={{
-            padding: "8px 16px",
-            borderTop: "1px solid var(--vp-color-border, #2b2e38)",
-            ...mutedText,
-            display: "flex",
-            flexWrap: "wrap",
-            flexShrink: 0,
-            gap: "4px 14px",
-          }}
-        >
+        <div className="vp-pad-dialog__footer">
           <span>Arrow keys: move</span>
           <span>Enter: open</span>
           <span>Esc: close</span>

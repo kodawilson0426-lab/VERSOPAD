@@ -21,7 +21,10 @@
  *   readOnly?       Hide move/rename/tag editing (filtering still works).
  *   now?            Clock for "3h ago" labels (tests/determinism).
  *
- * Styling: inline styles over design tokens, same as BoardView. No assets.
+ * Identity (lane 5): the binder as contents leaf — folder tabs, ruled
+ * document rows with the library spine mirror (kind in vertical type),
+ * Private stamp, goal tally, mono counts. Classes in
+ * src/screens/library.css, imported here; targets >=48dp, text >=12px.
  */
 
 import { useMemo, useRef, useState } from "react";
@@ -36,6 +39,7 @@ import {
 } from "../board/panels";
 import type { BinderViewState } from "../board/panels";
 import { useDialogFocusTrap } from "../creative/panelUi";
+import "../screens/library.css";
 
 export interface BinderPanelProps {
   documents: readonly BinderDocument[];
@@ -53,98 +57,15 @@ export interface BinderPanelProps {
   onRequestClose?: () => void;
 }
 
-const c = {
-  surface: "var(--vp-color-surface, #17181d)",
-  raised: "var(--vp-color-surface-raised, #1f2129)",
-  border: "var(--vp-color-border, #2b2e38)",
-  text: "var(--vp-color-text, #eceef4)",
-  muted: "var(--vp-color-muted, #9ba1b1)",
-  accent: "var(--vp-color-accent, #e8b34b)",
-  accentSoft: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-  danger: "var(--vp-color-danger, #f0716b)",
-};
-
-const styles: Record<string, CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", gap: 12, color: c.text },
-  header: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
-  title: { fontWeight: 700, fontSize: "1rem" },
-  muted: { color: c.muted, fontSize: "0.8rem" },
-  searchRow: { display: "flex", gap: 6 },
-  input: {
-    flex: 1, minHeight: 44, borderRadius: 10, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "8px 12px", fontSize: "1rem",
-    minWidth: 0,
-  },
-  smallInput: {
-    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem",
-    flex: 1, minWidth: 0,
-  },
-  select: {
-    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "6px 8px", fontSize: "1rem", maxWidth: "100%",
-  },
-  chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
-  chip: {
-    minHeight: 44, borderRadius: 999, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "4px 12px",
-    fontSize: "0.82rem", cursor: "pointer",
-  },
-  chipActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
-  sectionLabel: {
-    fontSize: "0.72rem", color: c.muted, textTransform: "uppercase",
-    letterSpacing: "0.06em", marginBottom: 4,
-  },
-  treeRow: { display: "flex", alignItems: "center", gap: 4 },
-  treeBtn: {
-    flex: 1, textAlign: "left", minHeight: 44, borderRadius: 8,
-    border: "1px solid transparent", background: "transparent", color: c.text,
-    padding: "6px 10px", fontSize: "0.9rem", cursor: "pointer",
-    display: "flex", justifyContent: "space-between", gap: 8, minWidth: 0,
-  },
-  treeBtnActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
-  iconBtn: {
-    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.muted, fontSize: "0.85rem", cursor: "pointer",
-    flexShrink: 0,
-  },
-  groupLabel: {
-    fontSize: "0.78rem", fontWeight: 700, color: c.muted,
-    textTransform: "uppercase", letterSpacing: "0.05em", margin: "10px 0 6px",
-  },
-  row: {
-    background: c.surface, border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-md, 12px)", padding: "10px 12px 10px 16px",
-    display: "flex", flexDirection: "column", gap: 5, marginBottom: 8,
-  },
-  rowHead: { display: "flex", alignItems: "baseline", gap: 7, minWidth: 0 },
-  typeIcon: {
-    fontSize: "0.68rem", fontWeight: 700, background: c.raised,
-    border: `1px solid ${c.border}`, borderRadius: 6, padding: "1px 5px",
-    color: c.muted, flexShrink: 0,
-  },
-  docTitle: {
-    fontWeight: 600, fontSize: "0.95rem", overflowWrap: "anywhere",
-    background: "none", border: "none", color: c.text, padding: 0,
-    textAlign: "left", cursor: "pointer", flex: 1, minWidth: 0,
-  },
-  badge: {
-    fontSize: "0.68rem", background: c.raised, color: c.muted,
-    border: `1px solid ${c.border}`, borderRadius: 999, padding: "1px 7px",
-    flexShrink: 0,
-  },
-  meta: { fontSize: "0.78rem", color: c.muted, display: "flex", gap: 8, flexWrap: "wrap" },
-  goalTrack: { height: 5, borderRadius: 999, background: c.raised, overflow: "hidden" },
-  goalFill: { height: "100%", width: "100%", background: c.accent, borderRadius: 999 },
-  actionRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
-  actionBtn: {
-    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "4px 12px",
-    fontSize: "0.82rem", cursor: "pointer",
-  },
-  primaryBtn: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
-  empty: { color: c.muted, fontSize: "0.9rem", padding: "16px 4px" },
-  error: { color: c.danger, fontSize: "0.82rem" },
+/* Doc-type spine hues, mirroring DOC_TYPE_SPINE in libraryWiring
+ * (kept local so the binder chunk never pulls the library wiring). */
+const DOC_TYPE_SPINE: Record<string, string> = {
+  song: "var(--vp-section-verse, #e8b34b)",
+  novel: "var(--vp-section-bridge, #7bb8e8)",
+  poem: "var(--vp-section-chorus, #e88bb0)",
+  screenplay: "var(--vp-section-outro, #b49ae0)",
+  journal: "var(--vp-section-notes, #9ba1b1)",
+  general: "var(--vp-section-adlibs, #e89a5b)",
 };
 
 // groupKey scopes the open editor to one row (tag grouping repeats docs).
@@ -260,47 +181,47 @@ export function BinderPanel(props: BinderPanelProps) {
   };
 
   if (view.totalCount === 0) {
-    return <div ref={trapRootRef} className="vp-anim-panel-in" style={styles.empty}>No documents yet — create one to start the binder.</div>;
+    return <div ref={trapRootRef} className="vp-anim-panel-in vp-l5-empty">No documents yet — create one to start the binder.</div>;
   }
 
   return (
-    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in" style={styles.root}>
-      <div style={styles.header}>
-        <span style={styles.title}>Binder</span>
-        <span style={styles.muted}>
+    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in vp-l5-binder">
+      <div className="vp-l5-binder__header">
+        <span className="vp-l5-binder__title">Binder</span>
+        <span className="vp-l5-binder__muted">
           {view.filterActive
             ? `${view.filteredCount} of ${view.totalCount} documents`
             : `${view.totalCount} document${view.totalCount === 1 ? "" : "s"}`}
         </span>
         {goalSummary.combined && (
-          <span style={styles.muted}>
+          <span className="vp-l5-binder__muted">
             Goals: {goalSummary.combined.label} ({goalSummary.goalsReached}/
             {goalSummary.documentsWithGoals} reached)
           </span>
         )}
       </div>
 
-      <div style={styles.searchRow}>
+      <div className="vp-l5-binder__search">
         <input
-          style={styles.input} type="search" value={query}
+          className="vp-l5-input" type="search" value={query}
           placeholder="Search title, folder, tag, type…"
           aria-label="Search documents"
           onChange={(e) => setQuery(e.target.value)}
         />
         {query && (
-          <button type="button" style={styles.iconBtn} aria-label="Clear search"
+          <button type="button" className="vp-l5-icon-btn" aria-label="Clear search"
             onClick={() => setQuery("")}>×</button>
         )}
       </div>
 
       {view.docTypes.length > 1 && (
-        <div style={styles.chipRow} role="group" aria-label="Filter by document type">
+        <div className="vp-l5-chip-row" role="group" aria-label="Filter by document type">
           <button type="button" aria-pressed={!docType}
-            style={{ ...styles.chip, ...(!docType ? styles.chipActive : {}) }}
+            className="vp-l5-chip"
             onClick={() => setDocType(undefined)}>All types</button>
           {view.docTypes.map((t) => (
             <button key={t.docType} type="button" aria-pressed={docType === t.docType}
-              style={{ ...styles.chip, ...(docType === t.docType ? styles.chipActive : {}) }}
+              className="vp-l5-chip"
               onClick={() => setDocType(docType === t.docType ? undefined : t.docType)}>
               {`${t.iconText} ${t.label} · ${t.count}`}
             </button>
@@ -309,45 +230,45 @@ export function BinderPanel(props: BinderPanelProps) {
       )}
 
       <div>
-        <div style={styles.sectionLabel}>Folders</div>
-        <div style={styles.treeRow}>
+        <div className="vp-l5-section-label">Folders</div>
+        <div className="vp-l5-tree-row">
           <button type="button" aria-pressed={folder === undefined}
-            style={{ ...styles.treeBtn, ...(folder === undefined ? styles.treeBtnActive : {}) }}
+            className="vp-l5-folder-tab"
             onClick={() => setFolder(undefined)}>
-            <span>All documents</span><span style={styles.muted}>{view.totalCount}</span>
+            <span>All documents</span><span className="vp-l5-binder__muted">{view.totalCount}</span>
           </button>
         </div>
         {visibleTree.map((node) => (
-          <div key={node.path} style={{ ...styles.treeRow, paddingLeft: node.depth * 18 }}>
+          <div key={node.path} className="vp-l5-tree-row" style={{ paddingLeft: node.depth * 18 }}>
             {node.children.length > 0 ? (
-              <button type="button" style={styles.iconBtn}
+              <button type="button" className="vp-l5-icon-btn"
                 aria-label={`${collapsed.has(node.path) ? "Expand" : "Collapse"} folder ${node.path}`}
                 aria-expanded={!collapsed.has(node.path)}
                 onClick={() => toggleCollapsed(node.path)}>
                 {collapsed.has(node.path) ? "›" : "⌄"}
               </button>
-            ) : <span style={{ width: 44, flexShrink: 0 }} aria-hidden />}
+            ) : <span className="vp-l5-tree-spacer" aria-hidden />}
             {renamingFolder?.path === node.path ? (
               <>
-                <input style={styles.smallInput} value={renamingFolder.draft}
+                <input className="vp-l5-input" value={renamingFolder.draft}
                   aria-label={`New name for folder ${node.path}`} autoFocus
                   onChange={(e) => setRenamingFolder({ path: node.path, draft: e.target.value })}
                   onKeyDown={(e) => { if (e.key === "Enter") applyRenameFolder(); }} />
-                <button type="button" style={{ ...styles.actionBtn, ...styles.primaryBtn }}
+                <button type="button" className="vp-l5-btn vp-j4-btn--primary"
                   onClick={applyRenameFolder}>Rename</button>
-                <button type="button" style={styles.actionBtn}
+                <button type="button" className="vp-l5-btn"
                   onClick={() => setRenamingFolder(null)}>Cancel</button>
               </>
             ) : (
               <>
                 <button type="button" aria-pressed={folder === node.path}
-                  style={{ ...styles.treeBtn, ...(folder === node.path ? styles.treeBtnActive : {}) }}
+                  className="vp-l5-folder-tab"
                   onClick={() => setFolder(folder === node.path ? undefined : node.path)}>
                   <span style={{ overflowWrap: "anywhere" }}>{node.name}</span>
-                  <span style={styles.muted}>{node.subtreeCount}</span>
+                  <span className="vp-l5-binder__muted">{node.subtreeCount}</span>
                 </button>
                 {canEdit && onRenameFolder && (
-                  <button type="button" style={styles.iconBtn}
+                  <button type="button" className="vp-l5-icon-btn"
                     aria-label={`Rename folder ${node.path}`}
                     onClick={() => { setRenamingFolder({ path: node.path, draft: node.path }); setActionError(null); }}>
                     ✎
@@ -357,29 +278,29 @@ export function BinderPanel(props: BinderPanelProps) {
             )}
           </div>
         ))}
-        <div style={styles.treeRow}>
-          <span style={{ width: 44, flexShrink: 0 }} aria-hidden />
+        <div className="vp-l5-tree-row">
+          <span className="vp-l5-tree-spacer" aria-hidden />
           <button type="button" aria-pressed={folder === null}
-            style={{ ...styles.treeBtn, ...(folder === null ? styles.treeBtnActive : {}) }}
+            className="vp-l5-folder-tab"
             onClick={() => setFolder(folder === null ? undefined : null)}>
-            <span>Unfiled</span><span style={styles.muted}>{view.unfiledCount}</span>
+            <span>Unfiled</span><span className="vp-l5-binder__muted">{view.unfiledCount}</span>
           </button>
         </div>
       </div>
 
       {view.tags.length > 0 && (
         <div>
-          <div style={styles.sectionLabel}>Tags{tags.length > 1 ? " (all must match)" : ""}</div>
-          <div style={styles.chipRow}>
+          <div className="vp-l5-section-label">Tags{tags.length > 1 ? " (all must match)" : ""}</div>
+          <div className="vp-l5-chip-row">
             {view.tags.map(({ name, count }) => (
-              <span key={name} style={{ display: "inline-flex", gap: 2, alignItems: "center" }}>
+              <span key={name} className="vp-l5-chip-row">
                 <button type="button" aria-pressed={tags.includes(name)}
-                  style={{ ...styles.chip, ...(tags.includes(name) ? styles.chipActive : {}) }}
+                  className="vp-l5-chip"
                   onClick={() => setTags((prev) => toggleTagSelection(prev, name))}>
                   {`#${name} · ${count}`}
                 </button>
                 {canEdit && onRenameTag && renamingTag?.tag !== name && (
-                  <button type="button" className="vp-pressable" style={{ ...styles.iconBtn, minWidth: 44, minHeight: 44 }}
+                  <button type="button" className="vp-pressable vp-l5-icon-btn"
                     aria-label={`Rename tag ${name}`}
                     onClick={() => { setRenamingTag({ tag: name, draft: name }); setActionError(null); }}>
                     ✎
@@ -389,23 +310,23 @@ export function BinderPanel(props: BinderPanelProps) {
             ))}
           </div>
           {renamingTag && (
-            <div style={{ ...styles.actionRow, marginTop: 8 }}>
-              <input style={styles.smallInput} value={renamingTag.draft} autoFocus
+            <div className="vp-l5-action-row">
+              <input className="vp-l5-input" value={renamingTag.draft} autoFocus
                 aria-label={`New name for tag ${renamingTag.tag}`}
                 onChange={(e) => setRenamingTag({ tag: renamingTag.tag, draft: e.target.value })}
                 onKeyDown={(e) => { if (e.key === "Enter") applyRenameTag(); }} />
-              <button type="button" style={{ ...styles.actionBtn, ...styles.primaryBtn }}
+              <button type="button" className="vp-l5-btn vp-j4-btn--primary"
                 onClick={applyRenameTag}>Rename tag</button>
-              <button type="button" style={styles.actionBtn}
+              <button type="button" className="vp-l5-btn"
                 onClick={() => setRenamingTag(null)}>Cancel</button>
             </div>
           )}
         </div>
       )}
 
-      <div style={styles.actionRow}>
-        <label style={styles.muted}>Group
-          <select style={{ ...styles.select, marginLeft: 6 }} value={groupBy}
+      <div className="vp-l5-binder__controls">
+        <label>Group
+          <select className="vp-l5-select" value={groupBy}
             aria-label="Group documents by"
             onChange={(e) => setGroupBy(e.target.value as BinderGroupBy)}>
             <option value="folder">Folder</option>
@@ -414,8 +335,8 @@ export function BinderPanel(props: BinderPanelProps) {
             <option value="none">None</option>
           </select>
         </label>
-        <label style={styles.muted}>Sort
-          <select style={{ ...styles.select, marginLeft: 6 }} value={sort}
+        <label>Sort
+          <select className="vp-l5-select" value={sort}
             aria-label="Sort documents"
             onChange={(e) => setSort(e.target.value as BinderSort)}>
             <option value="updatedDesc">Recently edited</option>
@@ -425,25 +346,25 @@ export function BinderPanel(props: BinderPanelProps) {
           </select>
         </label>
         {view.filterActive && (
-          <button type="button" style={styles.actionBtn} onClick={clearFilters}>
+          <button type="button" className="vp-l5-btn" onClick={clearFilters}>
             Clear filters
           </button>
         )}
       </div>
 
-      {actionError && <div style={styles.error} role="alert">{actionError}</div>}
+      {actionError && <div className="vp-l5-error" role="alert">{actionError}</div>}
 
       {view.filteredCount === 0 ? (
-        <div style={styles.empty}>
+        <div className="vp-l5-empty">
           No documents match these filters.{" "}
-          <button type="button" style={styles.actionBtn} onClick={clearFilters}>
+          <button type="button" className="vp-l5-btn" onClick={clearFilters}>
             Clear filters
           </button>
         </div>
       ) : view.groups.map((group, groupIndex) => (
         <div key={group.key}>
           {groupBy !== "none" && (
-            <div style={styles.groupLabel}>{`${group.label} · ${group.documents.length}`}</div>
+            <div className="vp-l5-group-label">{`${group.label} · ${group.documents.length}`}</div>
           )}
           {group.documents.map((doc, docIndex) => {
             const defaults = docTypeDefaults(doc.docType);
@@ -452,20 +373,25 @@ export function BinderPanel(props: BinderPanelProps) {
               ? rowAction.kind : null;
             return (
               <article key={`${group.key}:${doc.id}`}
-                className="vp-identity-card vp-anim-card-in" style={{
-                ...styles.row,
-                outline: selectedId === doc.id ? `2px solid ${c.accent}` : "none",
+                className="vp-anim-card-in vp-l5-binder-row" style={{
+                outline: selectedId === doc.id
+                  ? "2px solid var(--vp-color-accent, #e8b34b)" : "none",
                 outlineOffset: -2,
                 "--vp-i": groupIndex + docIndex,
+                "--vp-spine": DOC_TYPE_SPINE[String(doc.docType)] ??
+                  "var(--vp-section-notes, #9ba1b1)",
               } as CSSProperties}>
-                <div style={styles.rowHead}>
-                  <span style={styles.typeIcon} aria-hidden>{defaults.iconText}</span>
-                  <button type="button" style={styles.docTitle}
+                <span className="vp-l5-spine-band" aria-hidden>
+                  <span className="vp-g6-type-mark">{doc.docType === "screenplay" ? "Script" : defaults.label}</span>
+                </span>
+                <div className="vp-l5-binder-row__main">
+                <div className="vp-l5-binder-row__head">
+                  <button type="button" className="vp-l5-binder-row__title"
                     aria-label={`Open ${doc.title}`}
                     onClick={() => onOpen?.(doc.id)}>{doc.title}</button>
-                  {doc.isPrivate && <span style={styles.badge}>Private</span>}
+                  {doc.isPrivate && <span className="vp-l5-stamp">Private</span>}
                 </div>
-                <div style={styles.meta}>
+                <div className="vp-l5-tally">
                   <span>{defaults.label}</span>
                   <span>{doc.wordCount.toLocaleString("en-US")} words</span>
                   <span>{`Edited ${formatUpdatedAt(doc.updatedAt, now)}`}</span>
@@ -473,18 +399,17 @@ export function BinderPanel(props: BinderPanelProps) {
                 </div>
                 {progress && (
                   <div aria-label={`Word goal: ${progress.label}`}>
-                    <div style={styles.goalTrack}>
-                      <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
+                    <div className="vp-l5-goal-track">
+                      <div className="vp-goal-fill vp-l5-goal-fill" style={{ transform: `scaleX(${progress.percent / 100})` }} />
                     </div>
-                    <div style={styles.muted}>{progress.label}</div>
+                    <div className="vp-l5-binder__muted">{progress.label}</div>
                   </div>
                 )}
                 {doc.tags.length > 0 && (
-                  <div style={styles.chipRow}>
+                  <div className="vp-l5-chip-row">
                     {doc.tags.map((tag) => (
                       <button key={tag} type="button" aria-pressed={tags.includes(tag)}
-                        className="vp-pressable" style={{ ...styles.chip, minHeight: 44, fontSize: "0.82rem",
-                          ...(tags.includes(tag) ? styles.chipActive : {}) }}
+                        className="vp-pressable vp-l5-chip"
                         onClick={() => setTags((prev) => toggleTagSelection(prev, tag))}>
                         {`#${tag}`}
                       </button>
@@ -492,14 +417,14 @@ export function BinderPanel(props: BinderPanelProps) {
                   </div>
                 )}
                 {canEdit && (onMoveToFolder || onSetTags) && action === null && (
-                  <div style={styles.actionRow}>
+                  <div className="vp-l5-action-row">
                     {onMoveToFolder && (
-                      <button type="button" style={styles.actionBtn}
+                      <button type="button" className="vp-l5-btn"
                         aria-label={`Move ${doc.title} to a folder`}
                         onClick={() => openMove(doc.id, doc.folder, group.key)}>Move…</button>
                     )}
                     {onSetTags && (
-                      <button type="button" style={styles.actionBtn}
+                      <button type="button" className="vp-l5-btn"
                         aria-label={`Edit tags for ${doc.title}`}
                         onClick={() => {
                           setRowAction({ id: doc.id, kind: "tags", groupKey: group.key });
@@ -509,8 +434,8 @@ export function BinderPanel(props: BinderPanelProps) {
                   </div>
                 )}
                 {action === "move" && (
-                  <div style={styles.actionRow}>
-                    <select style={styles.select} value={moveChoice}
+                  <div className="vp-l5-action-row">
+                    <select className="vp-l5-select" value={moveChoice}
                       aria-label={`Folder for ${doc.title}`}
                       onChange={(e) => setMoveChoice(e.target.value)}>
                       <option value="__unfiled__">Unfiled</option>
@@ -520,28 +445,29 @@ export function BinderPanel(props: BinderPanelProps) {
                       <option value="__new__">New folder…</option>
                     </select>
                     {moveChoice === "__new__" && (
-                      <input style={styles.smallInput} value={newFolder} autoFocus
+                      <input className="vp-l5-input" value={newFolder} autoFocus
                         placeholder="Albums/2027" aria-label="New folder name"
                         onChange={(e) => setNewFolder(e.target.value)} />
                     )}
-                    <button type="button" style={{ ...styles.actionBtn, ...styles.primaryBtn }}
+                    <button type="button" className="vp-l5-btn vp-j4-btn--primary"
                       onClick={() => applyMove(doc.id)}>Move</button>
-                    <button type="button" style={styles.actionBtn}
+                    <button type="button" className="vp-l5-btn"
                       onClick={() => setRowAction(null)}>Cancel</button>
                   </div>
                 )}
                 {action === "tags" && (
-                  <div style={styles.actionRow}>
-                    <input style={styles.smallInput} value={tagsDraft} autoFocus
+                  <div className="vp-l5-action-row">
+                    <input className="vp-l5-input" value={tagsDraft} autoFocus
                       placeholder="dark, trap, draft" aria-label={`Tags for ${doc.title}`}
                       onChange={(e) => setTagsDraft(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") applyTags(doc.id); }} />
-                    <button type="button" style={{ ...styles.actionBtn, ...styles.primaryBtn }}
+                    <button type="button" className="vp-l5-btn vp-j4-btn--primary"
                       onClick={() => applyTags(doc.id)}>Save tags</button>
-                    <button type="button" style={styles.actionBtn}
+                    <button type="button" className="vp-l5-btn"
                       onClick={() => setRowAction(null)}>Cancel</button>
                   </div>
                 )}
+                </div>
               </article>
             );
           })}
