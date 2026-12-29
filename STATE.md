@@ -1,8 +1,87 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
-Updated: 2026-12-28 ~16:40 EST (0.7.0 built = 18:00 Jane test APK;
-0.4.0–0.7.0 pushes QUEUED for Jane approval; all buildable scope
-done, remaining items Jane-gated).
+Updated: 2026-12-28 ~19:15 EST (1.2.0 final checkpoint built; pushes
+QUEUED for Jane approval; Jane device verdict pending).
+
+## 1.2.0 final checkpoint (~19:15 EST, push queued)
+- releases/VersoPad-1.2.0-debug.apk 13,358,301 B sha256
+  5fa3afaff204b6760fdf941caf3d3c80943a396e91d7fdf6cd60084987fb7d6c
+  versionCode 12, verify-apk 8/8, vitest 1195/1195, tsc clean.
+- R8 unsigned release smoke RE-RUN at 1.2.0: BUILD SUCCESSFUL,
+  7,671,623 B, genuinely unsigned. Caught+fixed invalid lint-fatal
+  device_external backup domain from I3.
+- Wave 5: error boundary, WordNet memory (64MB heap OOM->completes),
+  canvas compile incl private-unlocked, compile reorder, docs QA.
+  docs/TEST-NOTES-FINAL.md is Jane script.
+- Queued pushes: 0.8.0 458db39, 0.9.0 66eea65, 1.0.0 9cca074,
+  1.1.0 28efb11, 1.2.0 (this commit). GitHub head 0357de7.
+- Jane gates: device verdict, push approvals, cloud registration,
+  Firebase Blaze decision, keystore secure entry, privacy URL/price,
+  repo private confirmation.
+
+## 1.1.0 checkpoint (~19:05 EST, push queued)
+- releases/VersoPad-1.1.0-debug.apk 13,351,868 B sha256
+  e56e81c830481308a3b06ef43e5f5d6717e41a91317e7983f30c939f5888136d
+  versionCode 11, verify-apk 8/8, vitest 1164/1164, tsc clean.
+- Wave 4: screenplay MORE/CONT'D pagination + acts/title page,
+  manuscript/songbook/screenplay compile export + sheet wiring,
+  journal stats/prompts/streak correctness + word diff + inbox
+  convert-to-section, cold-start initial JS -42%. Lane notes
+  docs/lanes/K1..K4, I5.
+- Remaining: Jane device verdict, push approvals, cloud
+  registration, keystore, Firebase Blaze decision, privacy
+  URL/price. Checkpoints 20:28/22:00.
+
+## 1.0.0 checkpoint (~18:55 EST, push queued)
+- releases/VersoPad-1.0.0-debug.apk 13,335,828 B sha256
+  4e15c1a5518726dc2ba79cff431bd26d6e864ff92847d2de1fadc131fa63c8cc
+  versionCode 10, verify-apk 8/8, vitest 1083/1083, tsc clean,
+  C++ host 97/97, Python reference 22/22.
+- Wave 3: native rhyme tail-strength ordering, focus-trap
+  adoption + editor token hues, encrypted private beats +
+  dictionary-wide internal rhyme (cmudict web asset via build
+  plugin, no drift copy), library bulk select/duplicate/sort/pin.
+  Lane notes docs/lanes/J1..J4, I4.
+- Remaining: Jane device verdict, push approvals (0.8/0.9/1.0),
+  cloud registration, keystore secure entry, Firebase Blaze
+  decision (default skip), privacy URL/price. Final 22:00.
+
+## 0.9.0 checkpoint (~18:45 EST, push queued)
+- releases/VersoPad-0.9.0-debug.apk 12,148,729 B sha256
+  0ec790e5228fe72f811e9cd24f2c05f7dc8b1e748dc9cb0ee501721aeb3e40af
+  versionCode 9, verify-apk 8/8, vitest 1042/1042, tsc clean.
+- Wave 2: encrypted voice takes (private recording enabled end to
+  end; make-private/change-passphrase/remove-privacy migrations),
+  focus trap/a11y, responsive reconciliation (side sheets),
+  R8 unsigned release smoke passed at 0.8.0 (6.74MB, -44%),
+  Auto Backup fail-closed (allowBackup=false + extraction rules;
+  encrypted bundle is the device-migration path, UI says so).
+  Lane notes docs/lanes/H1..H4, I2/I3.
+- Remaining: Jane device verdict, push approvals (0.8.0+0.9.0),
+  cloud registration, keystore secure entry, Firebase Blaze
+  decision (default skip), privacy URL/price. Final 22:00.
+
+## 0.8.0 checkpoint (~18:30 EST, push queued)
+- releases/VersoPad-0.8.0-debug.apk 12,135,885 B sha256
+  bd9e3b489f7959a742ab1b46983b33977ad3d26d03d1cdeb123bc08ac9753dbd
+  versionCode 8, verify-apk 8/8, vitest 1000/1000, tsc clean.
+  Test notes docs/TEST-NOTES-0.8.0.md.
+- Continuation session (Jane "keep building" + UI/UX overhaul adds):
+  13 lanes + 3 integration lanes. Reader Mode + Pure Focus (all
+  docTypes), settings/themes/a11y/onboarding wired, animation +
+  responsive breakpoint system (all Android sizes, not just
+  Note10+), phone-fit panels, internal rhyme + 162 slang lexicon,
+  thesaurus heap 106->47MB, screenplay pagination, goals/
+  continuity, export fidelity, private-safe library search,
+  real-server WebDAV/PocketBase verification (2 defects fixed),
+  native/audio/canvas hardening (100k-word decoration 95->~5ms),
+  private recording hole closed, voice notes all docTypes.
+  Lane notes docs/lanes/G1..G13, IA/IB/IC.
+- Egress CA rotated again 18:18; truststore-jdk21.jks refreshed
+  (backup .bak-20261228-1818), build then succeeded.
+- Remaining: Jane device verdict (0.7.0/0.8.0), push approval,
+  cloud registration, keystore secure entry, encrypted take
+  storage, embedded-font PDF. Checkpoints 20:28/22:00 tonight.
 
 ## Tonight (Jane, away, auto-approved checkpoints)
 ALL milestones M1-M9 together as parallel streams across 8 lanes,

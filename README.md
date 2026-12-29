@@ -10,17 +10,19 @@ Sync is optional, encrypted, and only ever to a destination the user
 configured themselves (see "Cloud sync posture" below). $0 stack; no
 paid services are required to build or use it.
 
-Package: `com.coldakoda.versopad` · Version: 0.4.0 (versionCode 4) ·
+Package: `com.coldakoda.versopad` · Version: 1.2.0 (versionCode 12) ·
 minSdk 26 (Android 8+) · target/compile SDK 37 · Reference device:
 Galaxy Note10+ (Android 12).
 
-Status honesty: 0.4.0 is built and verified **off-device** (vitest
-616/616, typecheck clean, Gradle `assembleDebug` successful, APK
-signature/zipalign/badging checked — see `STATE.md` and
-`CHANGELOG.md`). On-device acceptance on Jane's Note10+ is still
-pending; anything below that depends on the real device (microphone
-capture, share sheet, file picker, real-server sync) is
-device-unverified until that test happens.
+Status honesty: 1.2.0 is built and verified **off-device** (vitest
+1195/1195, typecheck clean, Gradle `assembleDebug` successful,
+verify-apk 8/8 — see `STATE.md` and `CHANGELOG.md`). On-device
+acceptance on Jane's Note10+ is still pending
+(`docs/TEST-NOTES-FINAL.md` is the consolidated test script);
+anything below that depends on the real device (microphone capture,
+share sheet, file picker, real-server sync, fit/reader/focus feel)
+is device-unverified until that test happens. GitHub pushes of the
+0.8.0-1.2.0 checkpoints are queued for Jane's approval.
 
 Governing documents: `docs/REVISED-PLAN-2026-12-28.md` (plan and
 milestones M0–M9), `docs/CONTRACT.md` (shared hybrid contract; M1
@@ -45,23 +47,33 @@ only songs.
 |---|---|---|
 | **Song** (flagship) | verse / hook (also chorus, bridge, intro, outro, adlibs, notes) | Bar numbering, CMUdict rhyme/syllable/stress analysis with rhyme-family colors and strictness control, flow view, Word Lab, metronome (count-in/subdivisions/swing), beat player pinned per document, voice takes pinned to sections, performance strip |
 | **Novel** | chapter / scene | Board + binder, entities (characters/places), word-count goals, snapshots/branching, presentation mode |
-| **Poem** | stanza | Rhyme/flow analysis, Word Lab (rhyme, thesaurus, alliteration, pattern), stage-light focus |
-| **Screenplay** | scene / act | Fountain import/export with round-trip, SmartType, scene/character/beat panels, revisions |
-| **Journal** | entry (notes section) | Private entries: AES-GCM-256 body encryption, key from passphrase via PBKDF2-SHA256 (210k iterations), stored title "Private entry", in-memory unlock with auto-lock, wrong passphrase = clean error, never a plaintext fallback |
+| **Poem** | stanza | Rhyme/flow analysis incl. dictionary-wide internal rhyme, Word Lab (rhyme, thesaurus, alliteration, pattern), stage-light focus |
+| **Screenplay** | scene / act | Fountain import/export with round-trip, SmartType, scene/character/beat panels, revisions, labelled page/runtime estimate (eighths, MORE/CONT'D accounting, acts, unnumbered title page) |
+| **Journal** | entry (notes section) | Calendar/streaks/daily prompts/writing stats (private words never counted); private entries: AES-GCM-256 encryption of body, voice takes, and beats, key from passphrase via PBKDF2-SHA256 (210k iterations), stored title "Private entry", in-memory unlock with auto-lock, locked = no record/play, wrong passphrase = clean error, never a plaintext fallback |
 | **General** | part | Full editor, structure rail, export set, creative systems |
 
 All types: ProseMirror-primitives editor (original schema/UI — no
 Tiptap/Tailwind/shadcn/Lucide, own SVG icons, system fonts), autosave
 to SQLite through the Kotlin `VersoPadNative` plugin, undo/redo,
-find/replace, section add/reorder/relabel, snapshots/diff, clipboard,
-inbox, command palette, saved words, pronunciation overrides, and
-export to TXT / Markdown / DOCX / PDF / EPUB / JSON (Fountain for
-screenplays) via the Android share sheet. Import (TXT/Markdown/
-Fountain/JSON) via the system file picker always creates new
-documents; it never overwrites existing ones.
+find/replace, section add/reorder/relabel, Reader Mode, Pure Focus,
+stage-light dimming, settings/themes (system/graphite/paper/high
+contrast)/accessibility/help, responsive layout for all Android
+sizes, library search (private-safe), bulk select/tag/export/delete,
+duplicate, sort/pin, snapshots/branching with word-level diff,
+clipboard, ideas inbox (convert to section), command palette, saved
+words, pronunciation overrides, voice notes, and export to TXT /
+Markdown / DOCX / PDF / EPUB / JSON (Fountain for screenplays) via
+the Android share sheet — plus compile export (novel manuscript,
+songbook, screenplay Courier PDF; title page + contents; private
+documents refused/skipped from the library). PDF is WinAnsi-only
+(CJK/emoji/RTL become "?"; no embedded font); DOCX/EPUB/TXT/MD/JSON
+are full Unicode. Import (TXT/Markdown/Fountain/JSON) via the system
+file picker always creates new documents; it never overwrites
+existing ones.
 
 Word Lab and analysis honesty rules: the C++ core uses the bundled
-CMUdict pronunciation dictionary (135,164 entries) for
+CMUdict pronunciation dictionary (135,164 entries, plus a slang
+pronunciation seed) with strength-ordered rhyme results for
 syllables/stress/rhyme kinds (perfect / multisyllabic / slant /
 assonance); unknown words fall back to a heuristic and are labeled
 *estimated*, never presented as dictionary fact, and user
@@ -81,7 +93,7 @@ plaintext upload path, and private documents travel as ciphertext
 inside the ciphertext. Conflicts are keep-both: sync never silently
 overwrites either side.
 
-What is wired in 0.4.0 (Library → Backup & Sync tab):
+What is wired in 1.2.0 (Library → Backup & Sync tab):
 
 - **Encrypted bundle export/import** — passphrase-protected
   `.versopad-backup` file via share sheet / file picker, with an
@@ -93,24 +105,32 @@ What is wired in 0.4.0 (Library → Backup & Sync tab):
   Keystore-backed secure store (excluded from backups); transport is
   the native HTTPS bridge (plain HTTP refused except localhost).
 
-What is **setup-needed / not wired yet** — the UI says so plainly and
-never fake-connects:
+Also wired, to the user's own server/account only:
 
-- **Google Drive / Dropbox / Firebase** adapters exist
-  (`src/sync/providers/`, original REST client code, no SDK, no
-  embedded keys) with status/config cards in the app, but Connect is
-  disabled until Jane registers the apps (`docs/REGISTRATION-CLOUD.md`)
-  and OAuth redirect capture / Firebase sign-in wiring lands. Until
-  then they report "setup needed" and make no network calls.
-- **PocketBase self-hosted server** (`server/`, MIT — server package
-  only, not in the APK) is deployable by anyone who wants their own
-  sync endpoint; there is no hosted instance and no in-app PocketBase
-  client adapter yet.
+- **PocketBase** client adapter (self-host; server package in
+  `server/`, MIT, not in the APK) — ciphertext only, keep-both.
+  WebDAV and PocketBase were verified off-device against real
+  servers (WsgiDAV, PocketBase 0.40.6; lane G7); device round-trip
+  is still Jane's test.
+
+What is **setup-needed** — Connect/sign-in code is wired (OAuth
+deep-link redirect capture, Keystore token store, Firebase
+email/password behind Jane's apiKey; original REST clients in
+`src/sync/providers/`, no SDK, no embedded keys), but the UI says
+"setup needed" and never fake-connects until Jane registers the
+providers (`docs/REGISTRATION-CLOUD.md`) and real-account sign-in
+is device-tested:
+
+- **Google Drive / Dropbox** — free paths once registered.
+- **Firebase** — Cloud Storage requires Google's pay-as-you-go
+  **Blaze** plan with billing linked; it is not free-Spark eligible.
+  Under the $0 constraint the default is skip, pending Jane's
+  explicit Blaze decision. Do not describe Firebase as a free path.
 
 Terms/verification flags for the proprietary providers (consent-screen
-verification, Dropbox production approval, Firebase free-plan
-eligibility) are recorded in `LICENSES.md`; verify against current
-terms before any public release that enables them.
+verification, Dropbox production approval, Firebase Blaze) are
+recorded in `LICENSES.md`; verify against current terms before any
+public release that enables them.
 
 ## Privacy posture
 
@@ -129,9 +149,13 @@ terms before any public release that enables them.
   timing, and the bundle header's `createdAt`. Strength of a backup
   is the strength of its passphrase.
 - Nothing leaves the device except what the user explicitly shares,
-  exports, or syncs. Deleting documents in-app or uninstalling removes
-  the local data (secure-store credentials are excluded from Android
-  backups and must be re-entered on a new device).
+  exports, or syncs. Android Auto Backup and device-to-device
+  transfer are disabled for all VersoPad data (`allowBackup="false"`
+  plus exclude-every-domain data-extraction/legacy backup rules,
+  lane I3), so nothing restores automatically on a new phone — the
+  passphrase-encrypted bundle export/sync is the only migration
+  path, and sync credentials must be re-entered. Deleting documents
+  in-app or uninstalling removes the local data.
 
 ## Toolchain
 
@@ -185,7 +209,7 @@ cd android
 
 Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
 Checkpoint APKs are copied to `releases/` (latest:
-`releases/VersoPad-0.4.0-debug.apk`, debug-signed — not a release
+`releases/VersoPad-1.2.0-debug.apk`, debug-signed — not a release
 build; signing is pending Jane's keystore, see `docs/RELEASE.md`).
 
 Browser-dev mode (UI work without a device; native bridge falls back
@@ -261,8 +285,8 @@ Notes:
 ## Verify and install the debug APK
 
 ```bash
-VERSOPAD_EXPECTED_VERSION_NAME=0.4.0 VERSOPAD_EXPECTED_VERSION_CODE=4 \
-  scripts/verify-apk.sh releases/VersoPad-0.4.0-debug.apk
+VERSOPAD_EXPECTED_VERSION_NAME=1.2.0 VERSOPAD_EXPECTED_VERSION_CODE=11 \
+  scripts/verify-apk.sh releases/VersoPad-1.2.0-debug.apk
 ```
 
 This checks the signature (`apksigner verify --verbose`), alignment
@@ -296,14 +320,15 @@ not signed with the eventual release keystore.
 │   ├── RELEASE.md / LISTING.md / REGISTRATION-CLOUD.md
 │   └── lanes/                # per-lane reports (L*, S*, I*, C*, D*)
 ├── index.html, vite.config.ts, tsconfig.json, capacitor.config.ts
-├── package.json              # versopad 0.4.0; Capacitor 9.2.1, React, ProseMirror
+├── package.json              # versopad 1.2.0; Capacitor 9.2.1, React, ProseMirror
 ├── public/wordnet.tsv        # bundled thesaurus data (+ wordnet-LICENSE.txt)
 ├── src/
 │   ├── contract.ts           # TS types for the contract
 │   ├── App.tsx, design/, screens/, components/, icons.tsx   # UI
 │   ├── editor/               # ProseMirror sections/editor/autosave
 │   ├── wordlab/ audio/ board/ screenplay/ journal/ creative/
-│   ├── export/               # TXT/MD/DOCX/PDF/EPUB/Fountain/JSON
+│   ├── export/               # TXT/MD/DOCX/PDF/EPUB/Fountain/JSON + compile
+│   ├── reader/ design/ responsive.ts settings.ts  # Reader/Focus, themes, fit
 │   ├── sync/                 # encrypted bundles, WebDAV, providers/
 │   └── native/bridge.ts      # typed bridge to VersoPadNative
 ├── native/

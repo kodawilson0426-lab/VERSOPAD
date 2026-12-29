@@ -24,9 +24,37 @@
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
+    <!-- VersoPad must fit every Android form factor (phones,
+         tablets, foldables, ChromeOS): no hardware feature is
+         required to install. Touchscreen is explicitly optional so
+         store filtering never excludes a device class; the writing
+         canvas is keyboard/mouse/stylus usable via the WebView. -->
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
 
+    <!-- Backup posture (lane I3, resolves H3 flag 6): VersoPad data
+         must never silently enter Android cloud Auto Backup or
+         device-to-device transfer. Ordinary documents are plaintext
+         in SQLite (versopad.db), WebView storage holds localStorage
+         writing-adjacent data (snapshots, entities, inbox, sync
+         config) and IndexedDB voice takes/beats, and private-doc
+         ciphertext in the DB still travels with plaintext
+         titles/metadata. allowBackup="false" disables cloud Auto
+         Backup (and legacy adb backup); on Android 12+ that alone
+         does NOT stop user-initiated device transfer, so
+         data_extraction_rules.xml excludes every domain from both
+         cloud-backup and device-transfer, and backup_rules.xml
+         (pre-Android-12 fullBackupContent) excludes every domain
+         as defense in depth if this flag is ever revisited. The
+         only backup path is the user's own passphrase-encrypted
+         bundle export / optional encrypted sync. Trade-off, stated
+         honestly: a new phone, factory reset, or reinstall restores
+         NOTHING automatically — the user must export/sync the
+         encrypted bundle first and import it after. See
+         docs/lanes/I3-backup-posture.md. -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -36,12 +64,34 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@style/AppTheme">
 
+        <!-- Form-factor posture (G1 hardening, Jane: fit ALL Android
+             phones/tablets/foldables, not just the Note10+):
+             - No screenOrientation lock and no max/minAspectRatio:
+               portrait, landscape, tablet, and unfolded aspect
+               ratios all use the full window.
+             - resizeableActivity=true explicitly (not just the
+               targetSdk default): multi-window/split-screen and
+               foldable posture changes resize the WebView instead
+               of letterboxing or forcing a restart.
+             - configChanges covers every resize/fold signal
+               (orientation, screenSize, smallestScreenSize,
+               screenLayout, density) plus fontScale/layoutDirection,
+               so folding, split-screen drags, rotation, and
+               accessibility font changes never recreate the
+               activity and lose editor/mic/OAuth state; the WebView
+               and JS visualViewport handling absorb the new size.
+             - windowSoftInputMode=adjustResize: the keyboard
+               deterministically shrinks the window on every OEM
+               and in split-screen, instead of panning over the
+               stats bar; JS tracks visualViewport height. -->
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density|fontScale|layoutDirection"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
 
             <intent-filter>

@@ -3,6 +3,70 @@
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
+## [1.2.0] — Final checkpoint (queued) — 2026-12-28 ~19:15 EST
+
+> Error boundary + lazy recovery; WordNet streaming memory;
+> canvas compile incl. private-unlocked; compile reorder;
+> docs QA; R8 unsigned smoke re-run (fixed lint-fatal backup
+> domain). vitest 1195/1195, tsc clean, verify-apk 8/8,
+> versionCode 12. APK releases/VersoPad-1.2.0-debug.apk
+> 13,358,301 bytes sha256
+> 5fa3afaff204b6760fdf941caf3d3c80943a396e91d7fdf6cd60084987fb7d6c.
+> Push queued for Jane approval.
+
+## [1.1.0] — Compile + pagination + perf (queued) — 2026-12-28 ~19:05 EST
+
+> Screenplay MORE/CONT'D pagination, acts, title page;
+> manuscript/songbook/screenplay compile export with sheet;
+> journal stats/prompts/streak correctness, word-level diff,
+> inbox convert-to-section; cold-start initial JS -42%.
+> vitest 1164/1164, tsc clean, assembleDebug SUCCESSFUL,
+> verify-apk 8/8, versionCode 11.
+> APK releases/VersoPad-1.1.0-debug.apk 13,351,868 bytes sha256
+> e56e81c830481308a3b06ef43e5f5d6717e41a91317e7983f30c939f5888136d.
+> Push queued for Jane approval.
+
+## [1.0.0] — Tools depth (queued) — 2026-12-28 ~18:55 EST
+
+> Native rhyme tail-strength ordering (C++/Python/TS agree),
+> focus-trap adoption + editor token hues all themes, encrypted
+> private beats with migrations, dictionary-wide internal rhyme,
+> library bulk select/export/tag/delete, duplicate, sort + pin.
+> vitest 1083/1083, C++ 97/97, Python 22/22, tsc clean,
+> assembleDebug SUCCESSFUL, verify-apk 8/8, versionCode 10.
+> APK releases/VersoPad-1.0.0-debug.apk 13,335,828 bytes sha256
+> 4e15c1a5518726dc2ba79cff431bd26d6e864ff92847d2de1fadc131fa63c8cc.
+> Push queued for Jane approval.
+
+## [0.9.0] — Encrypted takes + release readiness (queued) — 2026-12-28 ~18:45 EST
+
+> Encrypted voice-take storage with private recording enabled
+> (make-private/change-passphrase/remove-privacy migrations,
+> honest partial states), focus trap/a11y depth, responsive
+> reconciliation (side sheets in landscape, caps/columns aligned,
+> safe-area vars), R8 unsigned release smoke passed, Android
+> Auto Backup fail-closed (encrypted bundle = migration path).
+> vitest 1042/1042, tsc clean, assembleDebug SUCCESSFUL,
+> verify-apk 8/8, versionCode 9.
+> APK releases/VersoPad-0.9.0-debug.apk 12,148,729 bytes sha256
+> 0ec790e5228fe72f811e9cd24f2c05f7dc8b1e748dc9cb0ee501721aeb3e40af.
+> Push queued for Jane approval.
+
+## [0.8.0] — UI/UX overhaul + hardening (queued) — 2026-12-28 ~18:30 EST
+
+> Reader Mode + Pure Focus (all docTypes), settings/themes/a11y/
+> onboarding wired, animation + responsive breakpoint system for
+> all Android sizes, phone-fit panels, internal rhyme + slang
+> lexicon, screenplay pagination, goals/continuity, export
+> fidelity, private-safe library search, real-server WebDAV/
+> PocketBase verification, native/audio/canvas hardening,
+> private recording hole closed, voice notes all docTypes.
+> vitest 1000/1000, tsc clean, assembleDebug SUCCESSFUL,
+> verify-apk 8/8, versionCode 8.
+> APK releases/VersoPad-0.8.0-debug.apk 12,135,885 bytes sha256
+> bd9e3b489f7959a742ab1b46983b33977ad3d26d03d1cdeb123bc08ac9753dbd.
+> Test notes docs/TEST-NOTES-0.8.0.md. Push queued for Jane.
+
 ## [0.7.0] — Remove-privacy UI (queued) — 2026-12-28 ~16:40 EST
 
 > Remove-privacy armed-confirm UI + palette command (save-first
