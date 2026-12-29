@@ -36,13 +36,29 @@
  * many WebDAV servers do not send CORS headers for arbitrary origins,
  * so the coordinator may need a native HTTP bridge method for real
  * devices (documented in docs/lanes/S9-cloud.md). ETag support varies
- * by server; without ETags the adapter falls back to Last-Modified +
- * content comparison on download, and treats an existing remote file
+ * by server; without ETags the adapter treats an existing remote file
  * with no recorded state as a conflict rather than overwriting it.
+ *
+ * Real-server hardening (lane G7, verified against WsgiDAV 4.4.1):
+ * ETags are canonicalized before comparison (WsgiDAV returns the
+ * PROPFIND getetag unquoted but the HTTP ETag header quoted — raw
+ * string comparison made every same-device re-upload a false
+ * conflict). Requests ask the transport not to follow redirects
+ * (redirect:"manual"); a 3xx answer is a clean error, never a fake
+ * success, because a followed 301/302 can rewrite PUT to GET. As a
+ * second line of defence for transports that follow redirects
+ * anyway (the native bridge does), every PUT is verified by reading
+ * the bundle back and comparing bytes exactly; a mismatch takes the
+ * keep-both conflict path. That costs one extra download per upload
+ * — deliberate: manual sync of a text library, correctness first.
+ * Requests time out (default 120s) with a clean NETWORK_ERROR; a
+ * timed-out PUT may or may not have landed, which the next sync's
+ * keep-both check settles without overwriting either side.
  */
 
 import {
   BUNDLE_MIME_TYPE,
+  MAX_BUNDLE_TEXT_LENGTH,
   decryptBundle,
   encryptBundle,
   type DecryptedBundle,
@@ -129,7 +145,10 @@ export interface SyncState {
 }
 
 export function createSyncState(deviceId: string): SyncState {
-  if (typeof deviceId !== "string" || deviceId.length === 0 || deviceId.length > 128) {
+  if (
+    typeof deviceId !== "string" || deviceId.length === 0 || deviceId.length > 128 ||
+    /[\u0000-\u001f\u007f]/.test(deviceId)
+  ) {
     throw new WebDavSyncError("INVALID_INPUT", "deviceId must be a short non-empty string.");
   }
   return {
@@ -148,10 +167,11 @@ export function parseSyncState(value: unknown): SyncState {
   const s = value as Partial<SyncState>;
   if (
     s.version !== 1 ||
-    typeof s.deviceId !== "string" || s.deviceId.length === 0 ||
+    typeof s.deviceId !== "string" || s.deviceId.length === 0 || s.deviceId.length > 128 ||
+    /[\u0000-\u001f\u007f]/.test(s.deviceId) ||
     !(s.lastSyncAt === null || (typeof s.lastSyncAt === "number" && Number.isFinite(s.lastSyncAt))) ||
-    !(s.remoteEtag === null || typeof s.remoteEtag === "string") ||
-    !(s.remoteLastModified === null || typeof s.remoteLastModified === "string")
+    !(s.remoteEtag === null || (typeof s.remoteEtag === "string" && s.remoteEtag.length <= 512)) ||
+    !(s.remoteLastModified === null || (typeof s.remoteLastModified === "string" && s.remoteLastModified.length <= 128))
   ) {
     throw bad();
   }
@@ -185,19 +205,30 @@ export class WebDavSyncError extends Error {
   }
 }
 
-/** Minimal fetch shape so tests/coordinator can inject a transport. */
+/**
+ * Minimal fetch shape so tests/coordinator can inject a transport.
+ * `redirect: "manual"` and `signal` are advisory: WebView fetch
+ * honours both; the native bridge ignores them (it follows redirects
+ * itself and has its own timeout), which is why callers that must
+ * not be fooled by a redirect verify their writes (see uploadBundle).
+ */
 export type FetchLike = (
   url: string,
   init: {
     method: string;
     headers: Record<string, string>;
     body?: string;
+    redirect?: "manual" | "follow";
+    signal?: AbortSignal;
   },
 ) => Promise<{
   status: number;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
 }>;
+
+/** Default per-request timeout; large bundles on slow links need room. */
+export const DEFAULT_WEBDAV_TIMEOUT_MS = 120_000;
 
 export interface RemoteFileInfo {
   exists: boolean;
@@ -310,13 +341,50 @@ function basicAuthHeader(credentials: WebDavCredentials): string {
 // ---------------------------------------------------------------------------
 
 function xmlUnescape(value: string): string {
+  const cdata = /^<!\[CDATA\[([\s\S]*)\]\]>$/.exec(value.trim());
+  if (cdata) return cdata[1];
   return value
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    // Numeric entities: out-of-range code points in a malformed
+    // PROPFIND must not throw out of the parser (String.fromCodePoint
+    // raises RangeError above U+10FFFF); drop them instead.
+    .replace(/&#(\d+);/g, (_, n: string) => {
+      const code = Number(n);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n: string) => {
+      const code = parseInt(n, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
     .replace(/&amp;/g, "&");
+}
+
+/**
+ * Canonical ETag form: `"<opaque>"`, or `W/"<opaque>"` when weak.
+ * Servers disagree on quoting (WsgiDAV: PROPFIND getetag unquoted,
+ * HTTP ETag header quoted; Apache/Nextcloud: quoted in both), so
+ * every ETag this module surfaces or stores is canonicalized and
+ * comparisons use the opaque part only. Empty/unparseable → null.
+ */
+export function canonicalEtag(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(W\/)?"?([^"\s][^"]*?)"?$/.exec(value.trim());
+  if (!match) return null;
+  return `${match[1] ?? ""}"${match[2]}"`;
+}
+
+function etagOpaque(value: string | null | undefined): string | null {
+  const canonical = canonicalEtag(value);
+  return canonical ? canonical.replace(/^W\//, "") : null;
+}
+
+/** True when two ETags name the same version (quoting/weakness aside). */
+function etagsMatch(a: string | null, b: string | null): boolean {
+  const left = etagOpaque(a);
+  return left !== null && left === etagOpaque(b);
 }
 
 function tagText(xml: string, localName: string): string | null {
@@ -346,7 +414,7 @@ function parsePropfind(xml: string): RemoteEntry[] {
       name,
       isCollection,
       exists: true,
-      etag: tagText(block, "getetag"),
+      etag: canonicalEtag(tagText(block, "getetag")),
       lastModified: tagText(block, "getlastmodified"),
       size,
     });
@@ -368,6 +436,12 @@ export interface WebDavSyncClientOptions {
   credentialStore: CredentialStore;
   /** Transport override (tests, future native HTTP bridge). */
   fetch?: FetchLike;
+  /**
+   * Per-request timeout in ms (default DEFAULT_WEBDAV_TIMEOUT_MS).
+   * Bounds how long the adapter waits even when the transport itself
+   * never answers; the underlying request may still complete later.
+   */
+  requestTimeoutMs?: number;
 }
 
 export class WebDavSyncClient {
@@ -375,11 +449,17 @@ export class WebDavSyncClient {
   readonly #segments: string[];
   readonly #credentialStore: CredentialStore;
   readonly #fetch: FetchLike;
+  readonly #timeoutMs: number;
 
   constructor(options: WebDavSyncClientOptions) {
     this.#baseUrl = validateWebDavBaseUrl(options.config.baseUrl);
     this.#segments = validateRemotePath(options.config.remotePath ?? DEFAULT_REMOTE_PATH);
     this.#credentialStore = options.credentialStore;
+    const timeoutMs = options.requestTimeoutMs ?? DEFAULT_WEBDAV_TIMEOUT_MS;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new WebDavSyncError("INVALID_INPUT", "requestTimeoutMs must be a positive number of milliseconds.");
+    }
+    this.#timeoutMs = timeoutMs;
     const fallback = globalThis.fetch as unknown as FetchLike | undefined;
     const transport = options.fetch ?? fallback;
     if (typeof transport !== "function") {
@@ -397,14 +477,17 @@ export class WebDavSyncClient {
     return this.#segments.join("/");
   }
 
-  #urlFor(segments: string[]): string {
-    return this.#baseUrl + segments.map(encodeURIComponent).join("/");
+  #urlFor(segments: string[], trailingSlash = false): string {
+    const path = segments.map(encodeURIComponent).join("/");
+    // Collections are addressed with a trailing slash: several real
+    // servers (Apache mod_dav) 301-redirect the slash-less form.
+    return this.#baseUrl + path + (trailingSlash && path ? "/" : "");
   }
 
   async #request(
     method: string,
     segments: string[],
-    init: { headers?: Record<string, string>; body?: string } = {},
+    init: { headers?: Record<string, string>; body?: string; trailingSlash?: boolean } = {},
   ): Promise<{ status: number; etag: string | null; lastModified: string | null; text: string }> {
     const credentials = await this.#credentialStore.get();
     if (!credentials) {
@@ -413,44 +496,110 @@ export class WebDavSyncClient {
         "Enter your WebDAV username and password first. They are stored only in secure device storage.",
       );
     }
+    if (
+      typeof credentials.username !== "string" || credentials.username.length === 0 ||
+      credentials.username.includes(":") || /[\u0000-\u001f\u007f]/.test(credentials.username) ||
+      typeof credentials.password !== "string" || credentials.password.length === 0
+    ) {
+      // A colon in the username cannot be represented in HTTP Basic
+      // auth; sending it would silently authenticate as someone else.
+      throw new WebDavSyncError(
+        "INVALID_INPUT",
+        "Check the WebDAV username and password: the username must not contain a colon.",
+      );
+    }
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new WebDavSyncError(
+          "NETWORK_ERROR",
+          method === "PUT"
+            ? "The upload timed out. It may or may not have reached the server; nothing on this device was changed, and the next sync will keep both copies if the server copy moved. Check your connection and try again."
+            : "The WebDAV server did not answer in time. Check the URL and your connection; nothing was synced.",
+        ));
+      }, this.#timeoutMs);
+    });
     let response: Awaited<ReturnType<FetchLike>>;
+    let text: string;
     try {
-      response = await this.#fetch(this.#urlFor(segments), {
-        method,
-        headers: {
-          Authorization: basicAuthHeader(credentials),
-          ...(init.headers ?? {}),
-        },
-        ...(init.body !== undefined ? { body: init.body } : {}),
-      });
-    } catch {
+      response = await Promise.race([
+        this.#fetch(this.#urlFor(segments, init.trailingSlash), {
+          method,
+          headers: {
+            Authorization: basicAuthHeader(credentials),
+            ...(init.headers ?? {}),
+          },
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          // Never let a redirect turn a PUT into a GET behind our
+          // back; transports that ignore this are caught by the
+          // verify-after-PUT read-back in uploadBundle.
+          redirect: "manual",
+          ...(controller ? { signal: controller.signal } : {}),
+        }),
+        timeout,
+      ]);
+      text = await Promise.race([response.text(), timeout]);
+    } catch (error) {
+      if (error instanceof WebDavSyncError) throw error;
       // Deliberately generic: transport errors can embed the URL.
       throw new WebDavSyncError(
         "NETWORK_ERROR",
         "Could not reach the WebDAV server. Check the URL and your connection; nothing was synced.",
       );
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
-    const text = await response.text().catch(() => "");
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       throw new WebDavSyncError(
         "AUTH_FAILED",
         "The WebDAV server rejected the username or password. Check them (Nextcloud app passwords work) and try again.",
-        response.status,
+        401,
+      );
+    }
+    if (response.status === 403) {
+      throw new WebDavSyncError(
+        "AUTH_FAILED",
+        "The WebDAV server forbade that request (HTTP 403). The sign-in may be valid but lack permission for this folder, or the server may require an app password. Nothing was overwritten.",
+        403,
       );
     }
     return {
       status: response.status,
-      etag: response.headers.get("etag"),
+      etag: canonicalEtag(response.headers.get("etag")),
       lastModified: response.headers.get("last-modified"),
       text,
     };
   }
 
   #httpError(action: string, status: number): WebDavSyncError {
+    const detail =
+      status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+        ? `The WebDAV server redirected the request (HTTP ${status}) instead of answering it. Check the server URL is the exact HTTPS WebDAV address (no http://, no login page). Nothing was overwritten.`
+        : status === 404
+          ? `The WebDAV server could not find what was needed to ${action} (HTTP 404). Check the server URL path. Nothing was overwritten.`
+          : status === 409
+            ? `The WebDAV server reported a folder conflict while trying to ${action} (HTTP 409) — a parent folder may be missing, or a file may be sitting where a folder should be. Nothing was overwritten.`
+            : status === 413
+              ? `The WebDAV server refused the backup as too large (HTTP 413). Nothing was overwritten.`
+              : status === 423
+                ? `The backup on the WebDAV server is locked by another client (HTTP 423). Wait and try again; nothing was overwritten.`
+                : status === 429
+                  ? `The WebDAV server is rate-limiting requests (HTTP 429). Wait a bit and try again; nothing was overwritten.`
+                  : status === 507
+                    ? `The WebDAV server is out of storage or over quota (HTTP 507), so it could not ${action}. Free space on the server and try again; nothing was overwritten.`
+                    : status >= 500
+                      ? `The WebDAV server hit an internal error (HTTP ${status}) while trying to ${action}. Try again later; nothing was overwritten.`
+                      : `The WebDAV server refused to ${action} (HTTP ${status}). Nothing was overwritten.`;
+    return new WebDavSyncError("HTTP_ERROR", detail, status);
+  }
+
+  #malformedError(what: string): WebDavSyncError {
     return new WebDavSyncError(
       "HTTP_ERROR",
-      `The WebDAV server refused to ${action} (HTTP ${status}). Nothing was overwritten.`,
-      status,
+      `The server answered, but its ${what} response was not valid WebDAV, so VersoPad stopped rather than guess. Check the server URL points at a WebDAV endpoint. Nothing was overwritten.`,
     );
   }
 
@@ -464,27 +613,53 @@ export class WebDavSyncClient {
       return { exists: false, etag: null, lastModified: null, size: null };
     }
     if (res.status !== 207 && res.status !== 200) throw this.#httpError("check the remote backup", res.status);
-    const entry = parsePropfind(res.text)[0];
+    const entries = parsePropfind(res.text);
+    const entry = entries[0];
+    if (!entry || !/<(?:[A-Za-z0-9_-]+:)?multistatus[\s>]/i.test(res.text)) {
+      // A 207/200 that is not a multistatus (login page, proxy error
+      // page, truncated XML) must not read as "a backup exists with
+      // no ETag" — that guesswork is how overwrites happen.
+      throw this.#malformedError("PROPFIND");
+    }
+    if (entry.isCollection) {
+      throw new WebDavSyncError(
+        "HTTP_ERROR",
+        "A folder exists on the server where the VersoPad backup file should be. Move or rename that folder on the server, then try again. Nothing was overwritten.",
+      );
+    }
+    if (entry.name !== this.#segments[this.#segments.length - 1]) {
+      throw this.#malformedError("PROPFIND");
+    }
     return {
       exists: true,
-      etag: entry?.etag ?? res.etag,
-      lastModified: entry?.lastModified ?? res.lastModified,
-      size: entry?.size ?? null,
+      etag: entry.etag ?? res.etag,
+      lastModified: entry.lastModified ?? res.lastModified,
+      size: entry.size,
     };
   }
 
   /** PROPFIND Depth:1 on a collection (default: bundle's parent). */
   async listCollection(pathSegments?: string[]): Promise<RemoteEntry[]> {
-    const segments = pathSegments ?? this.#segments.slice(0, -1);
+    const segments =
+      pathSegments === undefined
+        ? this.#segments.slice(0, -1)
+        : pathSegments.length === 0
+          ? []
+          : validateRemotePath(pathSegments.join("/"));
     const res = await this.#request("PROPFIND", segments, {
       headers: { Depth: "1", "Content-Type": "application/xml; charset=utf-8" },
       body: PROPFIND_BODY,
+      trailingSlash: true,
     });
     if (res.status === 404) {
       throw new WebDavSyncError("NOT_FOUND", "That folder does not exist on the WebDAV server yet.", 404);
     }
     if (res.status !== 207 && res.status !== 200) throw this.#httpError("list the remote folder", res.status);
-    return parsePropfind(res.text);
+    const entries = parsePropfind(res.text);
+    if (entries.length === 0 || !/<(?:[A-Za-z0-9_-]+:)?multistatus[\s>]/i.test(res.text)) {
+      throw this.#malformedError("PROPFIND");
+    }
+    return entries;
   }
 
   /** MKCOL each parent collection; already-exists (405/301) is fine. */
@@ -514,7 +689,44 @@ export class WebDavSyncClient {
       );
     }
     if (res.status !== 200) throw this.#httpError("download the remote backup", res.status);
+    if (res.text.length === 0) {
+      throw new WebDavSyncError(
+        "HTTP_ERROR",
+        "The server returned an empty file instead of the encrypted backup, so nothing was imported. The server copy may be damaged; your local library is untouched.",
+      );
+    }
+    if (res.text.length > MAX_BUNDLE_TEXT_LENGTH) {
+      throw new WebDavSyncError(
+        "HTTP_ERROR",
+        "The file on the server is larger than VersoPad's backup limit, so it was not imported. Your local library is untouched.",
+      );
+    }
     return { bundleText: res.text, etag: res.etag, lastModified: res.lastModified };
+  }
+
+  /**
+   * Download the remote bundle for a keep-both conflict. If it
+   * vanished between probe and download (another client deleted or
+   * replaced it mid-sync), that is still a conflict to surface
+   * cleanly — not a misleading "no backup exists".
+   */
+  async #downloadForConflict(): Promise<{
+    bundleText: string;
+    etag: string | null;
+    lastModified: string | null;
+  }> {
+    try {
+      return await this.downloadRawBundle();
+    } catch (error) {
+      if (error instanceof WebDavSyncError && error.code === "NOT_FOUND") {
+        throw new WebDavSyncError(
+          "CONFLICT",
+          "The backup on the server changed or was removed while syncing, so VersoPad stopped. Nothing was overwritten on either side; try syncing again.",
+          404,
+        );
+      }
+      throw error;
+    }
   }
 
   /**
@@ -533,10 +745,9 @@ export class WebDavSyncClient {
     const state = parseSyncState(input.state);
     const remote = await this.probe();
     if (remote.exists && !input.overwriteRemote) {
-      const unchangedSinceSync =
-        state.remoteEtag !== null && remote.etag !== null && remote.etag === state.remoteEtag;
+      const unchangedSinceSync = etagsMatch(state.remoteEtag, remote.etag);
       if (!unchangedSinceSync) {
-        const downloaded = await this.downloadRawBundle();
+        const downloaded = await this.#downloadForConflict();
         return {
           status: "conflict",
           state,
@@ -557,12 +768,18 @@ export class WebDavSyncClient {
     });
     await this.#ensureParentCollections();
     const headers: Record<string, string> = { "Content-Type": BUNDLE_MIME_TYPE };
-    if (remote.exists && remote.etag) headers["If-Match"] = remote.etag;
+    // If-Match needs a strong, quoted ETag. A weak validator can
+    // never satisfy If-Match (RFC 9110 strong comparison), so sending
+    // one would 412 forever — even after the user chose overwrite.
+    // With only a weak ETag we rely on the probe + verify read-back.
+    if (remote.exists && remote.etag && !remote.etag.startsWith("W/")) {
+      headers["If-Match"] = remote.etag;
+    }
     if (!remote.exists) headers["If-None-Match"] = "*";
     const res = await this.#request("PUT", this.#segments, { headers, body: bundleText });
     if (res.status === 412) {
       // Lost a race between probe and PUT: keep both, same as conflict.
-      const downloaded = await this.downloadRawBundle();
+      const downloaded = await this.#downloadForConflict();
       return {
         status: "conflict",
         state,
@@ -575,14 +792,43 @@ export class WebDavSyncClient {
     if (res.status !== 200 && res.status !== 201 && res.status !== 204) {
       throw this.#httpError("upload the encrypted backup", res.status);
     }
-    let etag = res.etag;
-    let lastModified = res.lastModified;
-    if (!etag) {
-      // Some servers omit ETag on PUT; read it back for the next check.
-      const after = await this.probe().catch(() => null);
-      etag = after?.etag ?? null;
-      lastModified = lastModified ?? after?.lastModified ?? null;
+    // Verify-after-PUT: read the bundle back and compare bytes. A
+    // transport that followed a 301/302 redirect rewrote the PUT to
+    // a GET and returned the OLD file with HTTP 200; a proxy may
+    // also truncate or cache. Only an exact read-back is success.
+    let verified: Awaited<ReturnType<WebDavSyncClient["downloadRawBundle"]>>;
+    try {
+      verified = await this.downloadRawBundle();
+    } catch (error) {
+      if (error instanceof WebDavSyncError && error.code === "NOT_FOUND") {
+        throw new WebDavSyncError(
+          "HTTP_ERROR",
+          "The server said the upload succeeded, but no backup was there when VersoPad checked. Nothing on this device was changed; check the server URL and try again.",
+          404,
+        );
+      }
+      const detail = error instanceof Error ? error.message : "verification failed";
+      throw new WebDavSyncError(
+        error instanceof WebDavSyncError ? error.code : "NETWORK_ERROR",
+        `The upload was sent but could not be verified (${detail}) It may have reached the server; the next sync will keep both copies if the server copy moved.`,
+        error instanceof WebDavSyncError ? error.status : undefined,
+      );
     }
+    if (verified.bundleText !== bundleText) {
+      // Someone else's bundle is there now (redirect-rewrite, or a
+      // race another device won): keep both, state unchanged.
+      return {
+        status: "conflict",
+        state,
+        remoteBundleText: verified.bundleText,
+        remoteEtag: verified.etag,
+        remoteLastModified: verified.lastModified,
+        reason:
+          "The backup on the server was not the one just uploaded (another device may have uploaded, or the server redirected the upload), so both copies were kept.",
+      };
+    }
+    const etag = verified.etag ?? res.etag;
+    const lastModified = verified.lastModified ?? res.lastModified;
     return {
       status: "uploaded",
       bundleText,

@@ -932,6 +932,12 @@ class FakePocketBase {
     if (!this.accepted.has(auth)) {
       return response(401, JSON.stringify({ message: "unauthorized" }));
     }
+    // Protected ciphertext file field (server/pb_schema.json, lane
+    // G7 verified on real PocketBase 0.40.6): file download needs a
+    // short-lived file token; the auth header alone gets 404.
+    if (path === "/api/files/token" && init.method === "POST") {
+      return response(200, JSON.stringify({ token: "fake-file-token" }));
+    }
     if (path === "/api/collections/bundles/records" && init.method === "GET") {
       this.#listCount++;
       this.onList?.(this.#listCount);
@@ -975,6 +981,9 @@ class FakePocketBase {
     }
     if (path.startsWith("/api/files/bundles/")) {
       if (!this.record) return response(404, "{}");
+      if (new URL(url).searchParams.get("token") !== "fake-file-token") {
+        return response(404, "{}");
+      }
       return response(200, this.record.text);
     }
     return response(404, "{}");
@@ -1205,7 +1214,9 @@ describe("PocketBase adapter", () => {
       text: otherText,
     };
     const writesBefore = fake.requests.filter(
-      (r) => r.method === "POST" || r.method === "PATCH",
+      (r) =>
+        r.method === "PATCH" ||
+        (r.method === "POST" && r.url.includes("/collections/bundles/records")),
     ).length;
     const conflict = await provider.uploadBundle({
       library: library(),
@@ -1217,7 +1228,11 @@ describe("PocketBase adapter", () => {
     expect(conflict.state).toEqual(uploaded.state);
     expect(fake.record.text).toBe(otherText);
     expect(
-      fake.requests.filter((r) => r.method === "POST" || r.method === "PATCH").length,
+      fake.requests.filter(
+        (r) =>
+          r.method === "PATCH" ||
+          (r.method === "POST" && r.url.includes("/collections/bundles/records")),
+      ).length,
     ).toBe(writesBefore);
 
     // A device that never synced also conflicts instead of overwriting.
@@ -1336,5 +1351,83 @@ describe("PocketBase adapter", () => {
     expect(error).toBeInstanceOf(CloudSyncError);
     expect((error as CloudSyncError).providerId).toBe("pocketbase");
     expect((error as CloudSyncError).code).toBe("SETUP_NEEDED");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Lane G7 hardening (real PocketBase 0.40.6 verification follow-ups).
+// The fake above now models the protected ciphertext file field
+// exactly as the real server behaves; these tests pin the client
+// side. Error injection uses scripted transports (doubles) — the
+// real-server run itself is recorded in docs/lanes/G7-cloud-verify.md.
+// ---------------------------------------------------------------------------
+
+describe("PocketBase G7 hardening", () => {
+  it("download goes through the file-token endpoint (protected file field)", async () => {
+    const fake = new FakePocketBase();
+    const provider = pocketBaseProvider(fake);
+    await signInPocketBase(provider);
+    const uploaded = await provider.uploadBundle({
+      library: library(),
+      passphrase: PASS,
+      state: createPocketBaseSyncState("note10"),
+    });
+    if (uploaded.status !== "uploaded") throw new Error("expected uploaded");
+    fake.requests.length = 0;
+    const downloaded = await provider.downloadBundle({
+      passphrase: PASS,
+      state: uploaded.state,
+    });
+    expect(downloaded.bundle.documents).toHaveLength(2);
+    const paths = fake.requests.map((r) => `${r.method} ${new URL(r.url).pathname}`);
+    expect(paths).toContain("POST /api/files/token");
+    const fileGet = fake.requests.find((r) => r.url.includes("/api/files/bundles/"));
+    expect(new URL(fileGet!.url).searchParams.get("token")).toBe("fake-file-token");
+  });
+
+  it("malformed list response is a clean error, never 'no backup exists'", async () => {
+    const store = new InMemoryPocketBaseTokenStore();
+    await store.set({ token: "t", userId: "user-1", expiresAt: Date.now() + 3_600_000 });
+    for (const body of ["<html>login</html>", "{}", '{"items":"nope"}', '{"items":[42]}']) {
+      const provider = new PocketBaseProvider({
+        config: { baseUrl: "https://sync.example.com" },
+        tokenStore: store,
+        fetch: async () => response(200, body),
+      });
+      await expectCode(provider.probe(), "HTTP_ERROR");
+      // Upload must stop at the probe: no create over an unknown remote.
+      await expectCode(
+        provider.uploadBundle({
+          library: library(),
+          passphrase: PASS,
+          state: createPocketBaseSyncState("note10"),
+        }),
+        "HTTP_ERROR",
+      );
+    }
+  });
+
+  it("redirect and timeout are clean errors with nothing overwritten", async () => {
+    const store = new InMemoryPocketBaseTokenStore();
+    await store.set({ token: "t", userId: "user-1", expiresAt: Date.now() + 3_600_000 });
+    const redirecting = new PocketBaseProvider({
+      config: { baseUrl: "https://sync.example.com" },
+      tokenStore: store,
+      fetch: async () => response(302, ""),
+    });
+    const err = await redirecting.probe().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CloudSyncError);
+    expect((err as CloudSyncError).code).toBe("HTTP_ERROR");
+    expect((err as CloudSyncError).message).toContain("redirected");
+
+    const hanging = new PocketBaseProvider({
+      config: { baseUrl: "https://sync.example.com" },
+      tokenStore: store,
+      requestTimeoutMs: 20,
+      fetch: () => new Promise(() => undefined),
+    });
+    const timeoutErr = await hanging.probe().catch((e: unknown) => e);
+    expect((timeoutErr as CloudSyncError).code).toBe("NETWORK_ERROR");
+    expect((timeoutErr as CloudSyncError).message).toContain("did not answer in time");
   });
 });

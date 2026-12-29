@@ -13,7 +13,7 @@
 // does not fire reliably on Android touch (same call as BoardView).
 
 import "./panels.css";
-import { extractCharacters, extractScenes } from "./fountain";
+import { extractCharacters, extractScenes, paginateScript } from "./fountain";
 import type {
   CharacterInfo,
   SceneInfo,
@@ -57,11 +57,18 @@ export function SceneList({
       </p>
     );
   }
+  // Whole-script estimate: label notes the unnumbered title page.
+  const estimate = script ? paginateScript(script) : null;
   return (
     <ol
       className={`vp-sp-panel vp-sp-scenes${className ? ` ${className}` : ""}`}
       aria-label="Scenes"
     >
+      {estimate && estimate.pageCount > 0 && (
+        <li className="vp-sp-scenes__estimate" aria-label={estimate.label}>
+          {estimate.label}
+        </li>
+      )}
       {resolved.map((scene) => {
         const selected = scene.index === selectedIndex;
         return (

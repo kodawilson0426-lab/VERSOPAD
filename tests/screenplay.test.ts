@@ -9,12 +9,19 @@ import {
   extractCharacters,
   extractInlineNotes,
   extractScenes,
+  formattedLineCount,
   generateFountain,
+  isActSection,
+  paginateScreenplay,
+  paginateScript,
   parseFountain,
   scriptTitle,
   suggestNextElement,
 } from "../src/screenplay/fountain";
-import type { ScreenplayScript } from "../src/screenplay/fountain";
+import type {
+  ScreenplayElement,
+  ScreenplayScript,
+} from "../src/screenplay/fountain";
 import {
   fromVersoPadDocument as fromDoc,
   toVersoPadDocument as toDoc,
@@ -827,5 +834,485 @@ describe("screenplay panels (SSR smoke)", () => {
     expect(html).toContain("Blue · 2");
     expect(html).toContain("aria-pressed=\"true\"");
     expect(html).toContain("untagged");
+  });
+});
+
+
+describe("G5 pagination estimate", () => {
+  it("is a labelled estimate with pages, eighths, runtime, placements", () => {
+    const script = parseFountain(SAMPLE);
+    const result = paginateScreenplay(script.elements);
+    expect(result.isEstimate).toBe(true);
+    expect(result.label).toContain("Estimated");
+    expect(result.label).toContain("55 lines/page estimate");
+    expect(result.pageCount).toBe(1);
+    expect(result.estimatedPages).toBeGreaterThanOrEqual(0.125);
+    expect(result.placements).toHaveLength(script.elements.length);
+    expect(result.placements[2]).toMatchObject({ type: "scene_heading", page: 1 });
+    expect(paginateScreenplay([])).toMatchObject({
+      pageCount: 0, estimatedPages: 0, pages: [],
+    });
+    // Notes/boneyard/sections/synopses do not print.
+    expect(paginateScreenplay(parseFountain(
+      "# Act\n= synopsis\n\n[[note]]\n\n/* cut */\n").elements).pageCount).toBe(0);
+  });
+
+  it("word-wraps by column width; inline notes/emphasis do not print", () => {
+    // Dialogue column is 33 chars: 17 one-letter words per line.
+    expect(formattedLineCount({ type: "dialogue", text: "a ".repeat(40).trim() })).toBe(3);
+    // A word longer than the column hard-wraps.
+    expect(formattedLineCount({ type: "action", text: "x".repeat(121) })).toBe(3);
+    expect(formattedLineCount({
+      type: "action",
+      text: "Hello [[a long note that must not consume printed lines at all]] world",
+    })).toBe(1);
+    expect(formattedLineCount({ type: "action", text: "**Bold** move." })).toBe(1);
+    // Cue extension and scene number occupy printed width.
+    expect(formattedLineCount({
+      type: "character", text: "A".repeat(38), extension: "(V.O.)",
+    })).toBe(2);
+  });
+
+  it("dual dialogue prints side by side (taller column, not the sum)", () => {
+    const speech = "word ".repeat(30).trim();
+    const dual = parseFountain(`JANE\n${speech}\n\nMOTHER ^\n${speech}\n`);
+    const single = parseFountain(`JANE\n${speech}\n\nMOTHER\n${speech}\n`);
+    const dualLines = paginateScreenplay(dual.elements).totalFormattedLines;
+    const singleLines = paginateScreenplay(single.elements).totalFormattedLines;
+    expect(dualLines).toBeLessThan(singleLines);
+    expect(singleLines - dualLines).toBeGreaterThanOrEqual(5);
+  });
+
+  it("page breaks: exact-full page adds no blank page; leading break does", () => {
+    const full = {
+      type: "action" as const,
+      text: Array.from({ length: 55 }, () => "x").join("\n"),
+    };
+    const exact = paginateScreenplay([
+      full, { type: "page_break", text: "" }, { type: "action", text: "y" },
+    ]);
+    expect(exact.pageCount).toBe(2);
+    expect(exact.pages.map((page) => page.formattedLines)).toEqual([55, 1]);
+    const leading = paginateScreenplay([
+      { type: "page_break", text: "" }, { type: "action", text: "y" },
+    ]);
+    expect(leading.pages.map((page) => page.formattedLines)).toEqual([0, 1]);
+    const trailing = paginateScreenplay([
+      { type: "action", text: "y" }, { type: "page_break", text: "" },
+    ]);
+    expect(trailing.pageCount).toBe(1);
+  });
+
+  it("widow control moves a scene heading off the page foot; prose splits", () => {
+    const filler = {
+      type: "action" as const,
+      text: Array.from({ length: 53 }, () => "x").join("\n"),
+    };
+    const result = paginateScreenplay([
+      filler,
+      { type: "scene_heading", text: "INT. ROOM - DAY" },
+      { type: "action", text: "Beat." },
+    ]);
+    expect(result.placements[1].page).toBe(2);
+    const split = paginateScreenplay([{
+      type: "action",
+      text: Array.from({ length: 120 }, () => "x").join("\n"),
+    }]);
+    expect(split.pageCount).toBe(3);
+    expect(split.placements[0].splitAcrossPages).toBe(true);
+    expect(split.pages.map((page) => page.formattedLines)).toEqual([55, 55, 10]);
+  });
+
+  it("long speeches split across pages instead of leaving a gap", () => {
+    const filler = {
+      type: "action" as const,
+      text: Array.from({ length: 45 }, () => "x").join("\n"),
+    };
+    const speech = parseFountain(
+      `JANE\n${"word ".repeat(200).trim()}\n`).elements;
+    const result = paginateScreenplay([filler, ...speech]);
+    expect(result.pageCount).toBe(2);
+    expect(result.pages[0].formattedLines).toBe(55); // page filled, no gap
+    expect(result.placements[1].page).toBe(1); // cue starts on page 1
+  });
+
+  it("scene page estimates come from pagination positions", () => {
+    const filler = Array.from({ length: 60 }, (_, i) => `Beat ${i}.`).join("\n\n");
+    const script = parseFountain(
+      `INT. ONE - DAY\n\n${filler}\n\nINT. TWO - NIGHT\n\nEnd.\n`);
+    const scenes = extractScenes(script);
+    expect(scenes[0].pageEstimate).toBe(1);
+    expect(scenes[1].pageEstimate).toBeGreaterThan(2);
+    expect(scenes[0].lengthPages).toBeGreaterThan(1);
+    // Fountain round-trip is untouched by pagination.
+    const generated = generateFountain(script);
+    expect(generateFountain(parseFountain(generated))).toBe(generated);
+  });
+
+  it("SceneList surfaces the labelled estimate when given a script", () => {
+    const html = renderToString(createElement(SceneList, {
+      script: parseFountain(SAMPLE),
+    }));
+    expect(html).toContain("Estimated");
+    expect(html).toContain("lines/page estimate");
+  });
+});
+
+describe("G5 Fountain edge cases", () => {
+  const roundTripTypes = (source: string) => {
+    const first = parseFountain(source);
+    const generated = generateFountain(first);
+    const second = parseFountain(generated);
+    const strip = (script: ScreenplayScript) =>
+      script.elements.map(({ forced: _forced, ...rest }) => rest);
+    expect(strip(second)).toEqual(strip(first));
+    expect(generateFountain(second)).toBe(generated);
+    return first;
+  };
+
+  it("notes/boneyard inside dialogue do not break the block on round-trip", () => {
+    const noted = roundTripTypes("JANE\nHello.\n[[beat]]\nMore.\n\nAction.\n");
+    expect(noted.elements.map((e) => e.type)).toEqual([
+      "character", "dialogue", "note", "dialogue", "action",
+    ]);
+    roundTripTypes("JANE\nHello.\n/* alt line */\nMore.\n");
+  });
+
+  it("text after a note/boneyard closer is kept, not dropped", () => {
+    const script = roundTripTypes(
+      "[[note]] trailing words\n\n/* cut */ kept words\n");
+    expect(script.elements.map((e) => `${e.type}:${e.text}`)).toEqual([
+      "note:note", "action:trailing words",
+      "boneyard:cut", "action:kept words",
+    ]);
+    const inDialogue = roundTripTypes("JANE\n[[beat]] spoken after\n");
+    expect(inDialogue.elements.map((e) => e.type)).toEqual([
+      "character", "note", "dialogue",
+    ]);
+  });
+
+  it("forced uppercase action lines stay action", () => {
+    const script = roundTripTypes("!BANG\n!CRASH\n");
+    expect(script.elements).toEqual([
+      { type: "action", text: "BANG\nCRASH", forced: true },
+    ]);
+    roundTripTypes("first line\n> not a transition\n# not a section\n");
+  });
+
+  it("dual dialogue, centered, transitions round-trip", () => {
+    const script = roundTripTypes(
+      "JANE\nHello there.\n\nMOTHER (O.S.) ^\nJane? Awake?\n\n" +
+      "> THE END <\n\n> Smash cut to the past\n\nCUT TO:\n");
+    expect(script.elements.find((e) => e.dual)).toMatchObject({
+      text: "MOTHER", extension: "(O.S.)",
+    });
+    expect(script.elements.map((e) => e.type)).toContain("centered");
+    // Bare cue interrupted by a transition/heading keeps its cue.
+    roundTripTypes("JANE\n> CUT TO:\n");
+    roundTripTypes("JANE\nHello.\n.INT. ROOM - DAY\n");
+    // Completed speech takes the normal blank line before a transition.
+    expect(generateFountain(parseFountain("JANE\nHello.\n\nCUT TO:\n")))
+      .toBe("JANE\nHello.\n\nCUT TO:\n");
+  });
+
+  it("unclosed note/boneyard consume to EOF and round-trip", () => {
+    roundTripTypes("/* cut scene\nINT. ROOM - DAY\n");
+    roundTripTypes("[[fix this\nINT. ROOM - DAY\n");
+  });
+});
+
+describe("K1 pagination depth (MORE/CONT'D, scenes, title, acts)", () => {
+  // Known-case builders: each "\n" line is exactly one formatted line.
+  const lines = (
+    type: ScreenplayElement["type"], count: number, text = "x",
+  ): ScreenplayElement => ({
+    type, text: Array.from({ length: count }, () => text).join("\n"),
+  });
+  const speech = (
+    dialogueLines: number, name = "JANE",
+    extra: Partial<ScreenplayElement> = {},
+  ): ScreenplayElement[] => [
+    { type: "character", text: name, ...extra },
+    lines("dialogue", dialogueLines, "Line."),
+  ];
+  const pageLines = (result: ReturnType<typeof paginateScreenplay>) =>
+    result.pages.map((page) => page.formattedLines);
+
+  it("split speech charges (MORE) + (CONT'D) to the line budget", () => {
+    // 45 action + 1 blank leaves 9 lines: cue + 7 dialogue + (MORE).
+    // Page 2: JANE (CONT'D) + the remaining 13 dialogue lines.
+    const result = paginateScreenplay([lines("action", 45), ...speech(20)]);
+    expect(pageLines(result)).toEqual([55, 14]);
+    expect(result.pages.map((page) => page.continuationLines)).toEqual([1, 1]);
+    expect(result.pages[0].continuationMarkers).toEqual([{
+      kind: "more", elementIndex: 1, speaker: "JANE", label: "(MORE)",
+    }]);
+    expect(result.pages[1].continuationMarkers).toEqual([{
+      kind: "contd", elementIndex: 1, speaker: "JANE",
+      label: "JANE (CONT'D)",
+    }]);
+    expect(result.continuations).toEqual([{
+      elementIndex: 1, speaker: "JANE", fromPage: 1, toPage: 2,
+      moreLabel: "(MORE)", contdLabel: "JANE (CONT'D)", reservedLines: 2,
+    }]);
+    expect(result.totalFormattedLines).toBe(69); // 45 + blank + 21 + 2
+    expect(result.estimatedPages).toBe(1.25);
+    // The cue itself does not split; the dialogue element does.
+    expect(result.placements[1]).toMatchObject({
+      page: 1, lineOffset: 46, splitAcrossPages: false,
+    });
+    expect(result.placements[2].splitAcrossPages).toBe(true);
+    // Opting out reproduces the pre-K1 estimate exactly.
+    const off = paginateScreenplay(
+      [lines("action", 45), ...speech(20)], { moreContd: false });
+    expect(pageLines(off)).toEqual([55, 12]);
+    expect(off.continuations).toEqual([]);
+    expect(off.totalFormattedLines).toBe(67);
+    // Extensions ride along on the repeated cue.
+    const vo = paginateScreenplay([
+      lines("action", 45), ...speech(20, "JANE", { extension: "(V.O.)" }),
+    ]);
+    expect(vo.continuations[0].contdLabel).toBe("JANE (V.O.) (CONT'D)");
+  });
+
+  it("no continuation when the speech fits, moves whole, or lacks room", () => {
+    // Exactly full page: 33 + blank + cue/20 dialogue = 55, no (MORE).
+    const exact = paginateScreenplay([lines("action", 33), ...speech(20)]);
+    expect(pageLines(exact)).toEqual([55]);
+    expect(exact.continuations).toEqual([]);
+    // Short speech (cue + 3) moves whole instead of splitting.
+    const short = paginateScreenplay([lines("action", 51), ...speech(3)]);
+    expect(pageLines(short)).toEqual([51, 4]);
+    expect(short.continuations).toEqual([]);
+    expect(short.placements[1].page).toBe(2);
+    // Only 2 lines free: cue + (MORE) with no dialogue is never stranded;
+    // the whole speech moves to page 2.
+    const cramped = paginateScreenplay([lines("action", 52), ...speech(20)]);
+    expect(pageLines(cramped)).toEqual([52, 21]);
+    expect(cramped.continuations).toEqual([]);
+    // Cue + 2 dialogue lines is enough to split.
+    const enough = paginateScreenplay([lines("action", 50), ...speech(20)]);
+    expect(pageLines(enough)).toEqual([55, 19]);
+    expect(enough.continuations).toHaveLength(1);
+  });
+
+  it("multi-page speech repeats MORE/CONT'D and avoids stranded lines", () => {
+    // Cue + 120 dialogue: 54 + (MORE) | (CONT'D) + 53 + (MORE) |
+    // (CONT'D) + 14.
+    const multi = paginateScreenplay(speech(120));
+    expect(pageLines(multi)).toEqual([55, 55, 15]);
+    expect(multi.pages.map((page) => page.continuationLines))
+      .toEqual([1, 2, 1]);
+    expect(multi.continuations.map((c) => [c.fromPage, c.toPage]))
+      .toEqual([[1, 2], [2, 3]]);
+    expect(multi.totalFormattedLines).toBe(125); // 121 content + 4 markers
+    // Cue + 55 dialogue leaves 2 lines after the break, never 1.
+    const widow = paginateScreenplay(speech(55));
+    expect(pageLines(widow)).toEqual([55, 3]);
+    // Long prose likewise: 111 lines paginate 55 / 54 / 2, not 55/55/1.
+    expect(pageLines(paginateScreenplay([lines("action", 111)])))
+      .toEqual([55, 54, 2]);
+  });
+
+  it("a parenthetical is not stranded at the page foot", () => {
+    // Boundary would fall right after "(beat)"; it moves to page 2,
+    // leaving one slack line on page 1.
+    const result = paginateScreenplay([
+      lines("action", 45),
+      { type: "character", text: "JANE" },
+      lines("dialogue", 6, "Line."),
+      { type: "parenthetical", text: "(beat)" },
+      lines("dialogue", 10, "Line."),
+    ]);
+    expect(pageLines(result)).toEqual([54, 12]);
+    expect(result.placements[3]).toMatchObject({ page: 2, lineOffset: 1 });
+    expect(result.continuations).toHaveLength(1);
+  });
+
+  it("dual dialogue splits with per-column continuations, shared height", () => {
+    const dual = paginateScreenplay([
+      ...speech(60),
+      { type: "character", text: "MOTHER", dual: true },
+      lines("dialogue", 60, "Line."),
+    ]);
+    expect(pageLines(dual)).toEqual([55, 8]);
+    expect(dual.pages.map((page) => page.continuationLines)).toEqual([1, 1]);
+    expect(dual.continuations.map((c) => c.speaker))
+      .toEqual(["JANE", "MOTHER"]);
+    // A column that finished before the break gets no (MORE)/(CONT'D).
+    const uneven = paginateScreenplay([
+      ...speech(10),
+      { type: "character", text: "MOTHER", dual: true },
+      lines("dialogue", 60, "Line."),
+    ]);
+    expect(pageLines(uneven)).toEqual([55, 8]);
+    expect(uneven.continuations.map((c) => c.speaker)).toEqual(["MOTHER"]);
+    expect(uneven.placements[1].splitAcrossPages).toBe(false);
+    expect(uneven.placements[3].splitAcrossPages).toBe(true);
+  });
+
+  it("scene page-break rule: flow packs, new-page breaks without blanks", () => {
+    const scenes: ScreenplayElement[] = [
+      { type: "scene_heading", text: "INT. ONE - DAY" },
+      { type: "action", text: "Beat." },
+      { type: "scene_heading", text: "INT. TWO - NIGHT" },
+      { type: "action", text: "Beat." },
+    ];
+    expect(pageLines(paginateScreenplay(scenes))).toEqual([7]);
+    const broken = paginateScreenplay(scenes, { scenePageBreak: "new-page" });
+    expect(pageLines(broken)).toEqual([3, 3]);
+    expect(broken.placements[2]).toMatchObject({ page: 2, lineOffset: 0 });
+    expect(broken.scenePageBreak).toBe("new-page");
+    // Explicit break before a scene: no double blank page.
+    const explicit = paginateScreenplay(
+      [scenes[0], scenes[1], { type: "page_break", text: "" },
+        scenes[2], scenes[3]],
+      { scenePageBreak: "new-page" });
+    expect(pageLines(explicit)).toEqual([3, 3]);
+    // Exactly-full page before a scene: no blank page either.
+    const full = paginateScreenplay(
+      [lines("action", 55), scenes[2], scenes[3]],
+      { scenePageBreak: "new-page" });
+    expect(pageLines(full)).toEqual([55, 3]);
+    // Scene estimates honour the rule.
+    const script: ScreenplayScript = { titlePage: [], elements: scenes };
+    expect(extractScenes(script, { scenePageBreak: "new-page" })
+      .map((scene) => scene.pageEstimate)).toEqual([1, 2]);
+    // Flow: scene two's heading sits 4 lines into page 1 (1 1/8).
+    expect(extractScenes(script).map((scene) => scene.pageEstimate))
+      .toEqual([1, 1.125]);
+  });
+
+  it("title page is one unnumbered page outside script pages/runtime", () => {
+    const script = parseFountain(
+      "Title: The Long Night\nAuthor: Jane\n\nINT. ROOM - DAY\n\nBeat.\n");
+    const result = paginateScript(script);
+    expect(result.titlePage).toMatchObject({
+      entryCount: 2, pages: 1, countedInScriptPages: false,
+    });
+    expect(result.pageCount).toBe(1);
+    expect(result.estimatedPages).toBe(0.125);
+    expect(result.totalPagesIncludingTitlePage).toBe(1.125);
+    expect(result.label).toContain("+ unnumbered title page");
+    // Runtime and scene positions ignore the title page.
+    expect(result.estimatedRuntimeMinutes)
+      .toBe(paginateScreenplay(script.elements).estimatedRuntimeMinutes);
+    expect(extractScenes(script)[0].pageEstimate).toBe(1);
+    // Title page alone: zero script pages, one total page.
+    const titleOnly = paginateScript(
+      parseFountain("Title: X\nAuthor: Jane\n"));
+    expect(titleOnly).toMatchObject({
+      pageCount: 0, estimatedPages: 0, totalPagesIncludingTitlePage: 1,
+    });
+    expect(titleOnly.label).toContain("Estimated 0 pages");
+    // No title page: null, totals identical, label unchanged.
+    const bare = paginateScreenplay(script.elements);
+    expect(bare.titlePage).toBeNull();
+    expect(bare.totalPagesIncludingTitlePage).toBe(bare.estimatedPages);
+    expect(bare.label).not.toContain("title page");
+    // Blank entries do not invent a title page.
+    expect(paginateScreenplay([], { titlePage: [{ key: "", value: " " }] })
+      .titlePage).toBeNull();
+  });
+
+  it("per-act runtime from act sections, preamble included honestly", () => {
+    const acts: ScreenplayElement[] = [
+      { type: "section", text: "Act One", depth: 1 },
+      lines("action", 20),
+      { type: "section", text: "Act Two", depth: 1 },
+      lines("action", 10),
+    ];
+    const result = paginateScreenplay(acts, { linesPerPage: 20 });
+    expect(result.acts.map((act) => [
+      act.kind, act.label, act.pageEstimate,
+      act.estimatedPages, act.estimatedRuntimeMinutes,
+    ])).toEqual([
+      ["act", "Act One", 1, 1, 1],
+      ["act", "Act Two", 2, 0.5, 0.5],
+    ]);
+    expect(result.acts[1].runtimeLabel).toBe("~4/8 min");
+    // Act pages sum to the script estimate.
+    expect(result.acts.reduce((sum, act) => sum + act.estimatedPages, 0))
+      .toBe(result.estimatedPages);
+    // Material before Act One is a preamble segment, not hidden.
+    const preamble = paginateScreenplay([
+      lines("action", 10),
+      { type: "section", text: "Act One", depth: 1 },
+      lines("action", 9),
+    ], { linesPerPage: 20 });
+    expect(preamble.acts.map((act) => [act.kind, act.index, act.label]))
+      .toEqual([
+        ["preamble", 0, "Before Act One"],
+        ["act", 1, "Act One"],
+      ]);
+    expect(preamble.acts.reduce((sum, act) => sum + act.estimatedPages, 0))
+      .toBe(preamble.estimatedPages);
+    // Scene counts ride along; empty acts report zero, not a phantom.
+    const withScenes = paginateScreenplay([
+      { type: "section", text: "ACT 1", depth: 1 },
+      { type: "scene_heading", text: "INT. ONE - DAY" },
+      { type: "action", text: "Beat." },
+      { type: "section", text: "Act II - The Turn", depth: 2 },
+      { type: "section", text: "Act Three", depth: 1 },
+      { type: "scene_heading", text: "INT. TWO - NIGHT" },
+      { type: "action", text: "Beat." },
+    ]);
+    expect(withScenes.acts.map((act) => [act.label, act.scenes]))
+      .toEqual([["ACT 1", 1], ["Act II - The Turn", 0], ["Act Three", 1]]);
+    expect(withScenes.acts[1].estimatedPages).toBe(0);
+    expect(withScenes.acts[1].runtimeLabel).toBe("0 min");
+    // No act sections: empty, and lookalikes do not count.
+    expect(paginateScreenplay([lines("action", 3)]).acts).toEqual([]);
+    const section = (text: string): ScreenplayElement =>
+      ({ type: "section", text, depth: 1 });
+    expect(isActSection(section("Act One"))).toBe(true);
+    expect(isActSection(section("ACT 2"))).toBe(true);
+    expect(isActSection(section("Act Break"))).toBe(false);
+    expect(isActSection(section("Sequence One"))).toBe(false);
+    expect(isActSection({ type: "action", text: "Act One" })).toBe(false);
+  });
+
+  it("act page-break option starts acts fresh without a leading blank", () => {
+    const elements: ScreenplayElement[] = [
+      { type: "section", text: "Act One", depth: 1 },
+      lines("action", 10),
+      { type: "section", text: "Act Two", depth: 1 },
+      { type: "scene_heading", text: "INT. TWO - NIGHT" },
+      { type: "action", text: "Beat." },
+    ];
+    expect(paginateScreenplay(elements).pageCount).toBe(1);
+    const broken = paginateScreenplay(elements, { actPageBreak: true });
+    expect(broken.pageCount).toBe(2);
+    expect(broken.placements[3]).toMatchObject({ page: 2, lineOffset: 0 });
+    expect(broken.acts[1].pageEstimate).toBe(2);
+  });
+
+  it("invariants hold on a mixed script; input and round-trip untouched", () => {
+    const script = parseFountain(
+      "Title: Mixed\nAuthor: Jane\n\n# Act One\n\nINT. ROOM - DAY\n\n" +
+      `${"Beat. ".repeat(400)}\n\nJANE\n${"word ".repeat(300)}\n\n` +
+      "# Act Two\n\nINT. HALL - NIGHT\n\nEnd.\n");
+    const before = JSON.stringify(script);
+    const generated = generateFountain(script);
+    const result = paginateScript(script, {
+      scenePageBreak: "new-page", actPageBreak: true,
+    });
+    expect(result.isEstimate).toBe(true);
+    expect(result.label).toContain("lines/page estimate");
+    for (const page of result.pages) {
+      expect(page.formattedLines).toBeLessThanOrEqual(result.linesPerPage);
+      expect(page.remainingLines)
+        .toBe(result.linesPerPage - page.formattedLines);
+    }
+    expect(result.pages.reduce((sum, page) => sum + page.formattedLines, 0))
+      .toBe(result.totalFormattedLines);
+    expect(result.continuations.length).toBeGreaterThan(0);
+    for (const continuation of result.continuations) {
+      expect(continuation.toPage).toBe(continuation.fromPage + 1);
+    }
+    expect(result.acts.map((act) => act.label))
+      .toEqual(["Act One", "Act Two"]);
+    expect(JSON.stringify(script)).toBe(before);
+    expect(generateFountain(parseFountain(generated))).toBe(generated);
   });
 });

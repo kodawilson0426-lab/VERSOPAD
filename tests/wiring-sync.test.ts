@@ -24,6 +24,10 @@ import {
   validateBackupPassphrase,
 } from "../src/screens/libraryWiring";
 import {
+  isSecureStoreResetError,
+  runSecureStoreReset,
+} from "../src/components/SyncPanel";
+import {
   createSecureOAuthTokenStore,
   loadProviderSecret,
   oauthRedirectUri,
@@ -540,5 +544,79 @@ describe("provider sync state + Firebase helpers (D1)", () => {
     expect(parseStoredFirebaseSession(JSON.stringify(session))).toEqual(session);
     expect(parseStoredFirebaseSession("{broken")).toBeNull();
     expect(parseStoredFirebaseSession(null)).toBeNull();
+  });
+});
+
+describe("secure-store reset recovery (lane IC)", () => {
+  it("detects only the native errors that call for a reset", () => {
+    // Exact SecureStore.kt messages (invalidated get/set, damaged key).
+    expect(
+      isSecureStoreResetError(
+        "The device secure-store key was invalidated, so this saved secret can no longer be read. Reset the secure store and re-enter it.",
+      ),
+    ).toBe(true);
+    expect(
+      isSecureStoreResetError(
+        "The device secure-store key was invalidated, so saved secrets can no longer be read. Reset the secure store and re-enter them.",
+      ),
+    ).toBe(true);
+    expect(
+      isSecureStoreResetError(
+        "The device secure-store key is damaged. Reset the secure store and re-enter saved secrets.",
+      ),
+    ).toBe(true);
+    // Generic failures: re-entering one secret is the smaller fix;
+    // these must not surface the destructive reset at the top.
+    expect(
+      isSecureStoreResetError("Saved secret could not be decrypted; re-enter it"),
+    ).toBe(false);
+    expect(isSecureStoreResetError("Could not encrypt the secret")).toBe(false);
+    expect(isSecureStoreResetError("Network request failed")).toBe(false);
+    expect(isSecureStoreResetError(null)).toBe(false);
+    expect(isSecureStoreResetError(undefined)).toBe(false);
+    expect(isSecureStoreResetError("")).toBe(false);
+  });
+
+  it("runs the bridge reset when present", async () => {
+    let calls = 0;
+    const outcome = await runSecureStoreReset(async () => {
+      calls += 1;
+    });
+    expect(outcome).toEqual({ ok: true });
+    expect(calls).toBe(1);
+  });
+
+  it("is honest setup-needed when the bridge method is absent", async () => {
+    for (const absent of [undefined, null, "secureStoreReset", 42, {}]) {
+      const outcome = await runSecureStoreReset(absent);
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.reason).toBe("unavailable");
+        expect(outcome.message).toContain("Setup needed");
+        // Never steer the user to the document-deleting workaround.
+        expect(outcome.message).toContain("deletes your documents");
+      }
+    }
+  });
+
+  it("reports failure with the native message and documents untouched", async () => {
+    const outcome = await runSecureStoreReset(async () => {
+      throw new Error(
+        "Saved secrets were cleared, but the old secure-store key could not be removed",
+      );
+    });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.reason).toBe("failed");
+      // Partial-clear honesty: the native detail survives, and the
+      // copy admits credentials may already be gone.
+      expect(outcome.message).toContain("could not be removed");
+      expect(outcome.message).toContain("may already be cleared");
+      expect(outcome.message).toContain("documents are untouched");
+    }
+    const syncThrow = await runSecureStoreReset(() => {
+      throw new Error("Could not clear the saved secrets");
+    });
+    expect(syncThrow.ok).toBe(false);
   });
 });

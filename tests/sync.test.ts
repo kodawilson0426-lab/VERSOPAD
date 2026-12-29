@@ -498,3 +498,299 @@ describe("WebDAV sync adapter", () => {
     expect(new WebDavSyncError("AUTH_FAILED", "x")).toBeInstanceOf(Error);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Lane G7 error-path hardening. Real-server verification (WsgiDAV
+// 4.4.1 + PocketBase 0.40.6, local) is recorded in
+// docs/lanes/G7-cloud-verify.md; the scripted transports below are
+// doubles used only to inject errors a healthy server will not
+// produce on demand (507, malformed PROPFIND, hangs, redirects).
+// ---------------------------------------------------------------------------
+
+describe("WebDAV G7 error paths (scripted transport double)", () => {
+  type Handler = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) =>
+    Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
+
+  function scripted(handler: Handler, options: { requestTimeoutMs?: number } = {}) {
+    const requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const store = new InMemoryCredentialStore();
+    return {
+      requests,
+      async client() {
+        await store.set({ username: "jane", password: "server-app-password" });
+        return new WebDavSyncClient({
+          config: { baseUrl: "https://dav.example.com/dav/" },
+          credentialStore: store,
+          fetch: async (url, init) => {
+            requests.push({ url, method: init.method, headers: init.headers });
+            return handler(url, init);
+          },
+          ...options,
+        });
+      },
+    };
+  }
+
+  const reply = (status: number, body = "", headers: Record<string, string> = {}) => ({
+    status,
+    headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+    text: async () => body,
+  });
+
+  const propfindFile = (etag: string, extra = "") =>
+    '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>' +
+    "<d:href>/dav/VersoPad/versopad-library.versopad-backup</d:href>" +
+    `<d:propstat><d:prop><d:getetag>${etag}</d:getetag>` +
+    "<d:getlastmodified>Mon, 28 Dec 2026 22:59:00 GMT</d:getlastmodified>" +
+    `<d:getcontentlength>881</d:getcontentlength><d:resourcetype/>${extra}` +
+    "</d:prop></d:propstat></d:response></d:multistatus>";
+
+  it("unquoted PROPFIND etag matches quoted PUT etag (WsgiDAV regression)", async () => {
+    // Real WsgiDAV 4.4.1: getetag unquoted in XML, ETag header quoted.
+    // Raw comparison made every same-device re-upload a false conflict.
+    let stored = "";
+    let counter = 0;
+    const { client } = scripted(async (_url, init) => {
+      if (init.method === "PROPFIND") {
+        return stored
+          ? reply(207, propfindFile(`2728-1798498740-${counter}`))
+          : reply(404);
+      }
+      if (init.method === "MKCOL") return reply(201);
+      if (init.method === "PUT") {
+        stored = init.body ?? "";
+        counter++;
+        return reply(201, "", { etag: `"2728-1798498740-${counter}"` });
+      }
+      if (init.method === "GET") return reply(200, stored, { etag: `"2728-1798498740-${counter}"` });
+      return reply(405);
+    });
+    const dav = await client();
+    const first = await dav.uploadBundle({ library: library(), passphrase: PASS, state: createSyncState("a") });
+    expect(first.status).toBe("uploaded");
+    if (first.status !== "uploaded") throw new Error("unreachable");
+    expect(first.etag).toBe('"2728-1798498740-1"');
+    const second = await dav.uploadBundle({
+      library: library({ documents: [doc({ bodyText: "v2" })] }),
+      passphrase: PASS,
+      state: first.state,
+    });
+    expect(second.status).toBe("uploaded");
+  });
+
+  it("403/507/409/redirect are specific clean errors; state and remote untouched", async () => {
+    const cases: Array<{ status: number; code: string; contains: string }> = [
+      { status: 403, code: "AUTH_FAILED", contains: "forbade" },
+      { status: 507, code: "HTTP_ERROR", contains: "out of storage" },
+      { status: 409, code: "HTTP_ERROR", contains: "folder conflict" },
+      { status: 302, code: "HTTP_ERROR", contains: "redirected" },
+      { status: 500, code: "HTTP_ERROR", contains: "internal error" },
+    ];
+    for (const { status, code, contains } of cases) {
+      const { client } = scripted(async (_url, init) => {
+        if (init.method === "PROPFIND") return reply(404);
+        if (init.method === "MKCOL") return reply(201);
+        return reply(status, "nope"); // PUT fails
+      });
+      const dav = await client();
+      const state = createSyncState("a");
+      const err = await dav
+        .uploadBundle({ library: library(), passphrase: PASS, state })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WebDavSyncError);
+      expect((err as WebDavSyncError).code).toBe(code);
+      expect((err as WebDavSyncError).status).toBe(status);
+      expect((err as WebDavSyncError).message).toContain(contains);
+      expect((err as WebDavSyncError).message.toLowerCase()).toContain("nothing was overwritten");
+      expect(state.remoteEtag).toBeNull();
+    }
+    // 401 keeps its own message.
+    const { client } = scripted(async () => reply(401));
+    const dav = await client();
+    await expect(dav.probe()).rejects.toMatchObject({ code: "AUTH_FAILED", status: 401 });
+  });
+
+  it("malformed PROPFIND never reads as an existing backup", async () => {
+    const bodies = [
+      "<html><body>Please log in</body></html>",
+      '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"></d:multistatus>',
+      "not xml at all",
+      // Collection where the bundle file should be.
+      '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>' +
+        "<d:href>/dav/VersoPad/versopad-library.versopad-backup/</d:href>" +
+        "<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>" +
+        "</d:response></d:multistatus>",
+    ];
+    for (const body of bodies) {
+      const { client } = scripted(async () => reply(207, body));
+      const dav = await client();
+      const err = await dav.probe().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WebDavSyncError);
+      expect((err as WebDavSyncError).code).toBe("HTTP_ERROR");
+      expect((err as WebDavSyncError).message).toContain("Nothing was overwritten");
+    }
+    // Out-of-range numeric entity must not throw out of the parser
+    // (String.fromCodePoint RangeError): it is dropped, not fatal.
+    const entity = scripted(async () =>
+      reply(207, propfindFile("x").replace("versopad-library", "versopad-&#999999999;library")),
+    );
+    const entityDav = await entity.client();
+    await expect(entityDav.probe()).resolves.toMatchObject({ exists: true });
+  });
+
+  it("timeout is a clean NETWORK_ERROR (probe and PUT wording)", async () => {
+    const hanging = scripted(() => new Promise(() => undefined), { requestTimeoutMs: 20 });
+    const dav = await hanging.client();
+    const err = await dav.probe().catch((e: unknown) => e);
+    expect((err as WebDavSyncError).code).toBe("NETWORK_ERROR");
+    expect((err as WebDavSyncError).message).toContain("did not answer in time");
+
+    const putHangs = scripted(
+      async (_url, init) => {
+        if (init.method === "PROPFIND") return reply(404);
+        if (init.method === "MKCOL") return reply(201);
+        return new Promise(() => undefined);
+      },
+      { requestTimeoutMs: 20 },
+    );
+    const dav2 = await putHangs.client();
+    const putErr = await dav2
+      .uploadBundle({ library: library(), passphrase: PASS, state: createSyncState("a") })
+      .catch((e: unknown) => e);
+    expect((putErr as WebDavSyncError).code).toBe("NETWORK_ERROR");
+    expect((putErr as WebDavSyncError).message).toContain("may or may not have reached the server");
+  });
+
+  it("verify-after-PUT: redirected/rewritten PUT is a conflict, not a fake success", async () => {
+    const oldBundle = await encryptBundle(
+      { documents: [doc({ bodyText: "old remote version" })] },
+      PASS,
+    );
+    const { client } = scripted(async (_url, init) => {
+      if (init.method === "PROPFIND") return reply(207, propfindFile('"etag-old"'));
+      if (init.method === "MKCOL") return reply(405);
+      // Transport followed a 302 and rewrote PUT to GET: HTTP 200,
+      // old bytes, nothing stored.
+      if (init.method === "PUT") return reply(200, oldBundle, { etag: '"etag-old"' });
+      if (init.method === "GET") return reply(200, oldBundle, { etag: '"etag-old"' });
+      return reply(405);
+    });
+    const dav = await client();
+    const state = { ...createSyncState("a"), remoteEtag: '"etag-old"' };
+    const result = await dav.uploadBundle({ library: library(), passphrase: PASS, state });
+    expect(result.status).toBe("conflict");
+    if (result.status !== "conflict") throw new Error("unreachable");
+    expect(result.remoteBundleText).toBe(oldBundle);
+    expect(result.state).toEqual(state);
+  });
+
+  it("PUT accepted but read-back 404 is a clean error, not success", async () => {
+    const { client } = scripted(async (_url, init) => {
+      if (init.method === "PROPFIND") return reply(404);
+      if (init.method === "MKCOL") return reply(201);
+      if (init.method === "PUT") return reply(201, "", { etag: '"e1"' });
+      return reply(404);
+    });
+    const dav = await client();
+    const err = await dav
+      .uploadBundle({ library: library(), passphrase: PASS, state: createSyncState("a") })
+      .catch((e: unknown) => e);
+    expect((err as WebDavSyncError).code).toBe("HTTP_ERROR");
+    expect((err as WebDavSyncError).message).toContain("no backup was there");
+  });
+
+  it("weak ETag never goes into If-Match (overwrite cannot 412 forever)", async () => {
+    let stored = await encryptBundle({ documents: [doc({ bodyText: "old" })] }, PASS);
+    const { client, requests } = scripted(async (_url, init) => {
+      if (init.method === "PROPFIND") return reply(207, propfindFile('W/"weak-1"'));
+      if (init.method === "MKCOL") return reply(405);
+      if (init.method === "PUT") {
+        stored = init.body ?? "";
+        return reply(204, "", { etag: 'W/"weak-2"' });
+      }
+      if (init.method === "GET") return reply(200, stored, { etag: 'W/"weak-2"' });
+      return reply(405);
+    });
+    const dav = await client();
+    const result = await dav.uploadBundle({
+      library: library(),
+      passphrase: PASS,
+      state: createSyncState("a"),
+      overwriteRemote: true,
+    });
+    expect(result.status).toBe("uploaded");
+    const put = requests.find((r) => r.method === "PUT");
+    expect(put?.headers["If-Match"]).toBeUndefined();
+  });
+
+  it("empty download, colon username, and traversal listing are refused cleanly", async () => {
+    const { client } = scripted(async () => reply(200, ""));
+    const dav = await client();
+    await expect(dav.downloadRawBundle()).rejects.toMatchObject({ code: "HTTP_ERROR" });
+    await expect(dav.listCollection(["..", "etc"])).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+
+    const store = new InMemoryCredentialStore();
+    await store.set({ username: "ja:ne", password: "x" });
+    const colonDav = new WebDavSyncClient({
+      config: { baseUrl: "https://dav.example.com/dav/" },
+      credentialStore: store,
+      fetch: async () => reply(207, propfindFile('"e"')),
+    });
+    await expect(colonDav.probe()).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+});
+
+describe("per-docType coverage (Jane: every workspace, uniformly)", () => {
+  const ALL_TYPES = ["song", "novel", "poem", "screenplay", "journal", "general"] as const;
+
+  it("encrypted bundle round-trips every docType, private as ciphertext only", async () => {
+    const documents = ALL_TYPES.flatMap((docType, i) => [
+      doc({ id: `${docType}-plain`, docType, title: `${docType} title`, bodyText: `${docType} words` }),
+      // Private form of the same docType, exactly as stored.
+      doc({
+        id: `${docType}-private`,
+        docType,
+        title: "Private entry",
+        bodyJson: "c2VjcmV0Y2lwaGVydGV4dA==",
+        bodyText: "",
+        metadata: {
+          private: true,
+          crypto: { salt: "AAAAAAAAAAAAAAAAAAAAAA==", iv: "AAAAAAAAAAAAAAAA", iterations: 210_000 },
+        },
+        updatedAt: 1_700_000_100_000 + i,
+      }),
+    ]);
+    const text = await encryptBundle({ documents }, PASS);
+    for (const docType of ALL_TYPES) {
+      expect(text).not.toContain(`${docType} title`);
+      expect(text).not.toContain(`${docType} words`);
+    }
+    const decrypted = await decryptBundle(text, PASS);
+    expect(decrypted.documents).toEqual(documents);
+    expect(new Set(decrypted.documents.map((d) => d.docType))).toEqual(new Set(ALL_TYPES));
+    // planImport is docType-agnostic: same classification rules.
+    const plan = await planImport(decrypted, { documents: [] });
+    expect(plan.counts.new).toBe(documents.length);
+  });
+
+  it("unlocked private plaintext is refused for every docType", async () => {
+    for (const docType of ALL_TYPES) {
+      const leaking = {
+        documents: [
+          doc({
+            id: `${docType}-leak`,
+            docType,
+            title: "Real Title",
+            bodyText: "readable private words",
+            metadata: { private: true },
+          }),
+        ],
+      };
+      await expect(encryptBundle(leaking, PASS)).rejects.toMatchObject({
+        code: "INVALID_INPUT",
+      });
+    }
+  });
+});

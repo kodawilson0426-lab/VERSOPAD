@@ -60,6 +60,12 @@
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
+.vp-sp-scenes__estimate {
+  font-size: var(--vp-text-xs, 0.75rem);
+  color: var(--vp-color-muted, #9ba1b1);
+  padding: var(--vp-space-2, 8px) var(--vp-space-3, 12px);
+  border-bottom: 1px solid var(--vp-color-border, #2b2e38);
+}
 .vp-sp-scene__meta,
 .vp-sp-character__meta {
   font-size: var(--vp-text-xs, 0.75rem);

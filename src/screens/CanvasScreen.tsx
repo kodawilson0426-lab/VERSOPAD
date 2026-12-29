@@ -16,6 +16,18 @@
  * export of plaintext requires unlock + explicit confirmation, JSON
  * ciphertext backup exports the stored envelope; locking (manual, auto,
  * or app background via App) drops every plaintext reference on screen.
+ *
+ * Encrypted private takes (lane I2, H1 contract): PerformanceStrip
+ * gets a live privateTakes adapter (passphrase pulled from the
+ * session per operation, never snapshotted) so private recording
+ * saves ciphertext and refuses while locked. Make-private encrypts
+ * legacy takes after the document save lands; change-passphrase
+ * re-encrypts takes while both passphrases are known and rolls the
+ * whole change back if any take cannot move; remove-privacy
+ * decrypts takes to plaintext first and aborts if any cannot, so no
+ * take is ever silently stranded under a forgotten passphrase.
+ * Migration logic/messages live in canvasWiring; the take store is
+ * dynamically imported so the audio chunk stays lazy.
  */
 
 import {
@@ -37,14 +49,21 @@ import type {
 } from "../contract";
 import {
   loadDocument,
+  micPermissionState,
+  openAppSettings,
   saveDocument,
   shareFile,
   shareText,
 } from "../native/bridge";
-import type { DocumentMetadataV3, VersoDocumentV3 } from "../native/bridge";
+import type {
+  DocumentMetadataV3,
+  MicPermissionResult,
+  VersoDocumentV3,
+} from "../native/bridge";
 import { VersoEditor, getSections } from "../editor";
 import type { VersoEditorHandle } from "../editor";
-import { docJsonToText } from "../editor/text";
+import { countTextStats, docJsonToText } from "../editor/text";
+import type { TextStats } from "../editor/text";
 import { SaveStatus } from "../components/SaveStatus";
 import type { SaveState } from "../components/SaveStatus";
 import { StatsBar } from "../components/StatsBar";
@@ -57,7 +76,17 @@ import { CommandPalette } from "../components/CommandPalette";
 import type { PaletteCommand } from "../components/CommandPalette";
 import { sectionsFromBodyJson } from "../components/sections";
 import { analyzeTextM1, listOverridesM1 } from "../components/m1Bridge";
-import { importFromFile } from "../components/importExport";
+import {
+  buildCompiledExport,
+  compileSurfaceForDocType,
+  importFromFile,
+  planCompiledExport,
+} from "../components/importExport";
+import type {
+  CompileFormat,
+  CompileSurface,
+} from "../components/importExport";
+import { useDialogFocusTrap } from "../creative/panelUi";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
 import {
   isPrivateDocument,
@@ -69,17 +98,18 @@ import {
 } from "../journal/session";
 import { assessPassphrase } from "../journal/crypto";
 import type { PrivateDocumentSession } from "../journal/session";
+import { useVersoSettings } from "../settings";
 import {
   createClipboardStore,
+  createInboxStore,
   createSnapshotStore,
   insertTextFor,
   presentationFromSections,
 } from "../creative";
-import type { Clip, SnapshotSummary } from "../creative";
+import type { Clip, Idea, InboxStore, SnapshotSummary } from "../creative";
 import { PresentationView } from "../creative/PresentationView";
 import {
   buildBoardCards,
-  countWords,
   createEntity,
   createEntityStore,
   entitiesByCard,
@@ -98,30 +128,72 @@ import {
 } from "../screenplay";
 import {
   DOC_TYPE_LABELS,
+  EMPTY_WRITING_GOALS,
   SECTION_KINDS_BY_DOC_TYPE,
+  analysisDebounceMs,
+  appendIdeaSectionToBodyJson,
+  convertIdeaToSectionWithReopen,
+  defaultIdeaSectionKind,
+  ideaSectionKindOptions,
+  analysisOverrides,
+  audioVariantForDocType,
+  buildReaderInput,
+  clearWritingGoals,
+  loadWritingGoals,
+  parseWritingGoalInput,
+  privateTakeAccessFor,
+  recordDisabledReasonFor,
+  runBeatEncryption,
+  runLegacyTakeEncryption,
+  runPassphraseChangeBeatMigration,
+  runPassphraseChangeTakeMigration,
+  runRemovePrivacyBeatDecryption,
+  runRemovePrivacyTakeDecryption,
+  recordWritingGoalsDelta,
+  saveWritingGoals,
+  toolbarScrollAffordance,
   beatsPerBarFromMetadata,
+  cancelDeferredLock,
   blobToBase64,
   buildCanvasCommands,
   buildExport,
   bytesToBase64,
+  canvasCompileLabel,
+  canvasCompilePrivateNotice,
+  canvasCompileRefusal,
   cleanMetadata,
+  compileDocumentFromCanvasPayload,
   describeCleanupCounts,
   editorPlaceholder,
   exportFormatsFor,
+  isRetryableSaveError,
+  lastWordOfText,
   lineUnitLabel,
   mergeMetadata,
   parseTagsInput,
   planPlaintextCleanup,
   planRemovePrivacy,
+  pureFocusHud,
   privateGates,
   removePrivacyConfirmData,
   reorderBodyJsonSections,
+  rhymeGroupsEqual,
+  saveRetryDelayMs,
+  scheduleDeferredLock,
+  sectionsEqual,
   sceneReorderSectionIds,
   sectionAtLine,
   sectionKindLabel,
+  typewriterFraction,
   validatePassphrasePair,
 } from "./canvasWiring";
-import type { CanvasExportFormat } from "./canvasWiring";
+import type {
+  CanvasExportFormat,
+  RemovePrivacyBeatState,
+  TakeMigrationProgressLike,
+  WritingGoals,
+  WritingGoalsStorage,
+} from "./canvasWiring";
 import {
   AlertIcon,
   ArrowDownIcon,
@@ -137,6 +209,7 @@ import {
   FocusIcon,
   HistoryIcon,
   ImportIcon,
+  LinesIcon,
   LockIcon,
   PerformIcon,
   PlusIcon,
@@ -186,9 +259,21 @@ const HistoryPanel = lazy(() =>
     default: m.HistoryPanel,
   })),
 );
+const InboxPanel = lazy(() =>
+  import("../components/InboxPanel").then((m) => ({
+    default: m.InboxPanel,
+  })),
+);
 const ScreenplayView = lazy(() =>
   import("../screenplay/ScreenplayView").then((m) => ({
     default: m.ScreenplayView,
+  })),
+);
+// Reader Mode (G9) is lazy: its extraction/typography code stays out
+// of the entry chunk until Jane actually opens the reader.
+const ReaderMode = lazy(() =>
+  import("../components/ReaderMode").then((m) => ({
+    default: m.ReaderMode,
   })),
 );
 
@@ -204,7 +289,7 @@ function PanelLoading({ label }: { label: string }) {
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
-const ANALYSIS_DEBOUNCE_MS = 400;
+// Analysis debounce scales with document size (canvasWiring).
 const CHROME_HIDE_DELAY_MS = 1200;
 const STRICTNESS_STORAGE_KEY = "versopad.rhymeStrictness";
 
@@ -224,9 +309,11 @@ type LoadState = "loading" | "ready" | "error";
 type ToolTab =
   | "flow"
   | "perform"
+  | "voice"
   | "board"
   | "entities"
   | "history"
+  | "inbox"
   | "clips"
   | "screenplay"
   | "details";
@@ -234,13 +321,25 @@ type ToolTab =
 const TOOL_TABS: { id: ToolTab; label: string; Icon: typeof FlowIcon }[] = [
   { id: "flow", label: "Flow", Icon: FlowIcon },
   { id: "perform", label: "Perform", Icon: PerformIcon },
+  { id: "voice", label: "Voice notes", Icon: PerformIcon },
   { id: "board", label: "Board", Icon: BoardIcon },
   { id: "entities", label: "People & places", Icon: EntityIcon },
   { id: "history", label: "History", Icon: HistoryIcon },
+  { id: "inbox", label: "Ideas", Icon: LinesIcon },
   { id: "clips", label: "Clipboard", Icon: ClipIcon },
   { id: "screenplay", label: "Screenplay", Icon: ScreenplayIcon },
   { id: "details", label: "Details", Icon: TagIcon },
 ];
+
+/** localStorage for writing goals; access itself can throw (privacy
+ *  mode / disabled storage), so every caller goes through here. */
+function writingGoalsStorage(): WritingGoalsStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 function initialStrictness(): number {
   try {
@@ -291,6 +390,12 @@ export function CanvasScreen({
   const [showLeavePrompt, setShowLeavePrompt] = useState(false);
 
   const [analysis, setAnalysis] = useState<TextAnalysis | null>(null);
+  // Word/line counts from the editor extraction (or one scan on adopt),
+  // so render never splits/matches the whole bodyText per keystroke.
+  const [textStats, setTextStats] = useState<TextStats>({
+    wordCount: 0,
+    nonEmptyLineCount: 0,
+  });
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [sections, setSections] = useState<SectionInfo[]>([]);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
@@ -299,6 +404,11 @@ export function CanvasScreen({
   const [strictness, setStrictness] = useState<number>(initialStrictness);
   const [overrides, setOverrides] = useState<PronunciationOverrides>({});
   const [focusMode, setFocusMode] = useState(false);
+  // Pure Focus: chrome-free writing + paragraph stage-light +
+  // typewriter scrolling + session HUD. Universal across docTypes.
+  const [pureFocus, setPureFocus] = useState(false);
+  const [pureElapsedMs, setPureElapsedMs] = useState(0);
+  const settings = useVersoSettings();
   const [chromeHidden, setChromeHidden] = useState(false);
   const [wordLabOpen, setWordLabOpen] = useState(false);
   const [wordLabSeed, setWordLabSeed] = useState("");
@@ -309,9 +419,42 @@ export function CanvasScreen({
     format: CanvasExportFormat;
     label: string;
   } | null>(null);
+  /* Canvas compile sheet (L3): the open document only, incl. a
+   * private entry while unlocked. The sheet holds the cleared
+   * plaintext document in memory for preview; closing or locking
+   * drops it, and nothing is shared until the Compile tap. */
+  const [compileSheet, setCompileSheet] = useState<{
+    doc: ReturnType<typeof compileDocumentFromCanvasPayload>;
+    surface: CompileSurface;
+    isPrivate: boolean;
+  } | null>(null);
+  const [compileOpening, setCompileOpening] = useState(false);
+  const [compileBusy, setCompileBusy] = useState(false);
+  const [compileError, setCompileError] = useState<string | null>(null);
+  const [compileTitle, setCompileTitle] = useState("");
+  const [compileAuthor, setCompileAuthor] = useState("");
+  const [compileSubtitle, setCompileSubtitle] = useState("");
+  const [compileFormat, setCompileFormat] = useState<CompileFormat>("docx");
+  const compileSheetRef = useRef<HTMLElement>(null);
+  const compileCloseRef = useRef<HTMLButtonElement>(null);
   const [toolTab, setToolTab] = useState<ToolTab | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [micState, setMicState] = useState<MicPermissionResult | null>(null);
+  const [toolbarAffordance, setToolbarAffordance] = useState({
+    canScrollLeft: false,
+    canScrollRight: false,
+  });
+  /* Daily/session goals (G-D3): device-local per document, never in
+   * metadata, never persisted for private documents (canvasWiring). */
+  const [writingGoals, setWritingGoals] =
+    useState<WritingGoals>(EMPTY_WRITING_GOALS);
+  const [sessionStartWords, setSessionStartWords] = useState<number | null>(
+    null,
+  );
+  const [dailyGoalInput, setDailyGoalInput] = useState("");
+  const [sessionGoalInput, setSessionGoalInput] = useState("");
   const [railSelectedId, setRailSelectedId] = useState<string | null>(null);
   const [railMenu, setRailMenu] = useState<"add" | "kind" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -319,6 +462,7 @@ export function CanvasScreen({
   /* Drawer data (refreshed on open / after writes) */
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
+  const [ideas, setIdeas] = useState<Idea[]>([]);
   const [entities, setEntities] = useState<BoardEntity[]>([]);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   /* Privacy completion (C3): make-private / change / cleanup, in Details */
@@ -330,6 +474,22 @@ export function CanvasScreen({
   /* Remove privacy (F1): armed inline confirm, unlocked private only.
    * The confirm tap is the only path to a plaintext payload. */
   const [removePrivacyConfirm, setRemovePrivacyConfirm] = useState(false);
+  /* Encrypted-take migrations (I2): live progress + a persistent
+   * honest notice (a 3.6s toast is too short for "takes still
+   * unencrypted"), and the exact encrypted-take count the armed
+   * remove-privacy confirm names (null = not checked yet). */
+  const [takeMigrationProgress, setTakeMigrationProgress] =
+    useState<string | null>(null);
+  const [takePrivacyNotice, setTakePrivacyNotice] = useState<string | null>(
+    null,
+  );
+  const [removePrivacyTakeCount, setRemovePrivacyTakeCount] = useState<
+    number | null
+  >(null);
+  /* Imported-beat state the armed remove-privacy confirm names (I4);
+   * null = not checked yet, confirm stays disabled like the count. */
+  const [removePrivacyBeatState, setRemovePrivacyBeatState] =
+    useState<RemovePrivacyBeatState | null>(null);
   const [cleanupCounts, setCleanupCounts] = useState<{
     snapshots: number;
     clips: number;
@@ -343,6 +503,18 @@ export function CanvasScreen({
 
   const snapshotStoreRef = useRef(createSnapshotStore());
   const clipboardStoreRef = useRef(createClipboardStore());
+  // Inbox store creation can throw when local storage is unavailable;
+  // the Ideas tab then shows that honestly instead of crashing canvas.
+  const [inboxInit] = useState<{ store: InboxStore | null; error: string | null }>(
+    () => {
+      try {
+        return { store: createInboxStore(), error: null };
+      } catch (error) {
+        return { store: null, error: errorMessage(error) };
+      }
+    },
+  );
+  const inboxStoreRef = useRef<InboxStore | null>(inboxInit.store);
   const entityStoreRef = useRef(createEntityStore());
 
   // Refs mirror the latest editable content so timers, visibility flushes
@@ -360,6 +532,19 @@ export function CanvasScreen({
   const saveStateRef = useRef<SaveState>("saved");
   const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const saveRetryTimerRef = useRef<number | null>(null);
+  const saveFailuresRef = useRef(0);
+  // Bumped when the private entry locks: an in-flight save completing
+  // after the lock must not resurrect dirty/save UI over the locked
+  // screen (its stored ciphertext update still lands in storedRef).
+  const saveEpochRef = useRef(0);
+  const leavingRef = useRef(false);
+  const lockedPrivateRef = useRef(false);
+  const flushSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const pureFocusRef = useRef(false);
+  const pureStartRef = useRef(0);
+  const pureWordsAtStartRef = useRef(0);
+  const reducedMotionRef = useRef(false);
   const analysisTimerRef = useRef<number | null>(null);
   const analysisSeqRef = useRef(0);
   const chromeTimerRef = useRef<number | null>(null);
@@ -372,8 +557,59 @@ export function CanvasScreen({
   const strictnessRef = useRef(strictness);
   const overridesRef = useRef(overrides);
   const toolsOpenRef = useRef(false);
+  const readerOpenRef = useRef(false);
+  const readerReturnFocusRef = useRef<HTMLElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const writingGoalsRef = useRef<WritingGoals>(EMPTY_WRITING_GOALS);
+  const writingGoalsLoadedRef = useRef(false);
+  const goalPersistTimerRef = useRef<number | null>(null);
+  // Word-count baseline for daily-goal deltas; null until the first
+  // adopt, reset (without recording) on adopt/restore/import.
+  const lastCountedWordsRef = useRef<number | null>(null);
+  const sessionStartWordsRef = useRef<number | null>(null);
 
   const gates = privateGates(isPrivate, analysisOptedIn);
+
+  /* Encrypted private takes (I2): memoized live adapter for the
+   * strip. The passphrase is pulled from the session on every take
+   * operation (lazy auto-lock expiry fails closed) and is never
+   * snapshotted into state/props; lock events reach the strip so it
+   * drops cached keys and stops decrypted playback. Undefined for
+   * non-private documents (plaintext takes, like the document). */
+  const privateTakes = useMemo(
+    () => privateTakeAccessFor(privateSession, documentId, isPrivate),
+    [documentId, isPrivate, privateSession],
+  );
+
+  /** Take store, dynamically imported so the audio chunk stays lazy. */
+  const loadTakeStore = useCallback(async () => {
+    const { getTakeStore } = await import("../audio/takes");
+    return getTakeStore();
+  }, []);
+
+  /** Beat store (I4), same lazy route as the take store. */
+  const loadBeatStore = useCallback(async () => {
+    const { getBeatStore } = await import("../audio/beatStore");
+    return getBeatStore();
+  }, []);
+
+  /**
+   * Progress reporter for a take migration: honest counts on screen,
+   * and each processed take counts as activity so a long migration
+   * the user just started is not auto-locked out from under itself.
+   */
+  const takeMigrationProgressFor = useCallback(
+    (label: string) =>
+      (progress: TakeMigrationProgressLike): void => {
+        privateSession.touch(documentId);
+        if (mountedRef.current) {
+          setTakeMigrationProgress(
+            `${label} ${progress.done} of ${progress.total}…`,
+          );
+        }
+      },
+    [documentId, privateSession],
+  );
 
   useEffect(() => {
     strictnessRef.current = strictness;
@@ -385,21 +621,33 @@ export function CanvasScreen({
     analysisOptedInRef.current = analysisOptedIn;
   }, [analysisOptedIn]);
   useEffect(() => {
+    reducedMotionRef.current =
+      settings.reducedMotion ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }, [settings.reducedMotion]);
+  useEffect(() => {
     toolsOpenRef.current =
       wordLabOpen ||
       searchOpen ||
       exportMenuOpen ||
+      compileSheet !== null ||
       toolTab !== null ||
       paletteOpen ||
-      presenting;
+      presenting ||
+      readerOpen;
     if (toolsOpenRef.current) setChromeHidden(false);
-  }, [exportMenuOpen, paletteOpen, presenting, searchOpen, toolTab, wordLabOpen]);
+  }, [compileSheet, exportMenuOpen, paletteOpen, presenting, readerOpen, searchOpen, toolTab, wordLabOpen]);
 
   useEffect(() => {
     mountedRef.current = true;
+    // Reopening the same document cancels its pending leave-lock.
+    cancelDeferredLock(privateSession, documentId);
     return () => {
       mountedRef.current = false;
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (saveRetryTimerRef.current !== null) {
+        window.clearTimeout(saveRetryTimerRef.current);
+      }
       if (analysisTimerRef.current !== null) {
         window.clearTimeout(analysisTimerRef.current);
       }
@@ -409,7 +657,36 @@ export function CanvasScreen({
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      if (goalPersistTimerRef.current !== null) {
+        window.clearTimeout(goalPersistTimerRef.current);
+        goalPersistTimerRef.current = null;
+      }
+      // Flush any debounced writing-goal history before leaving;
+      // private documents never persist it (plaintext store).
+      if (!isPrivateRef.current && writingGoalsLoadedRef.current) {
+        saveWritingGoals(
+          writingGoalsStorage(),
+          documentId,
+          writingGoalsRef.current,
+        );
+      }
+      // Leaving the canvas (back, rapid doc switch — keyed by
+      // documentId) flushes any pending autosave instead of dropping
+      // the debounce timer with unsaved text, and locks a private
+      // document instead of leaving it unlocked in the app session
+      // until the idle timeout. prepareSave captures the passphrase
+      // synchronously inside flushSave, so the deferred lock cannot
+      // strand the in-flight encrypted save.
+      void flushSaveRef.current?.();
+      if (isPrivateRef.current) {
+        scheduleDeferredLock(privateSession, documentId, () =>
+          privateSession.lock(documentId),
+        );
+      }
     };
+    // Mount-once: documentId is fixed for this instance (keyed by App)
+    // and privateSession is app-stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setSaveStateBoth = useCallback((state: SaveState) => {
@@ -425,6 +702,39 @@ export function CanvasScreen({
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3600);
   }, []);
 
+  /* ---------- Writing goals (daily/session, device-local) ---------- */
+
+  const applyWritingGoals = useCallback(
+    (next: WritingGoals, persist: "now" | "debounced" | "never") => {
+      writingGoalsRef.current = next;
+      if (mountedRef.current) setWritingGoals(next);
+      // Plaintext store: never write history for a private document.
+      if (persist === "never" || isPrivateRef.current) return;
+      if (persist === "now") {
+        if (goalPersistTimerRef.current !== null) {
+          window.clearTimeout(goalPersistTimerRef.current);
+          goalPersistTimerRef.current = null;
+        }
+        saveWritingGoals(writingGoalsStorage(), documentId, next);
+        return;
+      }
+      if (goalPersistTimerRef.current !== null) {
+        window.clearTimeout(goalPersistTimerRef.current);
+      }
+      goalPersistTimerRef.current = window.setTimeout(() => {
+        goalPersistTimerRef.current = null;
+        if (!isPrivateRef.current) {
+          saveWritingGoals(
+            writingGoalsStorage(),
+            documentId,
+            writingGoalsRef.current,
+          );
+        }
+      }, 800);
+    },
+    [documentId],
+  );
+
   /* ---------- Analysis (debounced, race-guarded, private-gated) ---------- */
 
   const canAnalyzeNow = useCallback(
@@ -439,7 +749,9 @@ export function CanvasScreen({
       try {
         const result = await analyzeTextM1(text, {
           strictness: strictnessRef.current,
-          overrides: overridesRef.current,
+          // Slang seed under taught overrides (G-D2): seed words are
+          // known to analysis instead of reading "estimated".
+          overrides: analysisOverrides(overridesRef.current),
         });
         if (seq === analysisSeqRef.current && mountedRef.current) {
           setAnalysis(result);
@@ -462,7 +774,7 @@ export function CanvasScreen({
     analysisTimerRef.current = window.setTimeout(() => {
       analysisTimerRef.current = null;
       void runAnalysis(bodyTextRef.current);
-    }, ANALYSIS_DEBOUNCE_MS);
+    }, analysisDebounceMs(bodyTextRef.current.length));
   }, [canAnalyzeNow, runAnalysis]);
 
   // Strictness / override changes re-analyze so rhyme families update.
@@ -511,6 +823,10 @@ export function CanvasScreen({
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    if (saveRetryTimerRef.current !== null) {
+      window.clearTimeout(saveRetryTimerRef.current);
+      saveRetryTimerRef.current = null;
+    }
     if (inFlightSaveRef.current) {
       const ok = await inFlightSaveRef.current;
       if (!ok) return false;
@@ -522,6 +838,7 @@ export function CanvasScreen({
       ...currentFields(),
       metadataJson: JSON.stringify(metadataRef.current),
     };
+    const epoch = saveEpochRef.current;
     setSaveStateBoth("saving");
 
     const promise = (async (): Promise<boolean> => {
@@ -529,6 +846,16 @@ export function CanvasScreen({
         const payload = await prepareSave(snapshot, privateSession);
         const saved = await saveDocument(payload);
         storedRef.current = saved;
+        saveFailuresRef.current = 0;
+        if (epoch !== saveEpochRef.current) {
+          // Locked while this save was in flight. The ciphertext is
+          // stored; do not touch dirty/save UI over the locked screen
+          // (or over a fresh unlock's edits).
+          if (mountedRef.current && lockedPrivateRef.current) {
+            setLockNotice("Locked. Your last changes were saved.");
+          }
+          return true;
+        }
         if (mountedRef.current) {
           setLastSavedAt(saved.updatedAt);
           setSaveError(null);
@@ -546,8 +873,31 @@ export function CanvasScreen({
         }
         return true;
       } catch (error) {
+        if (epoch !== saveEpochRef.current) {
+          // Locked mid-save and the save failed: plaintext is already
+          // dropped, so there is nothing safe to retry from here.
+          if (mountedRef.current && lockedPrivateRef.current) {
+            setLockNotice(
+              "Locked. Changes since the last save could not be saved — the stored entry is unchanged.",
+            );
+          }
+          return false;
+        }
         if (mountedRef.current) setSaveError(errorMessage(error));
         setSaveStateBoth("error");
+        // Bounded automatic retry (canvasWiring.saveRetryDelayMs):
+        // transient store/bridge failures heal without Jane tapping
+        // retry; a locked-private refusal is never retried.
+        const delay = isRetryableSaveError(error)
+          ? saveRetryDelayMs(saveFailuresRef.current)
+          : null;
+        if (delay !== null && dirtyRef.current && mountedRef.current) {
+          saveFailuresRef.current += 1;
+          saveRetryTimerRef.current = window.setTimeout(() => {
+            saveRetryTimerRef.current = null;
+            void flushSaveRef.current?.();
+          }, delay);
+        }
         return false;
       }
     })();
@@ -559,8 +909,19 @@ export function CanvasScreen({
     return ok;
   }, [currentFields, privateSession, setSaveStateBoth]);
 
+  useEffect(() => {
+    flushSaveRef.current = flushSave;
+  }, [flushSave]);
+
   const scheduleSave = useCallback(() => {
     dirtyRef.current = true;
+    // A fresh edit restarts the retry backoff; the debounce below
+    // supersedes any pending retry timer.
+    saveFailuresRef.current = 0;
+    if (saveRetryTimerRef.current !== null) {
+      window.clearTimeout(saveRetryTimerRef.current);
+      saveRetryTimerRef.current = null;
+    }
     if (saveStateRef.current !== "saving") setSaveStateBoth("unsaved");
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -589,6 +950,7 @@ export function CanvasScreen({
   /** Metadata edit: full object, persisted promptly (WIRING §4). */
   const updateMetadata = useCallback(
     (next: DocumentMetadataV3, immediate = false) => {
+      if (isPrivateRef.current) privateSession.touch(documentId);
       metadataRef.current = next;
       setMetadata(next);
       if (immediate) {
@@ -598,7 +960,7 @@ export function CanvasScreen({
         scheduleSave();
       }
     },
-    [flushSave, scheduleSave],
+    [documentId, flushSave, privateSession, scheduleSave],
   );
 
   /* ---------- Load / unlock / lock ---------- */
@@ -631,8 +993,19 @@ export function CanvasScreen({
       const nextSections = readSections(fields.bodyJson);
       setSections(nextSections);
       setActiveSectionId(nextSections[0]?.id ?? null);
+      const stats = countTextStats(text);
+      setTextStats(stats);
+      // Daily-goal baseline resets on adopt (load/unlock/restore):
+      // adopting existing text is not writing it today. The session
+      // baseline is set once per canvas visit.
+      lastCountedWordsRef.current = stats.wordCount;
+      if (sessionStartWordsRef.current === null) {
+        sessionStartWordsRef.current = stats.wordCount;
+        setSessionStartWords(stats.wordCount);
+      }
       setSaveError(null);
       setSaveStateBoth("saved");
+      lockedPrivateRef.current = false;
       setLockedPrivate(false);
       setLoadState("ready");
       void runAnalysis(text);
@@ -654,10 +1027,28 @@ export function CanvasScreen({
         const priv = isPrivateDocument(doc);
         isPrivateRef.current = priv;
         setIsPrivate(priv);
+        if (!writingGoalsLoadedRef.current) {
+          writingGoalsLoadedRef.current = true;
+          if (priv) {
+            // Plaintext activity history must not sit beside an
+            // encrypted document (e.g. made private elsewhere).
+            clearWritingGoals(writingGoalsStorage(), documentId);
+            writingGoalsRef.current = EMPTY_WRITING_GOALS;
+            setWritingGoals(EMPTY_WRITING_GOALS);
+          } else {
+            const loaded = loadWritingGoals(
+              writingGoalsStorage(),
+              documentId,
+            );
+            writingGoalsRef.current = loaded;
+            setWritingGoals(loaded);
+          }
+        }
         setLastSavedAt(doc.updatedAt);
         const opened = await prepareOpen(doc, { session: privateSession });
         if (cancelled) return;
         if (opened.status === "locked") {
+          lockedPrivateRef.current = true;
           setLockedPrivate(true);
           setLoadState("ready");
           return;
@@ -713,30 +1104,99 @@ export function CanvasScreen({
     }
   }, [adoptDocument, passphrase, privateSession, unlockBusy]);
 
-  // Locking (manual / auto / App background lockAll) drops plaintext.
+  /* Compile sheet modal contract (L3): shared focus trap + restore,
+   * Escape closes exactly this sheet. Closing mid-build is refused so
+   * a share never lands after dismissal; closing drops the in-memory
+   * plaintext document and the title/author/subtitle inputs. */
+  const closeCompile = useCallback(() => {
+    if (compileBusy) return;
+    setCompileSheet(null);
+    setCompileError(null);
+    setCompileTitle("");
+    setCompileAuthor("");
+    setCompileSubtitle("");
+  }, [compileBusy]);
+  useDialogFocusTrap({
+    active: compileSheet !== null,
+    containerRef: compileSheetRef,
+    onEscape: closeCompile,
+    initialFocusRef: compileCloseRef,
+  });
+
+  // Locking (manual / auto / App background lockAll / leave) drops
+  // every plaintext reference on screen — body, title, metadata,
+  // analysis, drawer data (snapshots/clips/entities), Word Lab seed,
+  // details inputs, saved DOM selection, toast — not just the editor
+  // body (lane G3 audit: several of these survived a lock before).
   useEffect(() => {
     const unsubscribe = privateSession.subscribe((event) => {
       if (event.id !== documentId || !isPrivateRef.current) return;
       const hadUnsaved = dirtyRef.current;
+      const saveInFlight = inFlightSaveRef.current !== null;
+      saveEpochRef.current += 1;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (saveRetryTimerRef.current !== null) {
+        window.clearTimeout(saveRetryTimerRef.current);
+        saveRetryTimerRef.current = null;
+      }
+      if (analysisTimerRef.current !== null) {
+        window.clearTimeout(analysisTimerRef.current);
+        analysisTimerRef.current = null;
+      }
       titleRef.current = "";
       bodyJsonRef.current = "";
       bodyTextRef.current = "";
       metadataRef.current = {};
       dirtyRef.current = false;
       analysisSeqRef.current += 1;
+      savedRangeRef.current = null;
       setTitle("");
       setMetadata({});
       setBodyText("");
+      setTextStats({ wordCount: 0, nonEmptyLineCount: 0 });
       setInitialBodyJson(null);
       setAnalysis(null);
+      setAnalysisError(null);
       setSections([]);
       setActiveSectionId(null);
+      setRailSelectedId(null);
+      setRailMenu(null);
+      setSnapshots([]);
+      setClips([]);
+      setEntities([]);
       setToolTab(null);
+      pureFocusRef.current = false;
+      setPureFocus(false);
       setWordLabOpen(false);
+      setWordLabSeed("");
+      setSearchOpen(false);
       setPaletteOpen(false);
       setPresenting(false);
+      // Reader Mode deliberately stays open: with lockedPrivate set
+      // and plaintext refs dropped, buildReaderInput hands it the
+      // locked input (no title/body), so it shows its locked state
+      // instead of vanishing or keeping readable text on screen.
       setExportMenuOpen(false);
       setPendingExport(null);
+      // Compile sheet holds cleared plaintext in memory: drop it and
+      // its inputs on lock, like every other plaintext reference.
+      setCompileSheet(null);
+      setCompileError(null);
+      setCompileTitle("");
+      setCompileAuthor("");
+      setCompileSubtitle("");
+      setCompileOpening(false);
+      setMicState(null);
+      setToast(null);
+      setTagsInput("");
+      setFolderInput("");
+      setBpmInput("");
+      setKeyInput("");
+      setTimeSigInput("");
+      setDetailsError(null);
       analysisOptedInRef.current = false;
       setAnalysisOptedIn(false);
       setPassphrase("");
@@ -745,22 +1205,38 @@ export function CanvasScreen({
       setPrivacyError(null);
       setCleanupConfirm(false);
       setRemovePrivacyConfirm(false);
+      setTakeMigrationProgress(null);
+      setTakePrivacyNotice(null);
+      setRemovePrivacyTakeCount(null);
+      setRemovePrivacyBeatState(null);
       setCleanupCounts(null);
       setLockNotice(
-        hadUnsaved
-          ? "Locked. Changes since the last save were not kept — the stored entry is unchanged."
-          : "Locked. Enter your passphrase to keep writing.",
+        saveInFlight
+          ? "Locked. Saving your last changes…"
+          : hadUnsaved
+            ? "Locked. Changes since the last save were not kept — the stored entry is unchanged."
+            : "Locked. Enter your passphrase to keep writing.",
       );
+      lockedPrivateRef.current = true;
       setLockedPrivate(true);
       setSaveStateBoth("saved");
+      setSaveError(null);
     });
     return unsubscribe;
   }, [documentId, privateSession, setSaveStateBoth]);
 
   const lockNow = useCallback(async () => {
-    await flushSave();
+    const ok = await flushSave();
+    if (!ok) {
+      // Locking now would drop the unsaved plaintext. Stay unlocked
+      // with the save error visible; autosave keeps retrying.
+      showToast(
+        "Couldn’t save, so this entry was not locked. Your text is still here — locking will work once saving does.",
+      );
+      return;
+    }
     privateSession.lock(documentId);
-  }, [documentId, flushSave, privateSession]);
+  }, [documentId, flushSave, privateSession, showToast]);
 
   // Pronunciation overrides feed analysis; a failure here only means
   // analysis runs without them (Word Lab surfaces its own errors).
@@ -780,14 +1256,57 @@ export function CanvasScreen({
 
   /* ---------- Navigation ---------- */
 
+  const openReader = useCallback(() => {
+    readerReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setExportMenuOpen(false);
+    setPaletteOpen(false);
+    readerOpenRef.current = true;
+    setReaderOpen(true);
+  }, []);
+
+  const closeReader = useCallback(() => {
+    readerOpenRef.current = false;
+    setReaderOpen(false);
+    const target = readerReturnFocusRef.current;
+    readerReturnFocusRef.current = null;
+    if (target && target.isConnected) {
+      window.requestAnimationFrame(() => target.focus());
+    }
+  }, []);
+
   const handleBack = useCallback(async () => {
+    // Back exits Reader Mode first, then Pure Focus — neither may
+    // trap the user, and leaving the document is a later press.
+    if (readerOpenRef.current) {
+      closeReader();
+      return;
+    }
+    if (pureFocusRef.current) {
+      pureFocusRef.current = false;
+      setPureFocus(false);
+      return;
+    }
+    // Back closes the compile sheet before leaving the document;
+    // mid-build it is consumed without closing (share in flight).
+    if (compileSheet !== null) {
+      closeCompile();
+      return;
+    }
+    // Double back-press / back during an in-flight flush must not
+    // navigate twice; the first press owns the flush-then-leave.
+    if (leavingRef.current) return;
+    leavingRef.current = true;
     const ok = await flushSave();
     if (ok) {
       onBack();
-    } else if (mountedRef.current) {
-      setShowLeavePrompt(true);
+    } else {
+      leavingRef.current = false;
+      if (mountedRef.current) setShowLeavePrompt(true);
     }
-  }, [flushSave, onBack]);
+  }, [closeCompile, closeReader, compileSheet, flushSave, onBack]);
 
   useEffect(() => {
     registerBackHandler(handleBack);
@@ -795,10 +1314,16 @@ export function CanvasScreen({
   }, [handleBack, registerBackHandler]);
 
   const retrySaveAndLeave = useCallback(async () => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
     setShowLeavePrompt(false);
     const ok = await flushSave();
-    if (ok) onBack();
-    else if (mountedRef.current) setShowLeavePrompt(true);
+    if (ok) {
+      onBack();
+    } else {
+      leavingRef.current = false;
+      if (mountedRef.current) setShowLeavePrompt(true);
+    }
   }, [flushSave, onBack]);
 
   /* ---------- Auto-hiding chrome ----------
@@ -815,7 +1340,7 @@ export function CanvasScreen({
   }, []);
 
   const scheduleChromeHide = useCallback(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotionRef.current) return;
     if (chromeTimerRef.current !== null) {
       window.clearTimeout(chromeTimerRef.current);
     }
@@ -844,20 +1369,64 @@ export function CanvasScreen({
   );
 
   const handleEditorChange = useCallback(
-    (bodyJson: string, text: string, nextSections?: SectionInfo[]) => {
+    (
+      bodyJson: string,
+      text: string,
+      nextSections?: SectionInfo[],
+      stats?: TextStats,
+    ) => {
       if (bodyJson === bodyJsonRef.current && text === bodyTextRef.current) {
         return;
       }
       bodyJsonRef.current = bodyJson;
       bodyTextRef.current = text;
       setBodyText(text);
-      setSections(nextSections ?? readSections(bodyJson));
+      if (stats) {
+        setTextStats(stats);
+        // Daily-goal history: net word delta from editing only
+        // (typing/paste/insert/undo), never for private documents
+        // (plaintext store) and never on adopt/restore/import,
+        // which reset the baseline instead of recording.
+        const baseline = lastCountedWordsRef.current;
+        lastCountedWordsRef.current = stats.wordCount;
+        if (baseline !== null && !isPrivateRef.current) {
+          const next = recordWritingGoalsDelta(
+            writingGoalsRef.current,
+            stats.wordCount - baseline,
+            Date.now(),
+          );
+          if (next !== writingGoalsRef.current) {
+            applyWritingGoals(next, "debounced");
+          }
+        }
+      }
+      const sections = nextSections ?? readSections(bodyJson);
+      // Typing inside a section yields identical section info; keep
+      // the previous array so the rail does not re-render per key.
+      setSections((prev) => (sectionsEqual(prev, sections) ? prev : sections));
       touchPrivate();
       scheduleSave();
       scheduleAnalysis();
       scheduleChromeHide();
+      if (pureFocusRef.current) {
+        // Typewriter: keep the current line at a comfortable height.
+        // rAF so the editor has painted the new line first.
+        window.requestAnimationFrame(() => {
+          const height = editorWrapRef.current?.clientHeight ?? 0;
+          editorRef.current?.scrollCursorToFraction(
+            typewriterFraction(height),
+            reducedMotionRef.current ? "auto" : "smooth",
+          );
+        });
+      }
     },
-    [scheduleAnalysis, scheduleChromeHide, scheduleSave, touchPrivate],
+    [
+      applyWritingGoals,
+      scheduleAnalysis,
+      scheduleChromeHide,
+      scheduleSave,
+      touchPrivate,
+    ],
   );
 
   /** Replace the whole body (restore / reorder) via editor remount. */
@@ -868,6 +1437,11 @@ export function CanvasScreen({
       bodyTextRef.current = text;
       setTitle(nextTitle);
       setBodyText(text);
+      const stats = countTextStats(text);
+      setTextStats(stats);
+      // Restore/import/reorder is not today's writing: reset the
+      // daily-goal baseline without recording a delta.
+      lastCountedWordsRef.current = stats.wordCount;
       setInitialBodyJson(bodyJson);
       setEditorNonce((nonce) => nonce + 1);
       setSections(readSections(bodyJson));
@@ -878,15 +1452,22 @@ export function CanvasScreen({
     [scheduleAnalysis, scheduleSave, touchPrivate],
   );
 
-  const rhymeGroups = useMemo<(number | null)[]>(
-    () =>
-      analysis && gates.canAnalyze
+  // Reuse the previous array when groups are unchanged so the editor
+  // does not re-decorate the whole document after every analysis.
+  const rhymeGroupsRef = useRef<(number | null)[]>([]);
+  const rhymeGroups = useMemo<(number | null)[]>(() => {
+    const next =
+      analysis && gates.canAnalyze && settings.rhymeHighlights
         ? analysis.lines.map((line) =>
             line.rhymeGroup >= 0 ? line.rhymeGroup : null,
           )
-        : [],
-    [analysis, gates.canAnalyze],
-  );
+        : [];
+    if (rhymeGroupsEqual(rhymeGroupsRef.current, next)) {
+      return rhymeGroupsRef.current;
+    }
+    rhymeGroupsRef.current = next;
+    return next;
+  }, [analysis, gates.canAnalyze, settings.rhymeHighlights]);
 
   const jumpToSection = useCallback((id: string) => {
     setActiveSectionId(id);
@@ -939,6 +1520,57 @@ export function CanvasScreen({
     [],
   );
 
+  /* ---------- Pure Focus Mode ---------- */
+
+  const exitPureFocus = useCallback(() => {
+    pureFocusRef.current = false;
+    setPureFocus(false);
+    showChrome();
+  }, [showChrome]);
+
+  const enterPureFocus = useCallback(() => {
+    // Close every sheet/menu first: Pure Focus is only the page.
+    setToolTab(null);
+    setPaletteOpen(false);
+    setSearchOpen(false);
+    setExportMenuOpen(false);
+    setWordLabOpen(false);
+    setPresenting(false);
+    pureStartRef.current = Date.now();
+    pureWordsAtStartRef.current = countTextStats(
+      bodyTextRef.current,
+    ).wordCount;
+    setPureElapsedMs(0);
+    pureFocusRef.current = true;
+    setPureFocus(true);
+    window.requestAnimationFrame(() => {
+      const height = editorWrapRef.current?.clientHeight ?? 0;
+      editorRef.current?.scrollCursorToFraction(
+        typewriterFraction(height),
+        reducedMotionRef.current ? "auto" : "smooth",
+      );
+    });
+  }, []);
+
+  // Session timer: 1s tick only while Pure Focus is on.
+  useEffect(() => {
+    if (!pureFocus) return;
+    const timer = window.setInterval(() => {
+      setPureElapsedMs(Date.now() - pureStartRef.current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pureFocus]);
+
+  // Escape always exits Pure Focus (hardware back does too, above).
+  useEffect(() => {
+    if (!pureFocus) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") exitPureFocus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [exitPureFocus, pureFocus]);
+
   /* ---------- Tools drawer data ---------- */
 
   const refreshSnapshots = useCallback(() => {
@@ -951,6 +1583,12 @@ export function CanvasScreen({
 
   const refreshClips = useCallback(() => {
     setClips(clipboardStoreRef.current.list());
+  }, []);
+
+  const refreshIdeas = useCallback(() => {
+    if (inboxStoreRef.current) {
+      setIdeas(inboxStoreRef.current.list("all"));
+    }
   }, []);
 
   const refreshEntities = useCallback(() => {
@@ -996,6 +1634,7 @@ export function CanvasScreen({
       setExportMenuOpen(false);
       setToolTab(tab);
       if (tab === "history") refreshSnapshots();
+      if (tab === "inbox") refreshIdeas();
       if (tab === "clips") refreshClips();
       if (tab === "entities" || tab === "board") refreshEntities();
       if (tab === "details") {
@@ -1005,6 +1644,16 @@ export function CanvasScreen({
         setBpmInput(meta.bpm !== undefined ? String(meta.bpm) : "");
         setKeyInput(meta.key ?? "");
         setTimeSigInput(meta.timeSignature ?? "");
+        setDailyGoalInput(
+          writingGoalsRef.current.dailyGoalWords !== null
+            ? String(writingGoalsRef.current.dailyGoalWords)
+            : "",
+        );
+        setSessionGoalInput(
+          writingGoalsRef.current.sessionGoalWords !== null
+            ? String(writingGoalsRef.current.sessionGoalWords)
+            : "",
+        );
         setDetailsError(null);
         setPrivacyError(null);
         setCleanupConfirm(false);
@@ -1019,6 +1668,7 @@ export function CanvasScreen({
       refreshCleanupCounts,
       refreshClips,
       refreshEntities,
+      refreshIdeas,
       refreshSnapshots,
     ],
   );
@@ -1035,23 +1685,103 @@ export function CanvasScreen({
   }, [openTool, toolTab]);
 
   const availableTabs = TOOL_TABS.filter((tab) => {
+    // Perform stays song/poem; the prose types get Voice notes.
     if (tab.id === "perform") return docType === "song" || docType === "poem";
+    if (tab.id === "voice") return docType !== "song" && docType !== "poem";
     if (tab.id === "screenplay") return docType === "screenplay";
     return true;
   });
+
+  /* Mic permission state (G1): read (never prompt) when an audio tab
+   * opens and when the app regains focus — e.g. returning from the
+   * system Settings page the permanently-denied banner sends Jane
+   * to. A failed read leaves micState null: no banner, and the
+   * recorder's own error copy stays the honest surface. */
+  const audioTabOpen = toolTab === "perform" || toolTab === "voice";
+  useEffect(() => {
+    if (!audioTabOpen) return;
+    let cancelled = false;
+    const refresh = () => {
+      micPermissionState()
+        .then((result) => {
+          if (!cancelled && mountedRef.current) setMicState(result);
+        })
+        .catch(() => {
+          if (!cancelled && mountedRef.current) setMicState(null);
+        });
+    };
+    refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [audioTabOpen]);
+
+  const handleOpenAppSettings = useCallback(async () => {
+    try {
+      const { opened } = await openAppSettings();
+      if (!opened) {
+        showToast(
+          "Couldn't open system settings from here — open Android Settings, then Apps, VersoPad, Permissions, and turn on Microphone.",
+        );
+      }
+    } catch {
+      showToast(
+        "Couldn't open system settings from here — open Android Settings, then Apps, VersoPad, Permissions, and turn on Microphone.",
+      );
+    }
+  }, [showToast]);
+
+  /* Toolbar scroll affordance (G-P1): measure the real scroll box so
+   * the fade/chevron shows exactly when tools hide off an edge
+   * (small phones, split-screen, large font), not by breakpoint
+   * guesswork. */
+  const measureToolbar = useCallback(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const next = toolbarScrollAffordance({
+      scrollLeft: el.scrollLeft,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    });
+    setToolbarAffordance((prev) =>
+      prev.canScrollLeft === next.canScrollLeft &&
+      prev.canScrollRight === next.canScrollRight
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useEffect(() => {
+    measureToolbar();
+    window.addEventListener("resize", measureToolbar);
+    return () => window.removeEventListener("resize", measureToolbar);
+  }, [docType, loadState, lockedPrivate, measureToolbar]);
 
   /* ---------- Word Lab / search ---------- */
 
   const openWordLab = useCallback(() => {
     captureEditorSelection();
+    // Lazy seed chain (lane G3): previously every branch ran, copying
+    // and regex-matching the whole bodyText even with a selection.
     const selected = window.getSelection()?.toString().trim() ?? "";
-    const selectedWord = selected.match(/[A-Za-z]+(?:'[A-Za-z]+)*/)?.[0] ?? "";
-    const lastEndWord =
-      [...(analysis?.lines ?? [])].reverse().find((l) => l.endWord)
-        ?.endWord ?? "";
-    const lastTextWord =
-      bodyTextRef.current.trim().match(/([A-Za-z]+(?:'[A-Za-z]+)*)\s*$/)?.[1] ?? "";
-    setWordLabSeed(selectedWord || lastEndWord || lastTextWord);
+    let seed = selected.match(/[A-Za-z]+(?:'[A-Za-z]+)*/)?.[0] ?? "";
+    if (!seed && analysis) {
+      for (let i = analysis.lines.length - 1; i >= 0; i--) {
+        if (analysis.lines[i].endWord) {
+          seed = analysis.lines[i].endWord;
+          break;
+        }
+      }
+    }
+    if (!seed) seed = lastWordOfText(bodyTextRef.current);
+    setWordLabSeed(seed);
     setExportMenuOpen(false);
     setWordLabOpen(true);
   }, [analysis, captureEditorSelection]);
@@ -1182,6 +1912,199 @@ export function CanvasScreen({
     [runExport],
   );
 
+  /* ---------- Compile the open document (L3) ---------- */
+
+  /**
+   * Open the compile sheet for the open document, incl. a private
+   * entry while unlocked. Gate first (locked refuses honestly), flush
+   * so the session plaintext is current, gate again, then
+   * prepareExport materializes the cleared plaintext in memory only
+   * for preview — the sheet is the explicit-confirmation surface and
+   * nothing leaves the device until the Compile tap in buildCompile.
+   * The compiler's private refusal is not bypassed: the document it
+   * sees is built from the prepareExport payload with private/crypto
+   * stripped, never from stored fields.
+   */
+  const openCompile = useCallback(async () => {
+    if (compileOpening || compileBusy || exportBusy) return;
+    setExportMenuOpen(false);
+    const gate = () =>
+      canvasCompileRefusal({
+        isPrivate: isPrivateRef.current,
+        locked: lockedPrivateRef.current,
+        unlocked: privateSession.isUnlocked(documentId),
+      });
+    const refusal = gate();
+    if (refusal) {
+      showToast(refusal);
+      return;
+    }
+    setCompileOpening(true);
+    try {
+      const flushed = await flushSave();
+      if (!flushed) {
+        showToast("Compile stopped: the document couldn't be saved first.");
+        return;
+      }
+      const refusalAfterFlush = gate();
+      if (refusalAfterFlush) {
+        showToast(refusalAfterFlush);
+        return;
+      }
+      const payload = prepareExport(currentFields(), privateSession, {
+        mode: "plaintext",
+        explicitPlaintextExport: true,
+      });
+      const surface = compileSurfaceForDocType(docTypeRef.current);
+      const doc = compileDocumentFromCanvasPayload(
+        payload,
+        docTypeRef.current,
+        createdAtRef.current,
+        lastSavedAt ?? createdAtRef.current,
+      );
+      setCompileTitle(doc.title.trim() || "Untitled");
+      setCompileAuthor("");
+      setCompileSubtitle("");
+      setCompileFormat(surface.formats[0]);
+      setCompileError(null);
+      setCompileSheet({ doc, surface, isPrivate: isPrivateRef.current });
+    } catch (error) {
+      showToast(`Couldn't open compile: ${errorMessage(error)}`);
+    } finally {
+      setCompileOpening(false);
+    }
+  }, [
+    compileBusy,
+    compileOpening,
+    currentFields,
+    documentId,
+    exportBusy,
+    flushSave,
+    lastSavedAt,
+    privateSession,
+    showToast,
+  ]);
+
+  /** Compile preview (contents/breaks); re-parses only on sheet open. */
+  const compilePreview = useMemo(() => {
+    if (!compileSheet) return null;
+    try {
+      return {
+        plan: planCompiledExport([compileSheet.doc], {
+          mode: compileSheet.surface.mode,
+        }),
+        error: null,
+      };
+    } catch (error) {
+      return { plan: null, error: errorMessage(error) };
+    }
+  }, [compileSheet]);
+
+  /**
+   * The explicit export action. Re-gates and re-runs prepareExport at
+   * build time so a lock (or session expiry) since the sheet opened
+   * refuses instead of compiling stale plaintext; the fresh payload,
+   * not the preview snapshot, is what gets built and shared.
+   */
+  const buildCompile = useCallback(async () => {
+    if (!compileSheet || compileBusy) return;
+    const gate = () =>
+      canvasCompileRefusal({
+        isPrivate: isPrivateRef.current,
+        locked: lockedPrivateRef.current,
+        unlocked: privateSession.isUnlocked(documentId),
+      });
+    const refusal = gate();
+    if (refusal) {
+      setCompileError(refusal);
+      return;
+    }
+    setCompileBusy(true);
+    setCompileError(null);
+    try {
+      const flushed = await flushSave();
+      if (!flushed) {
+        setCompileError(
+          "Compile stopped: the document couldn't be saved first. Nothing was compiled.",
+        );
+        return;
+      }
+      const refusalAfterFlush = gate();
+      if (refusalAfterFlush) {
+        setCompileError(refusalAfterFlush);
+        return;
+      }
+      const payload = prepareExport(currentFields(), privateSession, {
+        mode: "plaintext",
+        explicitPlaintextExport: true,
+      });
+      const freshDoc = compileDocumentFromCanvasPayload(
+        payload,
+        docTypeRef.current,
+        createdAtRef.current,
+        lastSavedAt ?? createdAtRef.current,
+      );
+      const file = buildCompiledExport([freshDoc], compileFormat, {
+        mode: compileSheet.surface.mode,
+        title: compileTitle.trim() || undefined,
+        author: compileAuthor.trim() || undefined,
+        subtitle: compileSubtitle.trim() || undefined,
+      });
+      // Last gate before anything leaves the device.
+      const refusalBeforeShare = gate();
+      if (refusalBeforeShare) {
+        setCompileError(refusalBeforeShare);
+        return;
+      }
+      const { shared } = await shareFile({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        base64: bytesToBase64(file.bytes),
+      });
+      // Locked while the share sheet was up: the lock handler already
+      // cleared the sheet — no filename toast over the locked screen.
+      if (lockedPrivateRef.current) return;
+      if (!shared) {
+        setCompileError("The compiled file couldn't be shared on this device.");
+        return;
+      }
+      const modeLabel =
+        compileSheet.surface.mode === "songbook"
+          ? "songbook"
+          : compileSheet.surface.mode === "screenplay"
+            ? "screenplay PDF"
+            : "manuscript";
+      const wasPrivate = compileSheet.isPrivate;
+      setCompileSheet(null);
+      setCompileTitle("");
+      setCompileAuthor("");
+      setCompileSubtitle("");
+      showToast(
+        `Compiled ${modeLabel} (${compileFormat.toUpperCase()}) — shared ${file.filename}.` +
+          (wasPrivate ? " The file is not encrypted." : ""),
+      );
+    } catch (error) {
+      if (!lockedPrivateRef.current) {
+        setCompileError(`Compile failed: ${errorMessage(error)}`);
+      }
+    } finally {
+      setCompileBusy(false);
+    }
+  }, [
+    compileAuthor,
+    compileBusy,
+    compileFormat,
+    compileSheet,
+    compileSubtitle,
+    compileTitle,
+    currentFields,
+    documentId,
+    flushSave,
+    lastSavedAt,
+    privateSession,
+    showToast,
+  ]);
+
   const handleImport = useCallback(async () => {
     setExportMenuOpen(false);
     if (exportBusy) return;
@@ -1282,6 +2205,44 @@ export function CanvasScreen({
     }
   }, [documentId, refreshClips, showToast]);
 
+  /**
+   * K3: add an inbox idea as a new final section of this document.
+   * Private targets are gated off (the panel omits the action and
+   * convertIdeaToSectionWithReopen refuses before marking the idea);
+   * any insert failure reopens the idea. The section lands through
+   * applyBody, so autosave/analysis follow the restore/reorder path.
+   */
+  const convertIdeaToSection = useCallback(
+    (idea: Idea, kind: SectionKind) => {
+      const store = inboxStoreRef.current;
+      if (!store) throw new Error("The idea inbox isn't available.");
+      const payload = convertIdeaToSectionWithReopen(
+        store,
+        idea.id,
+        kind,
+        { isPrivate: isPrivateRef.current },
+        (section) => {
+          const nextJson = appendIdeaSectionToBodyJson(
+            bodyJsonRef.current,
+            section,
+            () =>
+              typeof crypto.randomUUID === "function"
+                ? crypto.randomUUID()
+                : `section-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          );
+          if (!nextJson) return false;
+          applyBody(titleRef.current, nextJson, docJsonToText(nextJson));
+          return true;
+        },
+      );
+      refreshIdeas();
+      showToast(
+        `Added “${payload.label}” as a ${sectionKindLabel(payload.kind).toLowerCase()} section.`,
+      );
+    },
+    [applyBody, refreshIdeas, showToast],
+  );
+
   const persistEntities = useCallback(
     (next: BoardEntity[]) => {
       setEntities(next);
@@ -1330,6 +2291,28 @@ export function CanvasScreen({
         );
       } catch {
         // A vanished snapshot simply shows no diff chip.
+      }
+    }
+    return diffs;
+  }, [bodyText, documentId, gates.canSnapshot, snapshots, toolTab]);
+
+  // K3 word-level diffs, gated exactly like diffSummaries: private
+  // documents never pass bodyText to the plaintext snapshot store.
+  const snapshotWordDiffs = useMemo(() => {
+    if (!gates.canSnapshot || toolTab !== "history") return undefined;
+    const diffs = new Map();
+    for (const summary of snapshots) {
+      try {
+        diffs.set(
+          summary.id,
+          snapshotStoreRef.current.wordDiffAgainst(
+            documentId,
+            summary.id,
+            bodyText,
+          ),
+        );
+      } catch {
+        // A vanished snapshot simply shows no word diff.
       }
     }
     return diffs;
@@ -1410,6 +2393,8 @@ export function CanvasScreen({
       const id = command.id;
       if (id.startsWith("tool:")) {
         openTool(id.slice("tool:".length) as ToolTab);
+      } else if (id === "compile") {
+        void openCompile();
       } else if (id.startsWith("export:")) {
         requestExport(id.slice("export:".length) as CanvasExportFormat);
       } else if (id.startsWith("add-section:")) {
@@ -1422,8 +2407,12 @@ export function CanvasScreen({
         setSearchOpen(true);
       } else if (id === "focus") {
         setFocusMode((on) => !on);
+      } else if (id === "pure-focus") {
+        enterPureFocus();
       } else if (id === "present") {
         setPresenting(true);
+      } else if (id === "reader") {
+        openReader();
       } else if (id === "snapshot-now") {
         try {
           takeSnapshot();
@@ -1476,12 +2465,15 @@ export function CanvasScreen({
     [
       captureSelectionToClipboard,
       documentId,
+      enterPureFocus,
       handleBack,
       jumpToSection,
       lockNow,
+      openReader,
       openTool,
       openWordLab,
       privateSession,
+      openCompile,
       refreshCleanupCounts,
       requestExport,
       runAnalysis,
@@ -1492,6 +2484,13 @@ export function CanvasScreen({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !readerOpenRef.current) {
+        // Sheets that own Escape (palette/Word Lab/search/reader)
+        // handle it themselves; the tool sheet and export menu
+        // close here.
+        setToolTab(null);
+        setExportMenuOpen(false);
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         captureEditorSelection();
@@ -1531,10 +2530,41 @@ export function CanvasScreen({
         patch.timeSignature = undefined;
       }
     }
+    if (!isPrivateRef.current) {
+      const daily = parseWritingGoalInput(dailyGoalInput);
+      if (!daily.ok) {
+        setDetailsError(`Daily goal: ${daily.error}`);
+        return;
+      }
+      const session = parseWritingGoalInput(sessionGoalInput);
+      if (!session.ok) {
+        setDetailsError(`Session goal: ${session.error}`);
+        return;
+      }
+      applyWritingGoals(
+        {
+          ...writingGoalsRef.current,
+          dailyGoalWords: daily.goal,
+          sessionGoalWords: session.goal,
+        },
+        "now",
+      );
+    }
     setDetailsError(null);
     updateMetadata(mergeMetadata(metadataRef.current, patch), true);
     showToast("Details saved.");
-  }, [bpmInput, folderInput, keyInput, showToast, tagsInput, timeSigInput, updateMetadata]);
+  }, [
+    applyWritingGoals,
+    bpmInput,
+    dailyGoalInput,
+    folderInput,
+    keyInput,
+    sessionGoalInput,
+    showToast,
+    tagsInput,
+    timeSigInput,
+    updateMetadata,
+  ]);
 
   const handleGoalChange = useCallback(
     (goalWords: number | null) => {
@@ -1564,7 +2594,21 @@ export function CanvasScreen({
     }
     setPrivacyBusy(true);
     setPrivacyError(null);
+    setTakePrivacyNotice(null);
     try {
+      // Load the take store before anything changes: if it cannot
+      // load, abort now rather than privatize the document and then
+      // discover its existing takes cannot be encrypted.
+      const takeStore = await loadTakeStore().catch(() => {
+        throw new Error(
+          "The voice-take store couldn't be loaded, so this document was not made private. Try again.",
+        );
+      });
+      const beatStore = await loadBeatStore().catch(() => {
+        throw new Error(
+          "The imported-beat store couldn't be loaded, so this document was not made private. Try again.",
+        );
+      });
       const flushed = await flushSave();
       if (!flushed) {
         throw new Error(
@@ -1599,6 +2643,13 @@ export function CanvasScreen({
       storedRef.current = saved;
       isPrivateRef.current = true;
       setIsPrivate(true);
+      // Device-local goal history is plaintext activity data; it
+      // does not survive the document going private.
+      clearWritingGoals(writingGoalsStorage(), documentId);
+      writingGoalsRef.current = EMPTY_WRITING_GOALS;
+      setWritingGoals(EMPTY_WRITING_GOALS);
+      setDailyGoalInput("");
+      setSessionGoalInput("");
       // Analysis plaintext and plaintext-store lists leave the screen;
       // analysis needs a fresh explicit opt-in now.
       analysisOptedInRef.current = false;
@@ -1622,14 +2673,57 @@ export function CanvasScreen({
         setSaveStateBoth("saved");
       }
       refreshCleanupCounts();
-      showToast(
-        assessment.score <= 1
-          ? `Private now — but that passphrase is ${assessment.label.toLowerCase()}. ${assessment.hint} The library shows it as “Private entry”.`
-          : "Private now. The library shows it as “Private entry”; there is no passphrase recovery.",
-      );
+      // Encrypt takes recorded before privatization (I2). Only now,
+      // after the private document save has landed: encrypting them
+      // before would strand ciphertext under a passphrase whose
+      // document save then failed. A partial/failed migration never
+      // claims protection it did not achieve — the notice persists
+      // in Details and the strip badges the rest “Not encrypted”.
+      const access = privateTakeAccessFor(privateSession, documentId, true);
+      const takeOutcome = access
+        ? await runLegacyTakeEncryption({
+            store: takeStore,
+            documentId,
+            access,
+            context: "make-private",
+            onProgress: takeMigrationProgressFor("Encrypting voice takes"),
+          })
+        : null;
+      // The imported beat encrypts beside the takes (I4), under the
+      // same ordering and honesty rules.
+      const beatOutcome = access
+        ? await runBeatEncryption({
+            store: beatStore,
+            documentId,
+            access,
+            context: "make-private",
+          })
+        : null;
+      const migrationFailures = [takeOutcome, beatOutcome]
+        .filter(
+          (outcome) => outcome !== null && outcome.status !== "complete",
+        )
+        .map((outcome) => outcome?.message)
+        .filter((message): message is string => Boolean(message));
+      if (migrationFailures.length > 0) {
+        const notice = migrationFailures.join(" ");
+        setTakePrivacyNotice(notice);
+        showToast(notice);
+      } else {
+        const migrationMessages = [takeOutcome?.message, beatOutcome?.message]
+          .filter((message): message is string => Boolean(message))
+          .join(" ");
+        showToast(
+          (assessment.score <= 1
+            ? `Private now — but that passphrase is ${assessment.label.toLowerCase()}. ${assessment.hint} The library shows it as “Private entry”.`
+            : "Private now. The library shows it as “Private entry”; there is no passphrase recovery.") +
+            (migrationMessages ? ` ${migrationMessages}` : ""),
+        );
+      }
     } catch (error) {
       setPrivacyError(errorMessage(error));
     } finally {
+      setTakeMigrationProgress(null);
       setNewPassphrase("");
       setConfirmPassphrase("");
       setPrivacyBusy(false);
@@ -1639,6 +2733,8 @@ export function CanvasScreen({
     currentFields,
     documentId,
     flushSave,
+    loadBeatStore,
+    loadTakeStore,
     newPassphrase,
     privacyBusy,
     privateSession,
@@ -1646,6 +2742,7 @@ export function CanvasScreen({
     scheduleSave,
     setSaveStateBoth,
     showToast,
+    takeMigrationProgressFor,
   ]);
 
   const changePassphrase = useCallback(async () => {
@@ -1657,7 +2754,21 @@ export function CanvasScreen({
     }
     setPrivacyBusy(true);
     setPrivacyError(null);
+    setTakePrivacyNotice(null);
     try {
+      // Load the take store before anything changes, for the same
+      // reason as make-private: never move the document to a new
+      // passphrase and then discover its takes cannot follow.
+      const takeStore = await loadTakeStore().catch(() => {
+        throw new Error(
+          "The voice-take store couldn't be loaded, so the passphrase was not changed. Try again.",
+        );
+      });
+      const beatStore = await loadBeatStore().catch(() => {
+        throw new Error(
+          "The imported-beat store couldn't be loaded, so the passphrase was not changed. Try again.",
+        );
+      });
       // Flush first so the session plaintext prepareChangePassphrase
       // re-encrypts includes every on-screen edit.
       const flushed = await flushSave();
@@ -1670,9 +2781,79 @@ export function CanvasScreen({
       if (!stored || !isPrivateDocument(stored)) {
         throw new Error("Stored entry unavailable. Reopen the document and try again.");
       }
-      if (!privateSession.isUnlocked(documentId)) {
+      // Capture the old passphrase while it is still the session's —
+      // take re-encryption (and any rollback) needs both passphrases,
+      // and after prepareChangePassphrase the session holds only the
+      // new one. It lives in this local for the operation only: never
+      // state, storage, or logs. passphraseFor enforces lazy expiry,
+      // so an entry that should have auto-locked fails closed here.
+      const oldPassphrase = privateSession.passphraseFor(documentId);
+      if (oldPassphrase === undefined) {
         throw new Error("This entry locked before the change. Unlock it and try again.");
       }
+
+      /**
+       * Return document + session to the old passphrase. "rolled-back"
+       * only when the stored document saved under it; "save-pending"
+       * when the session is back on it but the save still has to land
+       * (dirty + autosave finishes it, encrypting under the old
+       * passphrase); "failed" when even preparing the rollback threw
+       * and the session still holds the new passphrase.
+       */
+      const rollbackDocumentToOld = async (): Promise<
+        "rolled-back" | "save-pending" | "failed"
+      > => {
+        // Quiesce autosave first: a pending/in-flight save captured
+        // under the new passphrase must not land after the rollback
+        // save and silently un-roll-back the stored document. The
+        // scheduleSave below re-arms it under the old passphrase.
+        if (saveTimerRef.current !== null) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        if (saveRetryTimerRef.current !== null) {
+          window.clearTimeout(saveRetryTimerRef.current);
+          saveRetryTimerRef.current = null;
+        }
+        if (inFlightSaveRef.current) {
+          await inFlightSaveRef.current.catch(() => false);
+        }
+        const currentStored = storedRef.current;
+        if (!currentStored || !privateSession.isUnlocked(documentId)) {
+          return "failed";
+        }
+        let rollbackPayload: Awaited<
+          ReturnType<typeof prepareChangePassphrase>
+        >["payload"];
+        try {
+          // Swaps the session passphrase back to the old one.
+          rollbackPayload = (
+            await prepareChangePassphrase({
+              stored: currentStored,
+              newPassphrase: oldPassphrase,
+              confirmPassphrase: oldPassphrase,
+              session: privateSession,
+            })
+          ).payload;
+        } catch {
+          return "failed";
+        }
+        // Edits typed during the change/migration ride the autosave
+        // under the old passphrase either way.
+        dirtyRef.current = true;
+        try {
+          const saved = await saveDocument(rollbackPayload);
+          storedRef.current = saved;
+          setLastSavedAt(saved.updatedAt);
+          scheduleSave();
+          return "rolled-back";
+        } catch {
+          setSaveStateBoth("unsaved");
+          scheduleSave();
+          return "save-pending";
+        }
+      };
+
       const snapshot = {
         title: titleRef.current,
         bodyJson: bodyJsonRef.current,
@@ -1689,13 +2870,19 @@ export function CanvasScreen({
       try {
         saved = await saveDocument(payload);
       } catch (error) {
-        // The session already holds the new passphrase, so the next
-        // successful save finishes the change; until then the stored
-        // entry still opens with the old passphrase. Say exactly that.
-        dirtyRef.current = true;
-        setSaveStateBoth("unsaved");
+        // The session already holds the new passphrase but the stored
+        // entry still opens with the old one, and the takes still use
+        // the old one. Leaving it there would strand the takes the
+        // moment an autosave landed the document under the new
+        // passphrase with nothing left to move them. Roll the session
+        // (and, if it saves, the stored entry) back to the old
+        // passphrase instead, so everything stays consistent and the
+        // change can simply be retried.
+        const rollback = await rollbackDocumentToOld();
         throw new Error(
-          `The new passphrase is set for this session but saving failed (${errorMessage(error)}). Keep the app open and save again to finish — until a save succeeds, the stored entry still opens with the old passphrase.`,
+          rollback === "failed"
+            ? `Saving the passphrase change failed (${errorMessage(error)}), and rolling back failed too. The stored entry and its voice takes still open with the old passphrase — lock it, unlock with the old passphrase, and try again.`
+            : `Saving the passphrase change failed (${errorMessage(error)}), so it was rolled back: the old passphrase still opens this entry and its voice takes. Fix the save error and try again.`,
         );
       }
       storedRef.current = saved;
@@ -1713,14 +2900,97 @@ export function CanvasScreen({
         dirtyRef.current = false;
         setSaveStateBoth("saved");
       }
+
+      // Move the takes while both passphrases are known (I2). A
+      // same-passphrase "change" sweeps legacy plaintext takes under
+      // the live passphrase instead of pointlessly re-encrypting.
+      let takeMessage: string | null = null;
+      if (newPassphrase === oldPassphrase) {
+        const access = privateTakeAccessFor(privateSession, documentId, true);
+        const outcome = access
+          ? await runLegacyTakeEncryption({
+              store: takeStore,
+              documentId,
+              access,
+              context: "passphrase-change",
+              onProgress: takeMigrationProgressFor("Encrypting voice takes"),
+            })
+          : null;
+        // A legacy plaintext beat sweeps under the live passphrase
+        // beside the takes (I4).
+        const beatOutcome = access
+          ? await runBeatEncryption({
+              store: beatStore,
+              documentId,
+              access,
+              context: "passphrase-change",
+            })
+          : null;
+        const sweepFailures = [outcome, beatOutcome]
+          .filter(
+            (entry) => entry !== null && entry.status !== "complete",
+          )
+          .map((entry) => entry?.message)
+          .filter((message): message is string => Boolean(message));
+        if (sweepFailures.length > 0) {
+          const notice = sweepFailures.join(" ");
+          setTakePrivacyNotice(notice);
+          showToast(notice);
+          return;
+        }
+        takeMessage =
+          [outcome?.message, beatOutcome?.message]
+            .filter((message): message is string => Boolean(message))
+            .join(" ") || null;
+      } else {
+        const outcome = await runPassphraseChangeTakeMigration({
+          store: takeStore,
+          documentId,
+          oldPassphrase,
+          newPassphrase,
+          rollbackDocument: rollbackDocumentToOld,
+          onProgress: takeMigrationProgressFor("Re-encrypting voice takes"),
+        });
+        if (outcome.status !== "complete") {
+          // Rolled back (old passphrase works) or honest partial —
+          // either way the change did not cleanly stick, so say so
+          // as an error and keep the notice in Details. The beat
+          // never moved: it is still under the old passphrase,
+          // consistent with the rolled-back document and takes.
+          setTakePrivacyNotice(outcome.message);
+          throw new Error(outcome.message);
+        }
+        // The beat follows the takes while both passphrases are
+        // known (I4); if it cannot move, the whole change rolls
+        // back inside the helper.
+        const beatOutcome = await runPassphraseChangeBeatMigration({
+          beatStore,
+          takeStore,
+          documentId,
+          oldPassphrase,
+          newPassphrase,
+          rollbackDocument: rollbackDocumentToOld,
+          onProgress: takeMigrationProgressFor("Re-encrypting voice takes"),
+        });
+        if (beatOutcome.status !== "complete") {
+          setTakePrivacyNotice(beatOutcome.message);
+          throw new Error(beatOutcome.message);
+        }
+        takeMessage =
+          [outcome.message, beatOutcome.message]
+            .filter((message): message is string => Boolean(message))
+            .join(" ") || null;
+      }
       showToast(
-        assessment.score <= 1
+        (assessment.score <= 1
           ? `Passphrase changed — but the new one is ${assessment.label.toLowerCase()}. ${assessment.hint} Old backups still need the old passphrase.`
-          : "Passphrase changed. Old backups still need the old passphrase.",
+          : "Passphrase changed. Old backups still need the old passphrase.") +
+          (takeMessage ? ` ${takeMessage}` : ""),
       );
     } catch (error) {
       setPrivacyError(errorMessage(error));
     } finally {
+      setTakeMigrationProgress(null);
       setNewPassphrase("");
       setConfirmPassphrase("");
       setPrivacyBusy(false);
@@ -1729,12 +2999,15 @@ export function CanvasScreen({
     confirmPassphrase,
     documentId,
     flushSave,
+    loadBeatStore,
+    loadTakeStore,
     newPassphrase,
     privacyBusy,
     privateSession,
     scheduleSave,
     setSaveStateBoth,
     showToast,
+    takeMigrationProgressFor,
   ]);
 
   /**
@@ -1742,10 +3015,17 @@ export function CanvasScreen({
    * deliberate decrypt-to-disk path. Reachable only from the armed
    * inline confirm in Details (unlocked private entries only), and
    * this confirm tap is the only place explicitUserAction: true may
-   * appear. Ordering is save-first while still private + unlocked:
+   * appear. Encrypted takes are decrypted to plaintext FIRST, while
+   * still private + unlocked (I2): if any take cannot decrypt, the
+   * removal aborts and the document stays private — removing
+   * privacy over a still-encrypted take would strand it under a
+   * passphrase the plain document never asks for again. Then the
+   * document ordering is save-first while still private + unlocked:
    * the planner is pure and the session is untouched until the
-   * plaintext payload is stored, so a save failure changes nothing
-   * and retry is trivial. Only after the save succeeds does the
+   * plaintext payload is stored, so a document save failure leaves
+   * it private and unlocked (takes already decrypted are badged
+   * “Not encrypted” and re-encryptable) and retry is trivial. Only
+   * after the save succeeds does the
    * screen flip to non-private and lock the session entry (the lock
    * listener ignores that lock: isPrivateRef is already false, the
    * same pattern as make-private's rollback).
@@ -1756,6 +3036,7 @@ export function CanvasScreen({
     }
     setPrivacyBusy(true);
     setPrivacyError(null);
+    setTakePrivacyNotice(null);
     try {
       // Flush first so the session plaintext and the stored
       // ciphertext both include every on-screen edit.
@@ -1768,6 +3049,59 @@ export function CanvasScreen({
       if (!isPrivateRef.current || !privateSession.isUnlocked(documentId)) {
         throw new Error(
           "This entry locked before privacy could be removed. Unlock it and try again — nothing was changed.",
+        );
+      }
+      // Decrypt encrypted takes to plaintext before the document
+      // goes plain (I2), under the armed confirm the user just
+      // tapped, which named the exact encrypted-take count. Any
+      // failure aborts here with the document still private.
+      const takeStore = await loadTakeStore().catch(() => {
+        throw new Error(
+          "Privacy was not removed: the voice-take store couldn't be loaded, so encrypted takes could not be decrypted first. The document stays private — try again.",
+        );
+      });
+      const beatStore = await loadBeatStore().catch(() => {
+        throw new Error(
+          "Privacy was not removed: the imported-beat store couldn't be loaded, so an encrypted beat could not be decrypted first. The document stays private — try again.",
+        );
+      });
+      const access = privateTakeAccessFor(privateSession, documentId, true);
+      if (!access) {
+        throw new Error(
+          "Privacy was not removed: encrypted-take access is unavailable. The document stays private — try again.",
+        );
+      }
+      const takeOutcome = await runRemovePrivacyTakeDecryption({
+        store: takeStore,
+        documentId,
+        access,
+        onProgress: takeMigrationProgressFor("Decrypting voice takes"),
+      });
+      if (takeOutcome.status !== "complete") {
+        setTakePrivacyNotice(takeOutcome.message);
+        throw new Error(takeOutcome.message);
+      }
+      // The encrypted beat decrypts beside the takes (I4), still
+      // private + unlocked; any failure aborts the removal here —
+      // a plain document over a still-encrypted beat would strand
+      // it under a passphrase nothing asks for again.
+      const beatOutcome = await runRemovePrivacyBeatDecryption({
+        store: beatStore,
+        documentId,
+        access,
+        takesDecrypted: Boolean(takeOutcome.message),
+      });
+      if (beatOutcome.status !== "complete") {
+        setTakePrivacyNotice(beatOutcome.message);
+        throw new Error(beatOutcome.message);
+      }
+      const takeMessage =
+        [takeOutcome.message, beatOutcome.message]
+          .filter((message): message is string => Boolean(message))
+          .join(" ") || null;
+      if (!isPrivateRef.current || !privateSession.isUnlocked(documentId)) {
+        throw new Error(
+          "This entry locked while its voice takes and beat were being decrypted, so its privacy was not removed. Any takes or beat already decrypted are stored unencrypted and badged “Not encrypted” — unlock and try again, or re-encrypt them from Performance.",
         );
       }
       const snapshot = {
@@ -1788,11 +3122,15 @@ export function CanvasScreen({
       try {
         saved = await saveDocument(plan.payload);
       } catch {
-        // Nothing else to roll back: the session is untouched and
-        // the stored entry is still encrypted and unlocked. The
-        // confirm stays armed so retry is one tap.
+        // The session is untouched and the stored entry is still
+        // encrypted and unlocked; takes decrypted above are plain
+        // text inside it now (badged “Not encrypted”). The confirm
+        // stays armed so retry is one tap, and the decrypt step is
+        // idempotent on retry.
         throw new Error(
-          "Privacy was not removed — the entry is still encrypted and unlocked. Try again.",
+          takeMessage
+            ? `Privacy was not removed — the entry is still encrypted and unlocked, but its voice takes and/or beat were already decrypted to plain text. Try again to finish, or re-encrypt them from Performance.`
+            : "Privacy was not removed — the entry is still encrypted and unlocked. Try again.",
         );
       }
       // A lock (manual/auto/background) during the save cleared the
@@ -1815,6 +3153,8 @@ export function CanvasScreen({
       setNewPassphrase("");
       setConfirmPassphrase("");
       setRemovePrivacyConfirm(false);
+      setRemovePrivacyTakeCount(null);
+      setRemovePrivacyBeatState(null);
       setPrivacyError(null);
       setLastSavedAt(saved.updatedAt);
       if (lockedDuringSave) {
@@ -1857,11 +3197,13 @@ export function CanvasScreen({
       refreshSnapshots();
       refreshEntities();
       showToast(
-        "Privacy removed — this entry is now stored as plain text. Old encrypted backups still need the old passphrase.",
+        "Privacy removed — this entry is now stored as plain text. Old encrypted backups still need the old passphrase." +
+          (takeMessage ? ` ${takeMessage}` : ""),
       );
     } catch (error) {
       setPrivacyError(errorMessage(error));
     } finally {
+      setTakeMigrationProgress(null);
       setPrivacyBusy(false);
     }
   }, [
@@ -1869,6 +3211,8 @@ export function CanvasScreen({
     currentFields,
     documentId,
     flushSave,
+    loadBeatStore,
+    loadTakeStore,
     privacyBusy,
     privateSession,
     refreshCleanupCounts,
@@ -1879,6 +3223,64 @@ export function CanvasScreen({
     scheduleSave,
     setSaveStateBoth,
     showToast,
+    takeMigrationProgressFor,
+  ]);
+
+  /* Exact encrypted-take count + imported-beat state for the armed
+   * remove-privacy confirm (I2/I4): the confirm must name what will
+   * be decrypted to plain text before the user taps it. Listing /
+   * loading without access is enough — encrypted takes and beats
+   * report encryption:"private" as locked placeholders, no
+   * passphrase needed. A failed check keeps the fact unknown and
+   * the confirm disabled: never arm a decrypt-to-plaintext the
+   * screen could not account for. */
+  useEffect(() => {
+    if (!removePrivacyConfirm || !isPrivate || lockedPrivate) return;
+    let cancelled = false;
+    setRemovePrivacyTakeCount(null);
+    setRemovePrivacyBeatState(null);
+    loadTakeStore()
+      .then((store) => store.list({ documentId }))
+      .then((takes) => {
+        if (cancelled) return;
+        setRemovePrivacyTakeCount(
+          takes.filter((take) => take.encryption === "private").length,
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPrivacyError(
+          "Couldn't check this document's encrypted voice takes, so privacy removal is paused. Cancel below, then tap Remove privacy again to retry the check.",
+        );
+      });
+    loadBeatStore()
+      .then((store) => store.load(documentId))
+      .then((found) => {
+        if (cancelled) return;
+        setRemovePrivacyBeatState(
+          found === null
+            ? "absent"
+            : found.beat.encryption === "private"
+              ? "encrypted"
+              : "plaintext",
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPrivacyError(
+          "Couldn't check this document's imported beat, so privacy removal is paused. Cancel below, then tap Remove privacy again to retry the check.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    documentId,
+    isPrivate,
+    loadBeatStore,
+    loadTakeStore,
+    lockedPrivate,
+    removePrivacyConfirm,
   ]);
 
   /**
@@ -1961,6 +3363,56 @@ export function CanvasScreen({
   ]);
 
   /* ---------- Render ---------- */
+
+  /* Reader Mode overlay (G9): mounted from both the locked screen
+   * (locked input — no title/body/metadata beyond private:true) and
+   * the canvas (unlocked plaintext only while the session is live).
+   * If the entry locks while reading, this re-renders with the
+   * locked input; plaintext never stays on screen. */
+  const readerSectionIndex = Math.max(
+    0,
+    sections.findIndex((section) => section.id === activeSectionId),
+  );
+  const readerOverlay = readerOpen ? (
+    <Suspense
+      fallback={
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 45,
+            display: "grid",
+            placeItems: "center",
+            background: "var(--vp-color-bg, #101114)",
+            color: "var(--vp-color-muted, #9ba1b1)",
+          }}
+        >
+          Loading reader…
+        </div>
+      }
+    >
+      <ReaderMode
+        key={documentId}
+        document={buildReaderInput({
+          id: documentId,
+          title,
+          docType,
+          metadata,
+          isPrivate,
+          unlocked:
+            isPrivate &&
+            !lockedPrivate &&
+            privateSession.isUnlocked(documentId),
+          bodyJson: bodyJsonRef.current,
+          bodyText,
+        })}
+        settings={settings}
+        onExit={closeReader}
+        initialSectionIndex={readerSectionIndex}
+      />
+    </Suspense>
+  ) : null;
 
   if (loadState === "loading") {
     return (
@@ -2048,7 +3500,12 @@ export function CanvasScreen({
               Back to library
             </button>
           </form>
+          <button type="button" className="vp-btn vp-btn--ghost" onClick={openReader}>
+            <LinesIcon size={18} />
+            Open reader (locked)
+          </button>
         </div>
+        {readerOverlay}
         {toast && (
           <div className="vp-toast" role="status" aria-live="polite">
             {toast}
@@ -2071,11 +3528,13 @@ export function CanvasScreen({
 
   const chromeClass = chromeHidden ? " vp-chrome--hidden" : "";
   // Exact warnings for the armed remove-privacy confirm (F1).
-  const removePrivacyData = removePrivacyConfirmData(title);
-  const wordCount = analysis?.wordCount ?? countWords(bodyText);
-  const lineCount =
-    analysis?.lineCount ??
-    (bodyText === "" ? 0 : bodyText.split("\n").filter((l) => l.trim()).length);
+  const removePrivacyData = removePrivacyConfirmData(
+    title,
+    removePrivacyTakeCount,
+    removePrivacyBeatState,
+  );
+  const wordCount = analysis?.wordCount ?? textStats.wordCount;
+  const lineCount = analysis?.lineCount ?? textStats.nonEmptyLineCount;
   const goal = goalProgress(wordCount, metadata.goalWords);
   const showStatsBar =
     gates.canAnalyze && (docType === "song" || docType === "poem");
@@ -2091,7 +3550,8 @@ export function CanvasScreen({
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    minHeight: 38,
+    minHeight: 44,
+    minWidth: 44,
     padding: "0 12px",
     borderRadius: 999,
     border: `1px solid ${active ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border, #2b2e38)"}`,
@@ -2107,9 +3567,74 @@ export function CanvasScreen({
     whiteSpace: "nowrap",
   });
 
+  /* Compile sheet (L3) phone-fit styles, mirroring the library
+   * compile sheet: single column, min-width 0 everywhere, >=48px
+   * inputs/formats/actions, wrapping format + action rows. */
+  const compileBodyStyle: React.CSSProperties = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 12,
+    minWidth: 0,
+  };
+  const compileNoteStyle: React.CSSProperties = {
+    margin: 0,
+    fontSize: "0.88rem",
+    color: "var(--vp-color-muted, #9ba1b1)",
+    overflowWrap: "anywhere",
+  };
+  const compilePrivateNoteStyle: React.CSSProperties = {
+    ...compileNoteStyle,
+    color: "var(--vp-color-accent, #e8b34b)",
+  };
+  const compileFieldStyle: React.CSSProperties = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 5,
+    minWidth: 0,
+    fontSize: "0.85rem",
+    fontWeight: 600,
+    color: "var(--vp-color-muted, #9ba1b1)",
+  };
+  const compileInputStyle: React.CSSProperties = {
+    width: "100%",
+    minWidth: 0,
+    minHeight: 48,
+    padding: "10px 12px",
+    borderRadius: 12,
+    border: "1px solid var(--vp-color-border, #2b2e38)",
+    background: "var(--vp-color-surface, #17181d)",
+    color: "var(--vp-color-text, #eceef4)",
+    font: "inherit",
+    fontSize: "1rem",
+    fontWeight: 400,
+    boxSizing: "border-box",
+  };
+  const compileFormatStyle = (active: boolean): React.CSSProperties => ({
+    flex: "1 1 88px",
+    minWidth: 0,
+    minHeight: 48,
+    padding: "8px 10px",
+    borderRadius: 12,
+    border: `1px solid ${active ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border, #2b2e38)"}`,
+    background: active
+      ? "var(--vp-color-accent-soft, rgba(232,179,75,.14))"
+      : "var(--vp-color-surface, #17181d)",
+    color: active
+      ? "var(--vp-color-accent, #e8b34b)"
+      : "var(--vp-color-muted, #9ba1b1)",
+    font: "inherit",
+    fontSize: "0.92rem",
+    fontWeight: 600,
+    cursor: "pointer",
+  });
+
   return (
     <main
-      className={"vp-screen" + (focusMode ? " vp-canvas--focus" : "")}
+      className={
+        "vp-screen" +
+        (focusMode ? " vp-canvas--focus" : "") +
+        (pureFocus ? " vp-canvas--pure" : "")
+      }
       aria-label="Writing canvas"
       onPointerDown={chromeHidden ? showChrome : undefined}
     >
@@ -2159,7 +3684,14 @@ export function CanvasScreen({
           />
         </header>
 
-        <div className="vp-toolbar" role="toolbar" aria-label="Writing tools">
+        <div style={{ position: "relative" }}>
+        <div
+          className="vp-toolbar"
+          role="toolbar"
+          aria-label="Writing tools"
+          ref={toolbarRef}
+          onScroll={measureToolbar}
+        >
           <button
             type="button"
             className="vp-icon-btn"
@@ -2209,10 +3741,28 @@ export function CanvasScreen({
           <button
             type="button"
             className="vp-toolbar__wordlab"
+            onClick={enterPureFocus}
+            aria-label="Pure focus mode"
+          >
+            <FocusIcon size={19} />
+            Pure focus
+          </button>
+          <button
+            type="button"
+            className="vp-toolbar__wordlab"
             onClick={openWordLab}
           >
             <WordLabIcon size={19} />
             Word Lab
+          </button>
+          <button
+            type="button"
+            className="vp-toolbar__wordlab"
+            onClick={openReader}
+            aria-label="Reader mode"
+          >
+            <LinesIcon size={19} />
+            Read
           </button>
           <button
             type="button"
@@ -2231,7 +3781,7 @@ export function CanvasScreen({
               aria-label="Export or import"
               aria-expanded={exportMenuOpen}
               aria-haspopup="menu"
-              disabled={exportBusy}
+              disabled={exportBusy || compileOpening || compileBusy}
             >
               <ShareIcon />
             </button>
@@ -2273,6 +3823,18 @@ export function CanvasScreen({
                     </button>
                   ),
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="vp-menu__item"
+                  disabled={compileOpening}
+                  aria-busy={compileOpening}
+                  onClick={() => void openCompile()}
+                >
+                  {compileOpening
+                    ? "Opening compile…"
+                    : `${canvasCompileLabel(docType)}${isPrivate ? " — plaintext file" : ""}…`}
+                </button>
                 <div className="vp-menu__divider" role="separator" />
                 <button
                   type="button"
@@ -2286,6 +3848,70 @@ export function CanvasScreen({
               </div>
             )}
           </div>
+        </div>
+        {/* Scroll affordance (G-P1): fade + chevron on whichever edge
+            hides more tools. Pointer-transparent and aria-hidden —
+            a cue, not a control; the toolbar itself scrolls. */}
+        {toolbarAffordance.canScrollRight && (
+          <span
+            aria-hidden={true}
+            style={{
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: 44,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              paddingRight: 6,
+              pointerEvents: "none",
+              background:
+                "linear-gradient(to right, transparent, var(--vp-color-bg, #101114) 72%)",
+              color: "var(--vp-color-muted, #9ba1b1)",
+            }}
+          >
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderTop: "2px solid currentColor",
+                borderRight: "2px solid currentColor",
+                transform: "rotate(45deg)",
+              }}
+            />
+          </span>
+        )}
+        {toolbarAffordance.canScrollLeft && (
+          <span
+            aria-hidden={true}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              bottom: 0,
+              width: 44,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-start",
+              paddingLeft: 6,
+              pointerEvents: "none",
+              background:
+                "linear-gradient(to left, transparent, var(--vp-color-bg, #101114) 72%)",
+              color: "var(--vp-color-muted, #9ba1b1)",
+            }}
+          >
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderTop: "2px solid currentColor",
+                borderRight: "2px solid currentColor",
+                transform: "rotate(-135deg)",
+              }}
+            />
+          </span>
+        )}
         </div>
 
         {docType === "song" ? (
@@ -2502,12 +4128,54 @@ export function CanvasScreen({
           initialBodyJson={initialBodyJson}
           onChange={handleEditorChange}
           rhymeGroups={rhymeGroups}
-          focusMode={focusMode}
+          focusMode={(focusMode || pureFocus) && settings.focusDimming}
+          focusGranularity={pureFocus ? "paragraph" : "section"}
           onCursorSectionChange={handleCursorSectionChange}
           ariaLabel="Document body"
           placeholder={editorPlaceholder(docType)}
         />
       </div>
+
+      {pureFocus &&
+        (() => {
+          const hud = pureFocusHud({
+            elapsedMs: pureElapsedMs,
+            wordsAtStart: pureWordsAtStartRef.current,
+            wordCount,
+            goalWords: metadata.goalWords ?? null,
+          });
+          return (
+            <>
+              <div className="vp-pure-hud" aria-hidden={true}>
+                <span className="vp-pure-hud__timer">{hud.timerLabel}</span>
+                <span>{hud.sessionWordsLabel}</span>
+                {hud.goalLabel && <span>{hud.goalLabel}</span>}
+                <span
+                  className={
+                    "vp-pure-hud__save" +
+                    (saveState === "error" ? " vp-pure-hud__save--error" : "")
+                  }
+                >
+                  {saveState === "saved"
+                    ? "Saved"
+                    : saveState === "saving"
+                      ? "Saving…"
+                      : saveState === "error"
+                        ? "Save failed — retrying"
+                        : "Unsaved"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="vp-pure-exit"
+                onClick={exitPureFocus}
+                aria-label="Exit pure focus mode"
+              >
+                Exit focus
+              </button>
+            </>
+          );
+        })()}
 
       <div
         className={"vp-chrome" + chromeClass}
@@ -2621,6 +4289,8 @@ export function CanvasScreen({
                   <FlowView
                     analysis={analysis}
                     beatsPerBar={beatsPerBarFromMetadata(metadata)}
+                    pronunciations={overrides}
+                    strictness={strictness}
                     title="Flow"
                     onLineTap={(lineIndex) => {
                       const section = sectionAtLine(sections, lineIndex);
@@ -2654,54 +4324,125 @@ export function CanvasScreen({
                   </div>
                 ))}
 
-              {toolTab === "perform" && (
-                <Suspense fallback={<PanelLoading label="performance tools" />}>
-                <PerformanceStrip
-                  metadata={metadata}
-                  onMetadataChange={(next) =>
-                    updateMetadata(cleanMetadata(next))
-                  }
-                  documentId={documentId}
-                  activeSectionId={activeSection?.id ?? null}
-                  activeSectionLabel={activeSection?.label}
-                  onExportTake={async (audio) => {
-                    const { shared } = await shareFile({
-                      filename: audio.fileName,
-                      mimeType: audio.mimeType,
-                      base64: await blobToBase64(audio.blob),
-                    });
-                    showToast(
-                      shared
-                        ? `Shared take ${audio.fileName}.`
-                        : "Take sharing was cancelled.",
-                    );
-                  }}
-                />
-                </Suspense>
+              {(toolTab === "perform" || toolTab === "voice") && (
+                <>
+                  {micState?.state === "permanently_denied" &&
+                    (!isPrivate || !lockedPrivate) && (
+                    <div
+                      className="vp-banner vp-banner--info"
+                      role="status"
+                      style={{ marginBottom: 12 }}
+                    >
+                      <span className="vp-banner__text">
+                        The microphone is turned off for VersoPad in
+                        system settings, so recording can't start. Turn
+                        it on in Settings, then come back — this notice
+                        clears itself.
+                      </span>
+                      <button
+                        type="button"
+                        className="vp-btn"
+                        style={{ minHeight: 44 }}
+                        onClick={() => void handleOpenAppSettings()}
+                      >
+                        Open app settings
+                      </button>
+                    </div>
+                  )}
+                  <Suspense
+                    fallback={
+                      <PanelLoading
+                        label={
+                          toolTab === "voice"
+                            ? "voice notes"
+                            : "performance tools"
+                        }
+                      />
+                    }
+                  >
+                    <PerformanceStrip
+                      variant={audioVariantForDocType(docType)}
+                      // Private + wired: no blanket reason — the strip
+                      // derives the locked-state reason itself and
+                      // records encrypted while unlocked (I2/H1).
+                      recordDisabledReason={recordDisabledReasonFor(
+                        isPrivate,
+                        docType,
+                        Boolean(privateTakes),
+                      )}
+                      privateTakes={privateTakes}
+                      metadata={metadata}
+                      onMetadataChange={(next) =>
+                        updateMetadata(cleanMetadata(next))
+                      }
+                      documentId={documentId}
+                      activeSectionId={activeSection?.id ?? null}
+                      activeSectionLabel={activeSection?.label}
+                      onExportTake={async (audio) => {
+                        const { shared } = await shareFile({
+                          filename: audio.fileName,
+                          mimeType: audio.mimeType,
+                          base64: await blobToBase64(audio.blob),
+                        });
+                        showToast(
+                          shared
+                            ? `Shared take ${audio.fileName}.`
+                            : "Take sharing was cancelled.",
+                        );
+                      }}
+                    />
+                  </Suspense>
+                </>
               )}
 
               {toolTab === "board" && (
-                <Suspense fallback={<PanelLoading label="board" />}>
-                <BoardView
-                  sections={sections}
-                  bodyText={bodyText}
-                  docType={docType}
-                  onReorder={handleBoardReorder}
-                  onSelect={(id) => {
-                    setToolTab(null);
-                    jumpToSection(id);
-                  }}
-                  selectedId={activeSection?.id ?? null}
-                  goalWords={metadata.goalWords ?? null}
-                  onGoalChange={handleGoalChange}
-                  entityBadges={entityBadges}
-                />
-                </Suspense>
+                <>
+                  {isPrivate && (
+                    <p
+                      style={{
+                        marginTop: 0,
+                        color: "var(--vp-color-muted, #9ba1b1)",
+                      }}
+                    >
+                      Daily and session goals are off for private
+                      documents: their history would be stored outside
+                      the encryption. The total word goal below lives
+                      inside it.
+                    </p>
+                  )}
+                  <Suspense fallback={<PanelLoading label="board" />}>
+                    <BoardView
+                      onRequestClose={() => setToolTab(null)}
+                      sections={sections}
+                      bodyText={bodyText}
+                      docType={docType}
+                      onReorder={handleBoardReorder}
+                      onSelect={(id) => {
+                        setToolTab(null);
+                        jumpToSection(id);
+                      }}
+                      selectedId={activeSection?.id ?? null}
+                      goalWords={metadata.goalWords ?? null}
+                      onGoalChange={handleGoalChange}
+                      entityBadges={entityBadges}
+                      {...(isPrivate
+                        ? {}
+                        : {
+                            writingDays: writingGoals.writingDays,
+                            dailyGoalWords: writingGoals.dailyGoalWords,
+                            sessionGoalWords: writingGoals.sessionGoalWords,
+                            sessionStartWords:
+                              sessionStartWords ?? undefined,
+                          })}
+                    />
+                  </Suspense>
+                </>
               )}
 
               {toolTab === "entities" && (
                 <Suspense fallback={<PanelLoading label="people & places" />}>
                 <EntityPanel
+                  onRequestClose={() => setToolTab(null)}
                   entities={entities}
                   sections={sections}
                   bodyText={isPrivate ? undefined : bodyText}
@@ -2749,6 +4490,7 @@ export function CanvasScreen({
                   snapshots={snapshots}
                   branches={snapshotBranches}
                   diffSummaries={snapshotDiffs}
+                  wordDiffs={snapshotWordDiffs}
                   documentTitle={title}
                   preRestoreSnapshot={gates.canSnapshot}
                   privateDocumentWarning={isPrivate ? true : undefined}
@@ -2776,6 +4518,59 @@ export function CanvasScreen({
                     : {})}
                 />
                 </Suspense>
+              )}
+
+              {toolTab === "inbox" && (
+                inboxInit.error || !inboxStoreRef.current ? (
+                  <div className="vp-state" role="alert">
+                    <h2 className="vp-state__title">Idea inbox unavailable</h2>
+                    <p className="vp-state__body">
+                      {inboxInit.error ??
+                        "Local storage for ideas couldn't be opened."}
+                    </p>
+                  </div>
+                ) : (
+                  <Suspense fallback={<PanelLoading label="ideas" />}>
+                    <InboxPanel
+                      ideas={ideas}
+                      privateDocumentWarning={isPrivate ? true : undefined}
+                      sectionKindOptions={ideaSectionKindOptions(docType)}
+                      defaultSectionKind={defaultIdeaSectionKind(docType)}
+                      onCaptureIdea={({ text, tags }) => {
+                        inboxStoreRef.current?.capture(text, tags);
+                        refreshIdeas();
+                      }}
+                      {...(isPrivate
+                        ? {}
+                        : { onConvertIdeaToSection: convertIdeaToSection })}
+                      onArchiveIdea={(idea) => {
+                        inboxStoreRef.current?.archive(idea.id);
+                        refreshIdeas();
+                      }}
+                      onReopenIdea={(idea) => {
+                        inboxStoreRef.current?.reopen(idea.id);
+                        refreshIdeas();
+                      }}
+                      onDeleteIdea={(idea) => {
+                        inboxStoreRef.current?.remove(idea.id);
+                        refreshIdeas();
+                      }}
+                    />
+                    {isPrivate && (
+                      <p
+                        style={{
+                          color: "var(--vp-color-muted, #9ba1b1)",
+                          fontSize: "0.88rem",
+                        }}
+                      >
+                        Ideas can't be added as sections of a private
+                        entry — ideas are stored as plain text, outside
+                        its encryption. Convert an idea from a plain
+                        document, or from the library inbox.
+                      </p>
+                    )}
+                  </Suspense>
+                )
               )}
 
               {toolTab === "clips" && (
@@ -2915,8 +4710,65 @@ export function CanvasScreen({
                       goalWords={metadata.goalWords ?? null}
                       docType={docType}
                       onGoalChange={handleGoalChange}
+                      {...(isPrivate
+                        ? {}
+                        : {
+                            writingDays: writingGoals.writingDays,
+                            dailyGoalWords: writingGoals.dailyGoalWords,
+                            sessionGoalWords: writingGoals.sessionGoalWords,
+                            sessionStartWords:
+                              sessionStartWords ?? undefined,
+                          })}
                     />
                   </Suspense>
+                  {isPrivate ? (
+                    <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
+                      Daily and session goals are off for private
+                      documents: their history would be stored outside
+                      the encryption. The total word goal above lives
+                      inside it.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="vp-field">
+                        <span className="vp-field__label">
+                          Daily goal (words, blank = none)
+                        </span>
+                        <input
+                          className="vp-input"
+                          value={dailyGoalInput}
+                          onChange={(event) =>
+                            setDailyGoalInput(event.target.value)
+                          }
+                          inputMode="numeric"
+                          placeholder="e.g. 500"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <label className="vp-field">
+                        <span className="vp-field__label">
+                          Session goal (words, blank = none)
+                        </span>
+                        <input
+                          className="vp-input"
+                          value={sessionGoalInput}
+                          onChange={(event) =>
+                            setSessionGoalInput(event.target.value)
+                          }
+                          inputMode="numeric"
+                          placeholder="e.g. 250"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
+                        Daily/session goals and their word-count history
+                        are stored on this device for this document only
+                        — not in the document, its backups, or sync. Set
+                        them with Save details below; the Board tab shows
+                        progress and streaks.
+                      </p>
+                    </>
+                  )}
                   <label className="vp-field">
                     <span className="vp-field__label">Tags (comma-separated)</span>
                     <input
@@ -3000,18 +4852,24 @@ export function CanvasScreen({
                     {isPrivate ? (
                       <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
                         This entry is encrypted on this device and shown in
-                        the library as “Private entry”. Snapshots, clip
-                        capture, and people &amp; places are off for private
-                        entries — those stores are plain text on this device.
+                        the library as “Private entry”. Voice takes recorded
+                        while it is unlocked are encrypted with it; any take
+                        badged “Not encrypted” in the takes list predates
+                        privatizing and can be encrypted there. Snapshots,
+                        clip capture, and people &amp; places are off for
+                        private entries — those stores are plain text on
+                        this device.
                       </p>
                     ) : (
                       <p style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
                         Make this document private to encrypt it on this
                         device under a passphrase. The library will show it
                         as “Private entry”. There is no passphrase recovery —
-                        forget it and the document is gone. Snapshots, clips
-                        and people/places made before privatizing stay plain
-                        text until you delete them below.
+                        forget it and the document is gone. Existing voice
+                        takes are encrypted right after the document, and
+                        any that cannot be are reported here. Snapshots,
+                        clips and people/places made before privatizing stay
+                        plain text until you delete them below.
                       </p>
                     )}
                     <label className="vp-field">
@@ -3049,6 +4907,16 @@ export function CanvasScreen({
                         {privacyError}
                       </p>
                     )}
+                    {takeMigrationProgress && (
+                      <p role="status" style={{ margin: 0, color: "var(--vp-color-muted, #9ba1b1)" }}>
+                        {takeMigrationProgress}
+                      </p>
+                    )}
+                    {takePrivacyNotice && (
+                      <p role="alert" style={{ color: "var(--vp-color-danger, #f0716b)", margin: 0 }}>
+                        {takePrivacyNotice}
+                      </p>
+                    )}
                     <p style={{ margin: 0, display: "flex", gap: 8, flexWrap: "wrap" }}>
                       {isPrivate ? (
                         <>
@@ -3064,6 +4932,7 @@ export function CanvasScreen({
                           <button
                             type="button"
                             className="vp-btn"
+                            disabled={privacyBusy}
                             onClick={() => void lockNow()}
                           >
                             <LockIcon size={16} /> Lock now
@@ -3133,16 +5002,27 @@ export function CanvasScreen({
                           <button
                             type="button"
                             className="vp-btn vp-btn--primary"
-                            disabled={privacyBusy}
+                            disabled={
+                              privacyBusy ||
+                              removePrivacyTakeCount === null ||
+                              removePrivacyBeatState === null
+                            }
                             onClick={() => void removePrivacy()}
                           >
-                            {removePrivacyData.confirmLabel}
+                            {removePrivacyTakeCount === null ||
+                            removePrivacyBeatState === null
+                              ? "Checking voice takes and beat…"
+                              : removePrivacyData.confirmLabel}
                           </button>
                           <button
                             type="button"
                             className="vp-btn"
                             disabled={privacyBusy}
-                            onClick={() => setRemovePrivacyConfirm(false)}
+                            onClick={() => {
+                              setRemovePrivacyConfirm(false);
+                              setRemovePrivacyTakeCount(null);
+                              setRemovePrivacyBeatState(null);
+                            }}
                           >
                             {removePrivacyData.cancelLabel}
                           </button>
@@ -3215,6 +5095,191 @@ export function CanvasScreen({
         </div>
       )}
 
+      {compileSheet && (
+        <div className="vp-sheet-backdrop" onClick={closeCompile}>
+          <section
+            ref={compileSheetRef}
+            className="vp-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vp-canvas-compile-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="vp-sheet__grab" aria-hidden={true} />
+            <header className="vp-sheet__header">
+              <h2 className="vp-sheet__title" id="vp-canvas-compile-title">
+                {canvasCompileLabel(docType)}
+              </h2>
+              <span className="vp-sheet__subtitle">
+                {DOC_TYPE_LABELS[docType]}
+                {compileSheet.isPrivate ? " · private, unlocked" : ""}
+              </span>
+              <button
+                type="button"
+                ref={compileCloseRef}
+                className="vp-icon-btn"
+                onClick={closeCompile}
+                disabled={compileBusy}
+                aria-label="Close compile"
+              >
+                <CloseIcon />
+              </button>
+            </header>
+            <div className="vp-sheet__scroll">
+              <div style={compileBodyStyle}>
+                <p style={compileNoteStyle}>{compileSheet.surface.blurb}</p>
+                {canvasCompilePrivateNotice(compileSheet.isPrivate) && (
+                  <p style={compilePrivateNoteStyle} role="note">
+                    {canvasCompilePrivateNotice(compileSheet.isPrivate)}
+                  </p>
+                )}
+                <label style={compileFieldStyle}>
+                  Title
+                  <input
+                    style={compileInputStyle}
+                    value={compileTitle}
+                    onChange={(event) => setCompileTitle(event.target.value)}
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Title page title"
+                  />
+                </label>
+                <label style={compileFieldStyle}>
+                  Author (optional)
+                  <input
+                    style={compileInputStyle}
+                    value={compileAuthor}
+                    onChange={(event) => setCompileAuthor(event.target.value)}
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Shown on the title page"
+                  />
+                </label>
+                <label style={compileFieldStyle}>
+                  Subtitle (optional)
+                  <input
+                    style={compileInputStyle}
+                    value={compileSubtitle}
+                    onChange={(event) =>
+                      setCompileSubtitle(event.target.value)
+                    }
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Under the title"
+                  />
+                </label>
+                <div
+                  style={{ display: "flex", gap: 6, flexWrap: "wrap" }}
+                  role="group"
+                  aria-label="Compiled file format"
+                >
+                  {compileSheet.surface.formats.map((format) => (
+                    <button
+                      key={format}
+                      type="button"
+                      style={compileFormatStyle(compileFormat === format)}
+                      aria-pressed={compileFormat === format}
+                      onClick={() => setCompileFormat(format)}
+                    >
+                      {format.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                {compilePreview?.error ? (
+                  <p style={compilePrivateNoteStyle} role="alert">
+                    {compilePreview.error}
+                  </p>
+                ) : compilePreview?.plan ? (
+                  <section
+                    style={{
+                      border:
+                        "1px solid var(--vp-color-border, #2b2e38)",
+                      borderRadius: 14,
+                      padding: "10px 12px",
+                      minWidth: 0,
+                    }}
+                    aria-label="Compile preview"
+                  >
+                    <h3
+                      style={{
+                        margin: "0 0 6px",
+                        fontSize: "0.92rem",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {compileTitle.trim() || compilePreview.plan.title}
+                      {compileAuthor.trim()
+                        ? ` — ${compileAuthor.trim()}`
+                        : ""}
+                    </h3>
+                    <ol
+                      style={{
+                        margin: 0,
+                        paddingLeft: 22,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 3,
+                        fontSize: "0.88rem",
+                        color: "var(--vp-color-muted, #9ba1b1)",
+                      }}
+                    >
+                      {compilePreview.plan.entries
+                        .slice(0, 50)
+                        .map((entry, index) => (
+                          <li
+                            key={`${entry.sourceTitle}-${index}`}
+                            style={{ overflowWrap: "anywhere" }}
+                          >
+                            {entry.label}
+                            {entry.inContents ? " · in contents" : ""}
+                            {entry.pageBreakBefore
+                              ? " · starts on a fresh page"
+                              : ""}
+                          </li>
+                        ))}
+                    </ol>
+                    {compilePreview.plan.entries.length > 50 && (
+                      <p style={compileNoteStyle}>
+                        …and {compilePreview.plan.entries.length - 50} more
+                        sections, in document order.
+                      </p>
+                    )}
+                  </section>
+                ) : null}
+                {compileError && (
+                  <p style={compilePrivateNoteStyle} role="alert">
+                    {compileError}
+                  </p>
+                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="vp-btn"
+                    style={{ flex: "1 1 140px", minHeight: 48 }}
+                    disabled={compileBusy || !compilePreview?.plan}
+                    aria-busy={compileBusy}
+                    onClick={() => void buildCompile()}
+                  >
+                    {compileBusy
+                      ? "Compiling…"
+                      : `Compile ${compileFormat.toUpperCase()}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="vp-btn"
+                    style={{ flex: "1 1 140px", minHeight: 48 }}
+                    disabled={compileBusy}
+                    onClick={closeCompile}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
       <CommandPalette
         open={paletteOpen}
         commands={commands}
@@ -3241,6 +5306,8 @@ export function CanvasScreen({
         onInsertWord={handleInsertWord}
         documentText={isPrivate ? undefined : bodyText}
       />
+
+      {readerOverlay}
     </main>
   );
 }

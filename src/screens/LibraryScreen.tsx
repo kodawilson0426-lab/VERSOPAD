@@ -1,12 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import type { DocumentType } from "../contract";
+import type { DocumentType, VersoDocument } from "../contract";
 import {
   createDocument,
   deleteDocument,
   listDocuments,
   loadDocument,
   saveDocument,
+  shareFile,
   type DocumentSummaryV3,
 } from "../native/bridge";
 import { DocumentCard } from "../components/DocumentCard";
@@ -16,11 +17,28 @@ import { InboxPanel } from "../components/InboxPanel";
 const SyncPanel = lazy(() =>
   import("../components/SyncPanel").then((m) => ({ default: m.SyncPanel })),
 );
+// Reader code (and reader.css) stays out of the entry chunk until a
+// document is actually read (lane G9 wiring suggestion).
+const ReaderMode = lazy(() =>
+  import("../components/ReaderMode").then((m) => ({ default: m.ReaderMode })),
+);
 import { CommandPalette, type PaletteCommand } from "../components/CommandPalette";
+import { SettingsPanel } from "../components/SettingsPanel";
+import { HelpPanel } from "../components/HelpPanel";
+import { getSharedSettingsStore, useVersoSettings } from "../settings";
+import { useViewport } from "../responsive";
+import type { ReaderDocumentInput } from "../reader/model";
 import { errorMessage, isNotFound, pluralize } from "../components/format";
 import { pickTextFileM1 } from "../components/m1Bridge";
-import { AlertIcon, ImportIcon, LogoMark, PlusIcon, RefreshIcon, SearchIcon } from "../icons";
-import { parseImport } from "../export";
+import { AlertIcon, ArrowDownIcon, ArrowUpIcon, CloseIcon, ImportIcon, LogoMark, PlusIcon, PresentIcon, RefreshIcon, SearchIcon, ToolsIcon } from "../icons";
+import { useDialogFocusTrap } from "../creative/panelUi";
+// Type-only: the compile generators load via dynamic import when the
+// sheet opens, never in the library initial graph (K4).
+import type {
+  CompileFormat,
+  CompileSurface,
+} from "../components/importExport";
+import { createImportedDocuments, parseImport, serializeJsonBackup } from "../export";
 import { createInboxStore, type Idea, type InboxStore } from "../creative";
 import {
   PRIVATE_TITLE,
@@ -31,7 +49,32 @@ import {
 } from "../journal";
 import {
   DOC_TYPE_OPTIONS,
+  LIBRARY_SORT_OPTIONS,
+  LIBRARY_VIEW_PREFS_STORAGE_KEY,
+  bulkExportEntries,
+  bulkTagSavePayload,
+  bytesToBase64,
+  compileDocumentsFromLoaded,
+  compileSkipNotice,
+  defaultCompileTitle,
+  planCompileSelection,
+  parseLibraryViewPrefs,
+  planBulkDelete,
+  planBulkTag,
+  planDuplicate,
+  prunePinned,
+  pruneSelection,
+  selectAllVisible,
+  serializeLibraryViewPrefs,
+  sortLibraryDocuments,
+  textToBase64,
+  togglePinned,
+  toggleSelection,
+  type LibrarySort,
+  LIBRARY_INBOX_PRIVATE_WARNING,
+  LIBRARY_RESPONSIVE_CSS,
   binderDocumentsFromSummaries,
+  buildLibrarySearchIndex,
   bodyJsonFromSeedSections,
   buildLibraryCommands,
   defaultMetadataFor,
@@ -39,16 +82,24 @@ import {
   defaultTitleFor,
   detectLibraryImportKind,
   fountainImportDocument,
+  helpModeOnMount,
   isPrivateSummary,
   journalEntriesFromDocuments,
   journalTitleForDateKey,
+  libraryBackAction,
+  libraryCardStyle,
   metadataEditSavePayload,
   parseJsonBackupImport,
   planBinderEdits,
+  readerInputForLibraryDocument,
+  searchLibrary,
   seedBodyFor,
+  shouldPersistOnboardingDismissal,
   validatePrivateCreate,
   type BackupImportEntry,
+  type CompileSelectionPlan,
   type BinderIntent,
+  type LibraryHelpMode,
   type LibraryView,
   type WiringMetadata,
 } from "./libraryWiring";
@@ -63,17 +114,102 @@ import {
  * The shared PrivateDocumentSession comes from App; private plaintext
  * is never shown in cards/binder/palette — only JournalHome shows it
  * after an explicit unlock there.
+ *
+ * Shell wiring (lane IA): Settings + Help live in the header action
+ * slot, first-run Help shows once until dismissed (dismissal persists
+ * in the settings store; the sheet never blocks writing), each card
+ * carries a Read action opening the lazy ReaderMode (private
+ * documents open its locked state — unlocked plaintext is not
+ * available in library context and ciphertext is never read), and
+ * Android back closes reader/settings/help/palette before App exits.
  */
 
 interface LibraryScreenProps {
   onOpen: (documentId: string) => void;
   privateSession: PrivateDocumentSession;
+  /**
+   * App registers the library's hardware-back handler here. The
+   * handler returns true when it closed an overlay and consumed the
+   * press; false lets App exit. Optional for additive compatibility.
+   */
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
+}
+
+/** Help glyph in the hand-drawn icon system (24px grid, 1.8 stroke). */
+function HelpGlyph() {
+  return (
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden={true}
+      focusable={false}
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.7" />
+      <path d="M12 17h.01" strokeWidth="2.6" />
+    </svg>
+  );
 }
 
 type LoadState = "loading" | "ready" | "error";
 
 interface PendingPrivateImport {
   entry: BackupImportEntry;
+}
+
+/** Open compile sheet (I5): planned selection + loaded plain docs. */
+interface CompileSheetState {
+  plan: CompileSelectionPlan;
+  docs: VersoDocument[];
+  surface: CompileSurface;
+  /** Eligible rows dropped at load because they had become private. */
+  droppedPrivateCount: number;
+  loadFailures: number;
+}
+
+type CompileApi = typeof import("../components/importExport");
+
+/**
+ * Move one document in compile order (L3). Pure: returns a new array
+ * for a real move, the original array for a no-op (already at the
+ * edge, or a stale index), and never mutates the input. The sheet's
+ * preview and build both read compileSheet.docs, so this order is
+ * exactly what compiles.
+ */
+export function moveCompileDocument<T>(
+  docs: readonly T[],
+  index: number,
+  direction: -1 | 1,
+): T[] {
+  const target = index + direction;
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= docs.length ||
+    target < 0 ||
+    target >= docs.length
+  ) {
+    return docs as T[];
+  }
+  const next = docs.slice();
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
+/** Screen-reader + visible confirmation after a compile-order move. */
+export function compileOrderAnnouncement(
+  title: string,
+  index: number,
+  total: number,
+): string {
+  return `“${title.trim() || "Untitled"}” is now ${index + 1} of ${total} in compile order.`;
 }
 
 function newSectionId(): string {
@@ -84,7 +220,22 @@ function newSectionId(): string {
   return `section-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
+export function LibraryScreen({
+  onOpen,
+  privateSession,
+  registerBackHandler,
+}: LibraryScreenProps) {
+  const settingsStore = getSharedSettingsStore();
+  const settings = useVersoSettings(settingsStore);
+  // H4: first real consumer of the responsive contract. Grid columns,
+  // library measure, and the sheet width cap come from
+  // src/responsive.ts (inline styles below override the scoped
+  // LIBRARY_RESPONSIVE_CSS grid/measure with the same reconciled
+  // numbers: 1/2/3 columns, 860/1120 measure). Sheet presentation
+  // itself is rendered by global.css media queries mirroring the
+  // contract; the data attributes expose the decision for tests.
+  const viewport = useViewport();
+  const libraryLayout = viewport.layout.surfaces.library;
   const [documents, setDocuments] = useState<DocumentSummaryV3[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -101,10 +252,83 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
   const [creating, setCreating] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
+  const [searchQuery, setSearchQuery] = useState("");
+  // Plain-document bodies loaded on demand for full-text search,
+  // keyed by id and validated against updatedAt. Private documents
+  // are never loaded into this cache (see the search effect below).
+  const [searchBodies, setSearchBodies] = useState<
+    Map<string, { updatedAt: number; bodyText: string }>
+  >(() => new Map());
+  const [searchBodiesLoading, setSearchBodiesLoading] = useState(false);
+  const [searchBodyFailures, setSearchBodyFailures] = useState(0);
+  const createFormRef = useRef<HTMLFormElement>(null);
+  // Search body-load bookkeeping: one load in flight at a time, and
+  // a document that failed to load is not retried until it changes
+  // (otherwise the effect would loop on the failure forever).
+  const searchLoadInFlightRef = useRef(false);
+  const searchAttemptedRef = useRef<Set<string>>(new Set());
+
+  // J4: persisted sort + pinned ids (ids only, never titles/content).
+  const [viewPrefs, setViewPrefs] = useState(() => {
+    try {
+      return parseLibraryViewPrefs(
+        window.localStorage.getItem(LIBRARY_VIEW_PREFS_STORAGE_KEY),
+      );
+    } catch {
+      return parseLibraryViewPrefs(null);
+    }
+  });
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [bulkTag, setBulkTag] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  // I5 compile sheet: null closed; inputs reset on every open.
+  const [compileSheet, setCompileSheet] = useState<CompileSheetState | null>(
+    null,
+  );
+  const [compileOpening, setCompileOpening] = useState(false);
+  const [compileBusy, setCompileBusy] = useState(false);
+  const [compileError, setCompileError] = useState<string | null>(null);
+  const [compileTitle, setCompileTitle] = useState("");
+  const [compileAuthor, setCompileAuthor] = useState("");
+  const [compileSubtitle, setCompileSubtitle] = useState("");
+  const [compileFormat, setCompileFormat] = useState<CompileFormat>("docx");
+  const compileApiRef = useRef<CompileApi | null>(null);
+  const compileSheetRef = useRef<HTMLElement>(null);
+  const compileCloseRef = useRef<HTMLButtonElement>(null);
+  // L3 compile-order reorder: last-move announcement (aria-live) and
+  // move-button refs so keyboard focus follows the moved document.
+  const [compileOrderNotice, setCompileOrderNotice] = useState<string | null>(
+    null,
+  );
+  const compileMoveButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Shell overlays (lane IA). First-run help is decided once at mount
+  // from the persisted dismissal; reopening Help later is "help" mode
+  // and resets nothing.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpMode, setHelpMode] = useState<LibraryHelpMode | null>(() =>
+    helpModeOnMount(settings.onboardingDismissed),
+  );
+  const [reader, setReader] = useState<{
+    id: string;
+    input: ReaderDocumentInput;
+  } | null>(null);
+  const [readerLoadingId, setReaderLoadingId] = useState<string | null>(null);
+  // Element that invoked the current overlay, for focus restore.
+  const overlayInvokerRef = useRef<HTMLElement | null>(null);
+  const helpButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const paletteButtonRef = useRef<HTMLButtonElement>(null);
+  const newDocumentButtonRef = useRef<HTMLButtonElement>(null);
   const [binderBusy, setBinderBusy] = useState(false);
   // Bumped on session lock events so locked/unlocked UI re-renders.
   const [sessionTick, setSessionTick] = useState(0);
@@ -157,6 +381,33 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        LIBRARY_VIEW_PREFS_STORAGE_KEY,
+        serializeLibraryViewPrefs(viewPrefs),
+      );
+    } catch {
+      // Storage unavailable: sort/pins simply won't persist.
+    }
+  }, [viewPrefs]);
+
+  // Pins/selection only hold ids that still exist (after a real load,
+  // so the initial empty list never wipes persisted pins).
+  useEffect(() => {
+    if (loadState !== "ready") return;
+    setViewPrefs((prev) => {
+      const pinnedIds = prunePinned(prev.pinnedIds, documents);
+      return pinnedIds.length === prev.pinnedIds.length
+        ? prev
+        : { ...prev, pinnedIds };
+    });
+    setSelectedIds((prev) => {
+      const next = pruneSelection(prev, documents);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [loadState, documents]);
+
   useEffect(
     () => privateSession.subscribe(() => setSessionTick((tick) => tick + 1)),
     [privateSession],
@@ -167,16 +418,169 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
   }, [createFormOpen]);
 
   // Ctrl/Cmd-K opens the command palette where a keyboard exists.
+  // Not over the reader or a sheet: those own the surface (and Escape).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (reader !== null || settingsOpen || helpMode !== null) return;
         event.preventDefault();
         setPaletteOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [reader, settingsOpen, helpMode]);
+
+  /* ---------------- Shell overlays: settings / help / reader ------- */
+
+  const restoreOverlayFocus = useCallback(() => {
+    const invoker = overlayInvokerRef.current;
+    overlayInvokerRef.current = null;
+    // After the overlay unmounts; fall back to New document (writing
+    // is the point of dismissing first-run help), then Help.
+    requestAnimationFrame(() => {
+      if (invoker && document.contains(invoker)) {
+        invoker.focus();
+      } else if (newDocumentButtonRef.current) {
+        newDocumentButtonRef.current.focus();
+      } else {
+        helpButtonRef.current?.focus();
+      }
+    });
   }, []);
+
+  const openSettings = useCallback((invoker?: HTMLElement | null) => {
+    if (invoker) overlayInvokerRef.current = invoker;
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    restoreOverlayFocus();
+  }, [restoreOverlayFocus]);
+
+  const openHelp = useCallback((invoker?: HTMLElement | null) => {
+    if (invoker) overlayInvokerRef.current = invoker;
+    setHelpMode("help");
+  }, []);
+
+  const dismissOnboardingIfNeeded = useCallback(() => {
+    if (shouldPersistOnboardingDismissal(helpMode)) {
+      settingsStore.update({ onboardingDismissed: true });
+    }
+  }, [helpMode, settingsStore]);
+
+  const closeHelp = useCallback(() => {
+    dismissOnboardingIfNeeded();
+    setHelpMode(null);
+    restoreOverlayFocus();
+  }, [dismissOnboardingIfNeeded, restoreOverlayFocus]);
+
+  const closeReader = useCallback(() => {
+    setReader(null);
+    restoreOverlayFocus();
+  }, [restoreOverlayFocus]);
+
+  // I5 compile sheet: same modal contract as Settings/Help — shared
+  // focus trap + restore, Escape closes exactly this sheet. Closing
+  // mid-build is refused so a share never lands after dismissal.
+  const closeCompile = useCallback(() => {
+    if (compileBusy) return;
+    setCompileSheet(null);
+    setCompileError(null);
+    setCompileOrderNotice(null);
+  }, [compileBusy]);
+  useDialogFocusTrap({
+    active: compileSheet !== null,
+    containerRef: compileSheetRef,
+    onEscape: closeCompile,
+    initialFocusRef: compileCloseRef,
+  });
+
+  /**
+   * Open Reader Mode for one document. Private documents open the
+   * locked reader immediately — the stored ciphertext is not even
+   * loaded, and no unlocked plaintext is available in library
+   * context. Plain documents load fresh, then open; a document that
+   * became private since listing still opens locked.
+   */
+  const openReader = useCallback(
+    async (doc: DocumentSummaryV3, invoker?: HTMLElement | null) => {
+      if (readerLoadingId !== null) return;
+      if (invoker) overlayInvokerRef.current = invoker;
+      if (isPrivateSummary(doc)) {
+        const input = readerInputForLibraryDocument(doc, null);
+        if (input) setReader({ id: doc.id, input });
+        return;
+      }
+      setReaderLoadingId(doc.id);
+      setActionError(null);
+      try {
+        const loaded = await loadDocument(doc.id);
+        const input = readerInputForLibraryDocument(doc, loaded);
+        if (!input) {
+          setActionError(
+            "That document couldn't be opened in the reader. It may have changed — try again.",
+          );
+          restoreOverlayFocus();
+          return;
+        }
+        setReader({ id: doc.id, input });
+      } catch (error) {
+        setActionError(
+          `Couldn't open the reader: ${errorMessage(error)}`,
+        );
+        restoreOverlayFocus();
+      } finally {
+        setReaderLoadingId(null);
+      }
+    },
+    [readerLoadingId, restoreOverlayFocus],
+  );
+
+  // Android hardware back: close the topmost library overlay before
+  // App exits. The latest decision lives in a ref so registration is
+  // stable across renders.
+  const libraryBackRef = useRef<() => boolean>(() => false);
+  libraryBackRef.current = () => {
+    const action = libraryBackAction({
+      readerOpen: reader !== null,
+      settingsOpen,
+      helpOpen: helpMode !== null,
+      paletteOpen,
+      selectModeOpen: selectMode,
+      compileOpen: compileSheet !== null,
+    });
+    switch (action) {
+      case "close-reader":
+        closeReader();
+        return true;
+      case "close-settings":
+        closeSettings();
+        return true;
+      case "close-help":
+        closeHelp();
+        return true;
+      case "close-palette":
+        setPaletteOpen(false);
+        return true;
+      case "close-compile":
+        if (!compileBusy) setCompileSheet(null);
+        return true;
+      case "close-select":
+        setSelectMode(false);
+        setSelectedIds(new Set());
+        setConfirmBulkDelete(false);
+        return true;
+      default:
+        return false;
+    }
+  };
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(() => libraryBackRef.current());
+    return () => registerBackHandler(null);
+  }, [registerBackHandler]);
 
   const refreshIdeas = useCallback(() => {
     if (inboxStoreRef.current) {
@@ -363,6 +767,11 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
         }
         privateSession.lock(id);
         setDocuments((docs) => docs.filter((doc) => doc.id !== id));
+        setSearchBodies((prev) => {
+          const next = new Map(prev);
+          next.delete(id);
+          return next;
+        });
         setConfirmDeleteId(null);
       } catch (error) {
         if (isNotFound(error)) {
@@ -378,6 +787,106 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
     },
     [privateSession],
   );
+
+  /* ---------------- Full-text search ---------------- */
+
+  const searching = searchQuery.trim() !== "";
+
+  // Bodies load lazily on first search (summaries carry no bodyText),
+  // in small parallel batches. Private documents are excluded here
+  // AND in buildLibrarySearchIndex: their bodies are never read for
+  // search, locked or unlocked.
+  useEffect(() => {
+    if (!searching || loadState !== "ready" ||
+        searchLoadInFlightRef.current) {
+      return;
+    }
+    const missing = documents.filter(
+      (doc) =>
+        !isPrivateSummary(doc) &&
+        searchBodies.get(doc.id)?.updatedAt !== doc.updatedAt &&
+        !searchAttemptedRef.current.has(`${doc.id}@${doc.updatedAt}`),
+    );
+    if (missing.length === 0) return;
+    searchLoadInFlightRef.current = true;
+    setSearchBodiesLoading(true);
+    void (async () => {
+      const loaded = new Map<string, { updatedAt: number; bodyText: string }>();
+      let failures = 0;
+      const BATCH = 8;
+      for (let i = 0; i < missing.length; i += BATCH) {
+        const batch = missing.slice(i, i + BATCH);
+        for (const doc of batch) {
+          searchAttemptedRef.current.add(`${doc.id}@${doc.updatedAt}`);
+        }
+        const settled = await Promise.allSettled(
+          batch.map(async (doc) => {
+            const full = await loadDocument(doc.id);
+            return { doc, bodyText: full.bodyText };
+          }),
+        );
+        for (const outcome of settled) {
+          if (outcome.status === "fulfilled") {
+            loaded.set(outcome.value.doc.id, {
+              updatedAt: outcome.value.doc.updatedAt,
+              bodyText: outcome.value.bodyText,
+            });
+          } else {
+            failures += 1;
+          }
+        }
+        if (loaded.size > 0) {
+          const snapshot = new Map(loaded);
+          setSearchBodies((prev) => new Map([...prev, ...snapshot]));
+        }
+      }
+      setSearchBodyFailures(failures);
+    })().finally(() => {
+      searchLoadInFlightRef.current = false;
+      setSearchBodiesLoading(false);
+    });
+  }, [searching, loadState, documents, searchBodies]);
+
+  const searchIndex = useMemo(
+    () =>
+      buildLibrarySearchIndex(
+        documents.map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          docType: doc.docType,
+          updatedAt: doc.updatedAt,
+          metadata: doc.metadata,
+          bodyText: isPrivateSummary(doc)
+            ? null
+            : searchBodies.get(doc.id)?.updatedAt === doc.updatedAt
+              ? searchBodies.get(doc.id)!.bodyText
+              : null,
+        })),
+      ),
+    [documents, searchBodies],
+  );
+
+  // One extra result detects "more than the display limit".
+  const searchResults = useMemo(
+    () => (searching ? searchLibrary(searchIndex, searchQuery, 51) : []),
+    [searching, searchIndex, searchQuery],
+  );
+  const searchResultDocs = useMemo(() => {
+    const byId = new Map(documents.map((doc) => [doc.id, doc]));
+    return searchResults.slice(0, 50).flatMap((result) => {
+      const doc = byId.get(result.id);
+      return doc ? [{ doc, result }] : [];
+    });
+  }, [documents, searchResults]);
+  const hasPrivateDocuments = documents.some((doc) => isPrivateSummary(doc));
+
+  // The create form replaces the floating action bar in-flow; when it
+  // opens from the bar (possibly far down the list) bring it into view.
+  useEffect(() => {
+    if (createFormOpen) {
+      createFormRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [createFormOpen]);
 
   /* ---------------- Binder persistence ---------------- */
 
@@ -426,24 +935,37 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
 
   /* ---------------- Import ---------------- */
 
-  const importPlainEntry = useCallback(
-    async (input: {
-      title: string;
-      bodyJson: string;
-      bodyText: string;
-      docType: DocumentType;
-      metadata: WiringMetadata;
-    }) => {
-      const created = await createDocument({
-        title: input.title,
-        docType: input.docType,
-        metadata: input.metadata,
-      });
-      await saveDocument({
-        id: created.id,
-        title: input.title,
-        bodyJson: input.bodyJson,
-        bodyText: input.bodyText,
+  // All-or-nothing creation for imported plain entries: a storage
+  // failure mid-batch rolls back every row this import created, so
+  // imports never partially land and never overwrite existing work.
+  const importPlainEntries = useCallback(
+    async (
+      entries: {
+        title: string;
+        bodyJson: string;
+        bodyText: string;
+        docType: DocumentType;
+        metadata: WiringMetadata;
+      }[],
+    ) => {
+      await createImportedDocuments(entries, {
+        create: async (entry) =>
+          (
+            await createDocument({
+              title: entry.title,
+              docType: entry.docType,
+              metadata: entry.metadata,
+            })
+          ).id,
+        save: async (id, entry) => {
+          await saveDocument({
+            id,
+            title: entry.title,
+            bodyJson: entry.bodyJson,
+            bodyText: entry.bodyText,
+          });
+        },
+        remove: (id) => deleteDocument(id),
       });
     },
     [],
@@ -460,7 +982,7 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
       const kind = detectLibraryImportKind(picked.name, picked.text);
       if (kind === "fountain") {
         const doc = fountainImportDocument(picked.name, picked.text, newSectionId);
-        await importPlainEntry({ ...doc, docType: "screenplay" });
+        await importPlainEntries([{ ...doc, docType: "screenplay" }]);
         setNotice(`Imported “${doc.title}” as a new screenplay.`);
         await load();
         return;
@@ -469,9 +991,7 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
         const entries = parseJsonBackupImport(picked.text);
         const plain = entries.filter((entry) => !entry.isPrivate);
         const priv = entries.filter((entry) => entry.isPrivate);
-        for (const entry of plain) {
-          await importPlainEntry(entry);
-        }
+        await importPlainEntries(plain);
         if (priv.length > 0) {
           setPendingPrivateImports((prev) => [
             ...prev,
@@ -501,15 +1021,15 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
           `“${picked.name}” didn't contain any documents VersoPad could import.`,
         );
       }
-      for (const incoming of parsed.documents) {
-        await importPlainEntry({
+      await importPlainEntries(
+        parsed.documents.map((incoming) => ({
           title: incoming.title.trim() || "Untitled import",
           bodyJson: incoming.bodyJson,
           bodyText: incoming.bodyText,
-          docType: "song",
+          docType: "song" as DocumentType,
           metadata: {},
-        });
-      }
+        })),
+      );
       setNotice(
         parsed.documents.length === 1
           ? `Imported “${parsed.documents[0].title.trim() || "Untitled import"}” as a new document.`
@@ -521,7 +1041,7 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
     } finally {
       setImporting(false);
     }
-  }, [importing, importPlainEntry, load]);
+  }, [importing, importPlainEntries, load]);
 
   const submitPrivateImport = useCallback(async () => {
     const pending = pendingPrivateImports[0];
@@ -634,6 +1154,404 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
     [createWithDefaults, onOpen, refreshIdeas],
   );
 
+  /* ---------------- J4: sort/pin, bulk select, duplicate ---------- */
+
+  const sortedDocuments = useMemo(
+    () => sortLibraryDocuments(documents, viewPrefs.sort, viewPrefs.pinnedIds),
+    [documents, viewPrefs],
+  );
+  const pinnedSet = useMemo(
+    () => new Set(viewPrefs.pinnedIds),
+    [viewPrefs.pinnedIds],
+  );
+  const visibleIds = searching
+    ? searchResultDocs.map(({ doc }) => doc.id)
+    : sortedDocuments.map((doc) => doc.id);
+  const bulkDeletePlan = useMemo(
+    () => planBulkDelete(documents, selectedIds),
+    [documents, selectedIds],
+  );
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setConfirmBulkDelete(false);
+    setBulkTag("");
+  }, []);
+
+  const duplicateDocument = useCallback(
+    async (doc: DocumentSummaryV3) => {
+      if (duplicatingId !== null) return;
+      if (isPrivateSummary(doc)) {
+        setNotice(
+          "Private entries can't be duplicated — their encryption is bound to the entry itself, so a copy couldn't be opened. Export a backup from Backup & Sync to keep another copy.",
+        );
+        return;
+      }
+      setDuplicatingId(doc.id);
+      setActionError(null);
+      let createdId: string | null = null;
+      try {
+        const loaded = await loadDocument(doc.id);
+        const plan = planDuplicate(
+          loaded,
+          documents.map((entry) => entry.title),
+        );
+        if (!plan) {
+          setNotice(
+            "That entry is private, so it can't be duplicated — its encryption is bound to the entry itself.",
+          );
+          return;
+        }
+        const created = await createDocument({
+          title: plan.title,
+          docType: plan.docType,
+          metadata: plan.metadata,
+        });
+        createdId = created.id;
+        await saveDocument({
+          id: created.id,
+          title: plan.title,
+          bodyJson: plan.bodyJson,
+          bodyText: plan.bodyText,
+        });
+        setNotice(`Duplicated as “${plan.title}”.`);
+        await load();
+      } catch (error) {
+        // Never leave an empty placeholder copy behind.
+        if (createdId) await deleteDocument(createdId).catch(() => false);
+        setActionError(`Couldn't duplicate: ${errorMessage(error)}`);
+      } finally {
+        setDuplicatingId(null);
+      }
+    },
+    [duplicatingId, documents, load],
+  );
+
+  const bulkAddTag = useCallback(async () => {
+    if (bulkBusy || selectedIds.size === 0) return;
+    const plan = planBulkTag(documents, selectedIds, bulkTag);
+    if (!plan.tag) {
+      setActionError("Type a tag first, then tap Add tag.");
+      return;
+    }
+    setBulkBusy(true);
+    setActionError(null);
+    let tagged = 0;
+    let failures = 0;
+    for (const id of plan.tagIds) {
+      try {
+        const loaded = await loadDocument(id);
+        const payload = bulkTagSavePayload(loaded, plan.tag);
+        if (payload) {
+          await saveDocument(payload);
+          tagged += 1;
+        }
+      } catch {
+        failures += 1;
+      }
+    }
+    setBulkBusy(false);
+    const parts = [`Tagged ${tagged} ${pluralize(tagged, "document")} #${plan.tag}.`];
+    if (plan.alreadyTaggedIds.length > 0) {
+      parts.push(`${plan.alreadyTaggedIds.length} already had it.`);
+    }
+    if (plan.skippedPrivateIds.length > 0) {
+      parts.push(
+        `${plan.skippedPrivateIds.length} private ${pluralize(plan.skippedPrivateIds.length, "entry", "entries")} skipped — private tags stay inside the encryption.`,
+      );
+    }
+    if (plan.fullIds.length > 0) {
+      parts.push(`${plan.fullIds.length} at the tag limit, left unchanged.`);
+    }
+    if (failures > 0) parts.push(`${failures} couldn't be saved.`);
+    setNotice(parts.join(" "));
+    if (tagged > 0) setBulkTag("");
+    await load();
+  }, [bulkBusy, selectedIds, documents, bulkTag, load]);
+
+  const bulkExport = useCallback(async () => {
+    if (bulkBusy || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    setActionError(null);
+    try {
+      const loaded = [];
+      let failures = 0;
+      for (const doc of documents) {
+        if (!selectedIds.has(doc.id)) continue;
+        try {
+          loaded.push(await loadDocument(doc.id));
+        } catch {
+          failures += 1;
+        }
+      }
+      if (loaded.length === 0) {
+        setActionError("None of the selected documents could be read for export.");
+        return;
+      }
+      const entries = bulkExportEntries(loaded);
+      const privateCount = entries.filter(
+        (entry) => entry.metadata.private === true,
+      ).length;
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const { shared } = await shareFile({
+        filename: `versopad-export-${stamp}.json`,
+        mimeType: "application/json",
+        base64: textToBase64(serializeJsonBackup(entries)),
+      });
+      if (!shared) {
+        setActionError("The export file couldn't be shared on this device.");
+        return;
+      }
+      const parts = [
+        `Exported ${entries.length} ${pluralize(entries.length, "document")} as a VersoPad backup file.`,
+      ];
+      if (privateCount > 0) {
+        parts.push(
+          `${privateCount} private ${pluralize(privateCount, "entry", "entries")} included encrypted — importing ${privateCount === 1 ? "it" : "them"} will ask for the passphrase.`,
+        );
+      }
+      if (failures > 0) parts.push(`${failures} couldn't be read and were left out.`);
+      setNotice(parts.join(" "));
+    } catch (error) {
+      setActionError(`Export failed: ${errorMessage(error)}`);
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [bulkBusy, selectedIds, documents]);
+
+  /* ---------------- I5: compile export sheet (K2) ---------------- */
+
+  /**
+   * Open the compile sheet for a selection (bulk) or one document.
+   * Private/screenplay skips are planned in libraryWiring; only
+   * eligible bodies are loaded, loaded rows are re-checked for
+   * privacy, and the compile generators arrive via dynamic import so
+   * they stay out of the library's initial graph.
+   */
+  const openCompile = useCallback(
+    async (ids: ReadonlySet<string>) => {
+      if (compileOpening || compileBusy) return;
+      const plan = planCompileSelection(sortedDocuments, ids);
+      if (plan.refusal) {
+        setActionError(plan.refusal);
+        return;
+      }
+      setCompileOpening(true);
+      setActionError(null);
+      try {
+        const loaded = [];
+        let loadFailures = 0;
+        for (const doc of plan.eligible) {
+          try {
+            loaded.push(await loadDocument(doc.id));
+          } catch {
+            loadFailures += 1;
+          }
+        }
+        const { documents: compileDocs, droppedPrivateCount } =
+          compileDocumentsFromLoaded(loaded);
+        if (compileDocs.length === 0) {
+          setActionError(
+            droppedPrivateCount > 0
+              ? "Those entries are private now, so nothing was compiled. Open an entry and export from the document screen after unlocking."
+              : "None of the selected documents could be read for compiling.",
+          );
+          return;
+        }
+        const api =
+          compileApiRef.current ??
+          (await import("../components/importExport"));
+        compileApiRef.current = api;
+        const surface = api.compileSurfaceForDocType(plan.surfaceDocType);
+        setCompileTitle(
+          plan.single
+            ? compileDocs[0].title.trim() || "Untitled"
+            : defaultCompileTitle(plan),
+        );
+        setCompileAuthor("");
+        setCompileSubtitle("");
+        setCompileFormat(surface.formats[0]);
+        setCompileError(null);
+        setCompileOrderNotice(null);
+        setCompileSheet({
+          plan,
+          docs: compileDocs,
+          surface,
+          droppedPrivateCount,
+          loadFailures,
+        });
+      } catch (error) {
+        setActionError(`Couldn't open compile: ${errorMessage(error)}`);
+      } finally {
+        setCompileOpening(false);
+      }
+    },
+    [compileBusy, compileOpening, sortedDocuments],
+  );
+
+  /**
+   * Reorder compile order from the sheet (L3). Preview and build read
+   * compileSheet.docs, so the new order is what compiles. Focus
+   * follows the moved document's button (the opposite direction when
+   * the pressed one disables at the edge) so keyboard users never
+   * lose their place to <body> inside the focus trap.
+   */
+  const moveCompileDoc = useCallback(
+    (index: number, direction: -1 | 1) => {
+      if (!compileSheet || compileBusy) return;
+      const docs = moveCompileDocument(compileSheet.docs, index, direction);
+      if (docs === compileSheet.docs) return;
+      const moved = docs[index + direction];
+      setCompileSheet({ ...compileSheet, docs });
+      setCompileOrderNotice(
+        compileOrderAnnouncement(
+          moved.title,
+          index + direction,
+          docs.length,
+        ),
+      );
+      const nextIndex = index + direction;
+      const focusDirection =
+        (direction === -1 && nextIndex === 0) ||
+        (direction === 1 && nextIndex === docs.length - 1)
+          ? (-direction as -1 | 1)
+          : direction;
+      window.requestAnimationFrame(() => {
+        compileMoveButtonRefs.current
+          .get(`${moved.id}:${focusDirection}`)
+          ?.focus();
+      });
+    },
+    [compileBusy, compileSheet],
+  );
+
+  const compileOptions = useMemo(
+    () =>
+      compileSheet
+        ? {
+            mode: compileSheet.surface.mode,
+            title: compileTitle.trim() || undefined,
+            author: compileAuthor.trim() || undefined,
+            subtitle: compileSubtitle.trim() || undefined,
+          }
+        : null,
+    [compileAuthor, compileSheet, compileSubtitle, compileTitle],
+  );
+
+  /**
+   * Plan preview (order/contents/breaks). Entries depend only on the
+   * documents + mode, so title/author/subtitle keystrokes never
+   * re-parse every body; the heading below overlays the live inputs.
+   */
+  const compilePreview = useMemo(() => {
+    const api = compileApiRef.current;
+    if (!compileSheet || !api) return null;
+    try {
+      return {
+        plan: api.planCompiledExport(compileSheet.docs, {
+          mode: compileSheet.surface.mode,
+        }),
+        error: null,
+      };
+    } catch (error) {
+      return { plan: null, error: errorMessage(error) };
+    }
+  }, [compileSheet]);
+
+  const buildCompile = useCallback(async () => {
+    const api = compileApiRef.current;
+    if (!compileSheet || !compileOptions || !api || compileBusy) return;
+    setCompileBusy(true);
+    setCompileError(null);
+    try {
+      const file = api.buildCompiledExport(
+        compileSheet.docs,
+        compileFormat,
+        compileOptions,
+      );
+      const { shared } = await shareFile({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        base64: bytesToBase64(file.bytes),
+      });
+      if (!shared) {
+        setCompileError("The compiled file couldn't be shared on this device.");
+        return;
+      }
+      const modeLabel =
+        compileSheet.surface.mode === "songbook"
+          ? "songbook"
+          : compileSheet.surface.mode === "screenplay"
+            ? "screenplay PDF"
+            : "manuscript";
+      const parts = [
+        `Compiled ${compileSheet.docs.length} ${pluralize(compileSheet.docs.length, "document")} into a ${modeLabel} (${compileFormat.toUpperCase()}).`,
+      ];
+      const skip = compileSkipNotice({
+        skippedPrivateIds: [
+          ...compileSheet.plan.skippedPrivateIds,
+          ...Array.from(
+            { length: compileSheet.droppedPrivateCount },
+            (_, i) => `dropped-${i}`,
+          ),
+        ],
+        skippedScreenplayIds: compileSheet.plan.skippedScreenplayIds,
+      });
+      if (skip) parts.push(skip);
+      if (compileSheet.loadFailures > 0) {
+        parts.push(
+          `${compileSheet.loadFailures} couldn't be read and were left out.`,
+        );
+      }
+      setCompileSheet(null);
+      setCompileOrderNotice(null);
+      setNotice(parts.join(" "));
+    } catch (error) {
+      setCompileError(`Compile failed: ${errorMessage(error)}`);
+    } finally {
+      setCompileBusy(false);
+    }
+  }, [compileBusy, compileFormat, compileOptions, compileSheet]);
+
+  const bulkDelete = useCallback(async () => {
+    if (bulkBusy || bulkDeletePlan.ids.length === 0) return;
+    setBulkBusy(true);
+    setActionError(null);
+    const failedIds: string[] = [];
+    let deleted = 0;
+    for (const id of bulkDeletePlan.ids) {
+      try {
+        const gone = await deleteDocument(id);
+        if (gone) {
+          deleted += 1;
+          privateSession.lock(id);
+        } else {
+          failedIds.push(id);
+        }
+      } catch (error) {
+        if (isNotFound(error)) {
+          deleted += 1;
+          privateSession.lock(id);
+        } else {
+          failedIds.push(id);
+        }
+      }
+    }
+    setBulkBusy(false);
+    setConfirmBulkDelete(false);
+    // Keep failures selected so they can be retried; clear the rest.
+    setSelectedIds(new Set(failedIds));
+    if (failedIds.length === 0) setSelectMode(false);
+    setNotice(
+      failedIds.length === 0
+        ? `Deleted ${deleted} ${pluralize(deleted, "document")}.`
+        : `Deleted ${deleted} ${pluralize(deleted, "document")}; ${failedIds.length} couldn't be deleted and ${failedIds.length === 1 ? "is" : "are"} still selected.`,
+    );
+    await load();
+  }, [bulkBusy, bulkDeletePlan, privateSession, load]);
+
   /* ---------------- Command palette ---------------- */
 
   const commands = useMemo(
@@ -660,13 +1578,37 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
         setView(id.slice("view:".length) as LibraryView);
       } else if (id === "import") {
         void handleImport();
+      } else if (id === "settings") {
+        openSettings(paletteButtonRef.current);
+      } else if (id === "help") {
+        openHelp(paletteButtonRef.current);
+      } else if (id.startsWith("duplicate:")) {
+        const doc = documents.find(
+          (entry) => entry.id === id.slice("duplicate:".length),
+        );
+        if (doc) void duplicateDocument(doc);
+      } else if (id.startsWith("read:")) {
+        const doc = documents.find(
+          (entry) => entry.id === id.slice("read:".length),
+        );
+        if (doc) void openReader(doc, paletteButtonRef.current);
       } else if (id === "lock-all") {
         privateSession.lockAll();
         setSessionTick((tick) => tick + 1);
         setNotice("All private entries are locked.");
       }
     },
-    [onOpen, openCreateForm, handleImport, privateSession],
+    [
+      onOpen,
+      openCreateForm,
+      handleImport,
+      privateSession,
+      openSettings,
+      openHelp,
+      openReader,
+      documents,
+      duplicateDocument,
+    ],
   );
 
   const journalCount = documents.filter((doc) => doc.docType === "journal").length;
@@ -675,25 +1617,80 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
     makePrivate && passphrase.length > 0 ? assessPassphrase(passphrase) : null;
 
   return (
-    <main className="vp-screen" aria-label="Document library">
+    <main
+      className="vp-screen"
+      aria-label="Document library"
+      data-vp-breakpoint={viewport.breakpoint}
+      data-vp-sheet-presentation={viewport.layout.sheetPresentation}
+      style={
+        {
+          "--vp-sheet-max-width": `${viewport.layout.sheetMaxWidthPx}px`,
+        } as CSSProperties
+      }
+    >
+      {/* Scoped responsive CSS: see LIBRARY_RESPONSIVE_CSS in
+          libraryWiring (header/tabs/search/action bar, card identity,
+          reduced motion). Grid columns + measure are contract-driven
+          inline (H4); the scoped grid rules remain as the pre-JS /
+          fallback geometry with identical numbers. */}
+      <style>{LIBRARY_RESPONSIVE_CSS}</style>
       <div className="vp-library__scroll">
-        <div className="vp-library__inner">
-          <header className="vp-library__header">
+        <div
+          className="vp-library__inner vp-g6-inner"
+          style={{
+            maxWidth: libraryLayout.maxContentWidthPx ?? undefined,
+          }}
+        >
+          <header className="vp-library__header vp-g6-header">
             <span className="vp-logo">
               <LogoMark size={40} />
             </span>
-            <div>
+            <div className="vp-g6-header__titles">
               <h1 className="vp-library__wordmark">VersoPad</h1>
               <p className="vp-library__tagline">Your verses, on this device.</p>
             </div>
-            {loadState === "ready" && documents.length > 0 && (
-              <span className="vp-library__count">
-                {documents.length} {pluralize(documents.length, "document")}
-              </span>
-            )}
+            {/* Header actions (lane IA): Help + Settings beside
+                Commands. All targets 44px (.vp-g6-icon-action). */}
+            <div className="vp-g6-header__actions">
+              {loadState === "ready" && documents.length > 0 && (
+                <span className="vp-g6-count">
+                  {documents.length} {pluralize(documents.length, "document")}
+                </span>
+              )}
+              <button
+                type="button"
+                ref={helpButtonRef}
+                className="vp-g6-icon-action"
+                onClick={(event) => openHelp(event.currentTarget)}
+                aria-label="Open help"
+                title="Help"
+              >
+                <HelpGlyph />
+              </button>
+              <button
+                type="button"
+                ref={settingsButtonRef}
+                className="vp-g6-icon-action"
+                onClick={(event) => openSettings(event.currentTarget)}
+                aria-label="Open settings"
+                title="Settings"
+              >
+                <ToolsIcon size={19} />
+              </button>
+              <button
+                type="button"
+                ref={paletteButtonRef}
+                className="vp-g6-icon-action"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Open command palette"
+                title="Commands"
+              >
+                <SearchIcon size={19} />
+              </button>
+            </div>
           </header>
 
-          <nav style={viewTabsStyle} aria-label="Library views">
+          <nav className="vp-g6-tabs" aria-label="Library views">
             {(
               [
                 { view: "library", label: "Library" },
@@ -711,21 +1708,13 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
               <button
                 key={tab.view}
                 type="button"
-                style={view === tab.view ? viewTabActiveStyle : viewTabStyle}
+                className="vp-g6-tab"
                 aria-pressed={view === tab.view}
                 onClick={() => setView(tab.view)}
               >
                 {tab.label}
               </button>
             ))}
-            <button
-              type="button"
-              style={viewTabStyle}
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Open command palette"
-            >
-              <SearchIcon size={16} /> Commands
-            </button>
           </nav>
 
           {actionError && (
@@ -884,6 +1873,7 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
             ) : (
               <InboxPanel
                 ideas={ideas}
+                privateDocumentWarning={LIBRARY_INBOX_PRIVATE_WARNING}
                 onCaptureIdea={({ text, tags }) => {
                   inboxStoreRef.current?.capture(text, tags);
                   refreshIdeas();
@@ -921,8 +1911,211 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
 
           {loadState === "ready" && view === "library" && (
             <>
+              {documents.length > 0 && (
+                <div className="vp-g6-search">
+                  <span className="vp-g6-search__icon" aria-hidden={true}>
+                    <SearchIcon size={18} />
+                  </span>
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setSearchQuery("");
+                    }}
+                    placeholder="Search titles and words…"
+                    aria-label="Search documents by title and text"
+                    autoComplete="off"
+                    enterKeyHint="search"
+                  />
+                  {searchQuery !== "" && (
+                    <button
+                      type="button"
+                      className="vp-g6-search__clear"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              )}
+              {searching && (
+                <p className="vp-g6-search-status" role="status">
+                  {searchBodiesLoading
+                    ? "Searching titles and text…"
+                    : `${searchResults.length > 50 ? "50+" : searchResultDocs.length} ${pluralize(searchResultDocs.length, "result")} for “${searchQuery.trim()}”`}
+                  {hasPrivateDocuments
+                    ? " Private entries are searched by title only — their text is never read for search."
+                    : ""}
+                  {searchBodyFailures > 0
+                    ? ` ${searchBodyFailures} ${pluralize(searchBodyFailures, "document")} couldn't be read in full and ${searchBodyFailures === 1 ? "was" : "were"} searched by title only.`
+                    : ""}
+                </p>
+              )}
+              {documents.length > 0 && (
+                <div className="vp-j4-toolbar">
+                  <label className="vp-j4-toolbar__label" htmlFor="vp-j4-sort">
+                    Sort
+                  </label>
+                  <select
+                    id="vp-j4-sort"
+                    className="vp-j4-sort"
+                    value={viewPrefs.sort}
+                    disabled={searching}
+                    title={
+                      searching
+                        ? "Search results are ordered by relevance"
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      setViewPrefs((prev) => ({
+                        ...prev,
+                        sort: event.target.value as LibrarySort,
+                      }))
+                    }
+                  >
+                    {LIBRARY_SORT_OPTIONS.map((option) => (
+                      <option key={option.sort} value={option.sort}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  {searching && (
+                    <span className="vp-j4-toolbar__label">
+                      by relevance while searching
+                    </span>
+                  )}
+                  <span className="vp-j4-toolbar__spacer" />
+                  <button
+                    type="button"
+                    className="vp-j4-btn"
+                    aria-pressed={selectMode}
+                    onClick={() =>
+                      selectMode ? exitSelectMode() : setSelectMode(true)
+                    }
+                  >
+                    {selectMode ? "Done selecting" : "Select"}
+                  </button>
+                </div>
+              )}
+              {selectMode && documents.length > 0 && (
+                <section className="vp-j4-bulkbar" aria-label="Bulk actions">
+                  <div className="vp-j4-bulkbar__row">
+                    <span className="vp-j4-bulkbar__count" role="status">
+                      {selectedIds.size} selected
+                    </span>
+                    <button
+                      type="button"
+                      className="vp-j4-btn"
+                      disabled={bulkBusy}
+                      onClick={() =>
+                        setSelectedIds((prev) =>
+                          selectAllVisible(prev, visibleIds),
+                        )
+                      }
+                    >
+                      Select all shown
+                    </button>
+                    <button
+                      type="button"
+                      className="vp-j4-btn"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => {
+                        setSelectedIds(new Set());
+                        setConfirmBulkDelete(false);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="vp-j4-bulkbar__row">
+                    <input
+                      className="vp-j4-tag-input"
+                      value={bulkTag}
+                      onChange={(event) => setBulkTag(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void bulkAddTag();
+                        }
+                      }}
+                      placeholder="Tag to add…"
+                      maxLength={64}
+                      autoComplete="off"
+                      aria-label="Tag to add to selected documents"
+                    />
+                    <button
+                      type="button"
+                      className="vp-j4-btn"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => void bulkAddTag()}
+                    >
+                      Add tag
+                    </button>
+                    <button
+                      type="button"
+                      className="vp-j4-btn"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => void bulkExport()}
+                    >
+                      {bulkBusy ? "Working…" : "Export"}
+                    </button>
+                    <button
+                      type="button"
+                      className="vp-j4-btn"
+                      disabled={bulkBusy || compileOpening || selectedIds.size === 0}
+                      aria-busy={compileOpening}
+                      onClick={() => void openCompile(selectedIds)}
+                    >
+                      {compileOpening ? "Opening…" : "Compile"}
+                    </button>
+                    {!confirmBulkDelete ? (
+                      <button
+                        type="button"
+                        className="vp-j4-btn vp-j4-btn--danger"
+                        disabled={bulkBusy || selectedIds.size === 0}
+                        onClick={() => setConfirmBulkDelete(true)}
+                      >
+                        Delete
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="vp-j4-btn vp-j4-btn--danger"
+                          disabled={bulkBusy}
+                          onClick={() => void bulkDelete()}
+                        >
+                          Delete {bulkDeletePlan.ids.length} for good
+                          {bulkDeletePlan.privateCount > 0
+                            ? ` (incl. ${bulkDeletePlan.privateCount} private)`
+                            : ""}
+                          ?
+                        </button>
+                        <button
+                          type="button"
+                          className="vp-j4-btn"
+                          disabled={bulkBusy}
+                          onClick={() => setConfirmBulkDelete(false)}
+                        >
+                          Keep them
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <p className="vp-j4-bulkbar__hint">
+                    Export is one VersoPad backup file you can re-import.
+                    Compile makes one manuscript or songbook file.
+                    Private entries export encrypted, are skipped by
+                    tagging and compiling, and never leave the unlock
+                    check as plain text.
+                  </p>
+                </section>
+              )}
               {createFormOpen ? (
                 <form
+                  ref={createFormRef}
                   className="vp-create-form"
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -1044,9 +2237,10 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
                   </div>
                 </form>
               ) : (
-                <div className="vp-library__actions">
+                <div className="vp-g6-actionbar">
                   <button
                     type="button"
+                    ref={newDocumentButtonRef}
                     className="vp-btn vp-btn--primary vp-create-btn"
                     onClick={() => openCreateForm("song", false)}
                   >
@@ -1077,64 +2271,459 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
                     saves automatically as you write, on this device only.
                     Ideas you aren't ready to place can wait in the Inbox.
                   </p>
-                  {!createFormOpen && (
-                    <button
-                      type="button"
-                      className="vp-btn vp-btn--primary"
-                      onClick={() => openCreateForm("song", false)}
-                    >
-                      <PlusIcon />
-                      Write your first piece
-                    </button>
-                  )}
+                </section>
+              ) : searching && searchResultDocs.length === 0 &&
+                !searchBodiesLoading ? (
+                <section className="vp-empty" aria-label="No search results">
+                  <h2 className="vp-empty__title">Nothing matches</h2>
+                  <p className="vp-empty__body">
+                    No title or text matches “{searchQuery.trim()}”.
+                    {hasPrivateDocuments
+                      ? " Private entries are searched by title only."
+                      : ""}
+                  </p>
+                  <button
+                    type="button"
+                    className="vp-btn"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    Clear search
+                  </button>
                 </section>
               ) : (
                 <>
-                  <ul className="vp-doc-list" aria-label="Documents">
-                    {documents.map((doc) => (
-                      <DocumentCard
-                        key={doc.id}
-                        document={doc}
-                        confirmingDelete={confirmDeleteId === doc.id}
-                        deleteBusy={deletingId === doc.id}
+                  <div
+                    className="vp-g6-doc-grid"
+                    role="list"
+                    data-vp-columns={libraryLayout.columns}
+                    style={{
+                      gridTemplateColumns: `repeat(${libraryLayout.columns}, minmax(0, 1fr))`,
+                    }}
+                    aria-label={searching ? "Search results" : "Documents"}
+                  >
+                    {(searching
+                      ? searchResultDocs
+                      : sortedDocuments.map((doc) => ({ doc, result: null }))
+                    ).map(({ doc, result }, index) => {
+                      const displayTitle = doc.title.trim() || "Untitled";
+                      const priv = isPrivateSummary(doc);
+                      const reading = readerLoadingId === doc.id;
+                      return (
+                        <div
+                          key={doc.id}
+                          role="listitem"
+                          className={
+                            selectedIds.has(doc.id)
+                              ? "vp-ia-card-wrap vp-anim-card-in vp-j4-selected"
+                              : "vp-ia-card-wrap vp-anim-card-in"
+                          }
+                          style={
+                            libraryCardStyle(doc.docType, index) as CSSProperties
+                          }
+                        >
+                          <DocumentCard
+                            document={doc}
+                            index={index}
+                            snippet={result?.snippet ?? null}
+                            confirmingDelete={confirmDeleteId === doc.id}
+                            deleteBusy={deletingId === doc.id}
+                            onOpen={onOpen}
+                            onRequestDelete={setConfirmDeleteId}
+                            onCancelDelete={() => setConfirmDeleteId(null)}
+                            onConfirmDelete={(id) => void confirmDelete(id)}
+                          />
+                          {selectMode ? (
+                            <button
+                              type="button"
+                              className="vp-j4-select-btn"
+                              aria-pressed={selectedIds.has(doc.id)}
+                              aria-label={`${selectedIds.has(doc.id) ? "Deselect" : "Select"} ${displayTitle}`}
+                              onClick={() => {
+                                setConfirmBulkDelete(false);
+                                setSelectedIds((prev) =>
+                                  toggleSelection(prev, doc.id),
+                                );
+                              }}
+                            >
+                              <span className="vp-j4-check" aria-hidden={true}>
+                                {selectedIds.has(doc.id) ? "✓" : ""}
+                              </span>
+                              {selectedIds.has(doc.id) ? "Selected" : "Select"}
+                              {pinnedSet.has(doc.id) ? " · Pinned" : ""}
+                            </button>
+                          ) : (
+                            <div className="vp-j4-card-actions">
+                              <button
+                                type="button"
+                                className="vp-ia-read-btn"
+                                disabled={readerLoadingId !== null}
+                                aria-busy={reading}
+                                aria-label={
+                                  priv
+                                    ? `Read ${displayTitle} (locked)`
+                                    : `Read ${displayTitle}`
+                                }
+                                onClick={(event) =>
+                                  void openReader(doc, event.currentTarget)
+                                }
+                              >
+                                <PresentIcon size={18} />
+                                {reading
+                                  ? "Opening reader…"
+                                  : priv
+                                    ? "Read · locked"
+                                    : "Read"}
+                              </button>
+                              {!priv && (
+                                <button
+                                  type="button"
+                                  className="vp-j4-icon-btn"
+                                  disabled={duplicatingId !== null}
+                                  aria-busy={duplicatingId === doc.id}
+                                  aria-label={`Duplicate ${displayTitle}`}
+                                  title="Duplicate"
+                                  onClick={() => void duplicateDocument(doc)}
+                                >
+                                  {duplicatingId === doc.id ? "Copying…" : "Duplicate"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="vp-j4-icon-btn"
+                                disabled={compileOpening}
+                                aria-label={`Compile ${displayTitle}`}
+                                title={
+                                  priv
+                                    ? "Private entries compile from the document screen"
+                                    : "Compile to manuscript, songbook, or screenplay PDF"
+                                }
+                                onClick={() =>
+                                  void openCompile(new Set([doc.id]))
+                                }
+                              >
+                                Compile
+                              </button>
+                              <button
+                                type="button"
+                                className="vp-j4-icon-btn"
+                                aria-pressed={pinnedSet.has(doc.id)}
+                                aria-label={`${pinnedSet.has(doc.id) ? "Unpin" : "Pin"} ${displayTitle}`}
+                                title={pinnedSet.has(doc.id) ? "Unpin" : "Pin to top"}
+                                onClick={() =>
+                                  setViewPrefs((prev) => ({
+                                    ...prev,
+                                    pinnedIds: togglePinned(prev.pinnedIds, doc.id),
+                                  }))
+                                }
+                              >
+                                {pinnedSet.has(doc.id) ? "Pinned" : "Pin"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {!searching && (
+                    <section aria-label="Organize documents" style={binderSectionStyle}>
+                      <h2 style={binderHeadingStyle}>Organize</h2>
+                      <p style={binderHintStyle}>
+                        Folders, tags, grouping and sorting. Private
+                        entries appear as “{PRIVATE_TITLE}” — their folder and
+                        tags stay inside the encryption.
+                        {binderBusy ? " Saving…" : ""}
+                      </p>
+                      <BinderPanel
+                        documents={binderDocumentsFromSummaries(documents)}
                         onOpen={onOpen}
-                        onRequestDelete={setConfirmDeleteId}
-                        onCancelDelete={() => setConfirmDeleteId(null)}
-                        onConfirmDelete={(id) => void confirmDelete(id)}
+                        onMoveToFolder={(id, folder) =>
+                          void applyBinderIntent({ kind: "move", id, folder })
+                        }
+                        onRenameFolder={(from, to) =>
+                          void applyBinderIntent({ kind: "renameFolder", from, to })
+                        }
+                        onRenameTag={(from, to) =>
+                          void applyBinderIntent({ kind: "renameTag", from, to })
+                        }
+                        onSetTags={(id, tags) =>
+                          void applyBinderIntent({ kind: "setTags", id, tags })
+                        }
                       />
-                    ))}
-                  </ul>
-                  <section aria-label="Organize documents" style={binderSectionStyle}>
-                    <h2 style={binderHeadingStyle}>Organize</h2>
-                    <p style={binderHintStyle}>
-                      Folders, tags, search, grouping and sorting. Private
-                      entries appear as “{PRIVATE_TITLE}” — their folder and
-                      tags stay inside the encryption.
-                      {binderBusy ? " Saving…" : ""}
-                    </p>
-                    <BinderPanel
-                      documents={binderDocumentsFromSummaries(documents)}
-                      onOpen={onOpen}
-                      onMoveToFolder={(id, folder) =>
-                        void applyBinderIntent({ kind: "move", id, folder })
-                      }
-                      onRenameFolder={(from, to) =>
-                        void applyBinderIntent({ kind: "renameFolder", from, to })
-                      }
-                      onRenameTag={(from, to) =>
-                        void applyBinderIntent({ kind: "renameTag", from, to })
-                      }
-                      onSetTags={(id, tags) =>
-                        void applyBinderIntent({ kind: "setTags", id, tags })
-                      }
-                    />
-                  </section>
+                    </section>
+                  )}
                 </>
               )}
+              {/* Keeps the last card clear of the floating action bar. */}
+              {!createFormOpen && <div className="vp-g6-actionbar-spacer" aria-hidden={true} />}
             </>
           )}
         </div>
       </div>
+      {compileSheet && (
+        <div className="vp-sheet-backdrop" onClick={closeCompile}>
+          <section
+            ref={compileSheetRef}
+            className="vp-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vp-compile-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="vp-sheet__grab" aria-hidden={true} />
+            <header className="vp-sheet__header">
+              <h2 className="vp-sheet__title" id="vp-compile-title">
+                {compileSheet.surface.mode === "songbook"
+                  ? "Compile songbook"
+                  : compileSheet.surface.mode === "screenplay"
+                    ? "Compile screenplay"
+                    : "Compile manuscript"}
+              </h2>
+              <span className="vp-sheet__subtitle">
+                {compileSheet.docs.length}{" "}
+                {pluralize(compileSheet.docs.length, "document")}, in the
+                order shown below
+              </span>
+              <button
+                type="button"
+                ref={compileCloseRef}
+                className="vp-icon-btn"
+                onClick={closeCompile}
+                disabled={compileBusy}
+                aria-label="Close compile"
+              >
+                <CloseIcon />
+              </button>
+            </header>
+            <div className="vp-sheet__scroll">
+              <div className="vp-i5-compile">
+                <p className="vp-i5-compile__blurb">
+                  {compileSheet.surface.blurb}
+                </p>
+                {(() => {
+                  const skip = compileSkipNotice({
+                    skippedPrivateIds: [
+                      ...compileSheet.plan.skippedPrivateIds,
+                      ...Array.from(
+                        { length: compileSheet.droppedPrivateCount },
+                        (_, i) => `dropped-${i}`,
+                      ),
+                    ],
+                    skippedScreenplayIds:
+                      compileSheet.plan.skippedScreenplayIds,
+                  });
+                  return skip ? (
+                    <p className="vp-i5-compile__skip" role="status">
+                      {skip}
+                    </p>
+                  ) : null;
+                })()}
+                {compileSheet.loadFailures > 0 && (
+                  <p className="vp-i5-compile__skip" role="status">
+                    {compileSheet.loadFailures} selected{" "}
+                    {pluralize(compileSheet.loadFailures, "document")}{" "}
+                    couldn't be read and{" "}
+                    {compileSheet.loadFailures === 1 ? "is" : "are"} left
+                    out.
+                  </p>
+                )}
+                <label className="vp-i5-compile__field">
+                  Title
+                  <input
+                    value={compileTitle}
+                    onChange={(event) => setCompileTitle(event.target.value)}
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Title page title"
+                  />
+                </label>
+                <label className="vp-i5-compile__field">
+                  Author (optional)
+                  <input
+                    value={compileAuthor}
+                    onChange={(event) => setCompileAuthor(event.target.value)}
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Shown on the title page"
+                  />
+                </label>
+                <label className="vp-i5-compile__field">
+                  Subtitle (optional)
+                  <input
+                    value={compileSubtitle}
+                    onChange={(event) =>
+                      setCompileSubtitle(event.target.value)
+                    }
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder="Under the title"
+                  />
+                </label>
+                <div
+                  className="vp-i5-compile__formats"
+                  role="group"
+                  aria-label="Compiled file format"
+                >
+                  {compileSheet.surface.formats.map((format) => (
+                    <button
+                      key={format}
+                      type="button"
+                      className="vp-i5-compile__format"
+                      aria-pressed={compileFormat === format}
+                      onClick={() => setCompileFormat(format)}
+                    >
+                      {format.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                {compileSheet.docs.length > 1 && (
+                  <section
+                    style={compileOrderStyle}
+                    aria-label="Compile order"
+                  >
+                    <h3 style={compileOrderHeadingStyle}>Compile order</h3>
+                    <p className="vp-i5-compile__hint">
+                      Use the up and down buttons to change the order.
+                      The preview below and the compiled file follow this
+                      order.
+                    </p>
+                    <ol style={compileOrderListStyle}>
+                      {compileSheet.docs.map((doc, index) => (
+                        <li key={doc.id} style={compileOrderRowStyle}>
+                          <span style={compileOrderPositionStyle}>
+                            {index + 1}.
+                          </span>
+                          <span style={compileOrderTitleStyle}>
+                            {doc.title.trim() || "Untitled"}
+                          </span>
+                          <button
+                            type="button"
+                            ref={(element) => {
+                              if (element) {
+                                compileMoveButtonRefs.current.set(
+                                  `${doc.id}:-1`,
+                                  element,
+                                );
+                              } else {
+                                compileMoveButtonRefs.current.delete(
+                                  `${doc.id}:-1`,
+                                );
+                              }
+                            }}
+                            style={compileOrderButtonStyle}
+                            disabled={compileBusy || index === 0}
+                            aria-label={`Move “${doc.title.trim() || "Untitled"}” up in compile order`}
+                            onClick={() => moveCompileDoc(index, -1)}
+                          >
+                            <ArrowUpIcon size={18} />
+                          </button>
+                          <button
+                            type="button"
+                            ref={(element) => {
+                              if (element) {
+                                compileMoveButtonRefs.current.set(
+                                  `${doc.id}:1`,
+                                  element,
+                                );
+                              } else {
+                                compileMoveButtonRefs.current.delete(
+                                  `${doc.id}:1`,
+                                );
+                              }
+                            }}
+                            style={compileOrderButtonStyle}
+                            disabled={
+                              compileBusy ||
+                              index === compileSheet.docs.length - 1
+                            }
+                            aria-label={`Move “${doc.title.trim() || "Untitled"}” down in compile order`}
+                            onClick={() => moveCompileDoc(index, 1)}
+                          >
+                            <ArrowDownIcon size={18} />
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                    {compileOrderNotice && (
+                      <p
+                        className="vp-i5-compile__hint"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        {compileOrderNotice}
+                      </p>
+                    )}
+                  </section>
+                )}
+                {compilePreview?.error ? (
+                  <p className="vp-i5-compile__skip" role="alert">
+                    {compilePreview.error}
+                  </p>
+                ) : compilePreview?.plan ? (
+                  <section
+                    className="vp-i5-compile__preview"
+                    aria-label="Compile preview"
+                  >
+                    <h3>
+                      {compileTitle.trim() || compilePreview.plan.title}
+                      {compileAuthor.trim()
+                        ? ` — ${compileAuthor.trim()}`
+                        : ""}
+                    </h3>
+                    <ol>
+                      {compilePreview.plan.entries
+                        .slice(0, 50)
+                        .map((entry, index) => (
+                          <li key={`${entry.sourceTitle}-${index}`}>
+                            {entry.label}
+                            {entry.inContents ? " · in contents" : ""}
+                            {entry.pageBreakBefore
+                              ? " · starts on a fresh page"
+                              : ""}
+                            {compileSheet.docs.length > 1
+                              ? ` · from “${entry.sourceTitle}”`
+                              : ""}
+                          </li>
+                        ))}
+                    </ol>
+                    {compilePreview.plan.entries.length > 50 && (
+                      <p className="vp-i5-compile__hint">
+                        …and {compilePreview.plan.entries.length - 50} more
+                        sections, in document order.
+                      </p>
+                    )}
+                  </section>
+                ) : null}
+                {compileError && (
+                  <p className="vp-i5-compile__skip" role="alert">
+                    {compileError}
+                  </p>
+                )}
+                <div className="vp-i5-compile__actions">
+                  <button
+                    type="button"
+                    className="vp-btn"
+                    disabled={compileBusy || !compilePreview?.plan}
+                    aria-busy={compileBusy}
+                    onClick={() => void buildCompile()}
+                  >
+                    {compileBusy
+                      ? "Compiling…"
+                      : `Compile ${compileFormat.toUpperCase()}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="vp-btn"
+                    disabled={compileBusy}
+                    onClick={closeCompile}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
       <CommandPalette
         open={paletteOpen}
         commands={commands}
@@ -1142,41 +2731,53 @@ export function LibraryScreen({ onOpen, privateSession }: LibraryScreenProps) {
         onRun={runCommand}
         placeholder="Open a document, create, or jump…"
       />
+      <SettingsPanel
+        open={settingsOpen}
+        settings={settings}
+        onChange={(patch) => settingsStore.update(patch)}
+        onClose={closeSettings}
+        onOpenHelp={() => {
+          // Swap sheets; the original invoker keeps focus-restore.
+          setSettingsOpen(false);
+          setHelpMode("help");
+        }}
+      />
+      <HelpPanel
+        open={helpMode !== null}
+        firstRun={helpMode === "first-run"}
+        onClose={closeHelp}
+        onOpenSettings={() => {
+          dismissOnboardingIfNeeded();
+          setHelpMode(null);
+          setSettingsOpen(true);
+        }}
+      />
+      {reader && (
+        <Suspense
+          fallback={
+            <div className="vp-ia-reader-loading" role="status">
+              <span className="vp-spinner" aria-hidden={true} />
+              <p>Opening reader…</p>
+              <button type="button" className="vp-btn" onClick={closeReader}>
+                Cancel
+              </button>
+            </div>
+          }
+        >
+          <ReaderMode
+            key={reader.id}
+            document={reader.input}
+            settings={settings}
+            onExit={closeReader}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }
 
 /* Inline styles over the graphite/amber design tokens (panels use the
  * same approach; no shared stylesheet edits in this lane). */
-
-const viewTabsStyle: CSSProperties = {
-  display: "flex",
-  gap: 6,
-  flexWrap: "wrap",
-};
-
-const viewTabStyle: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  minHeight: 40,
-  padding: "8px 14px",
-  borderRadius: "var(--vp-radius-full, 999px)",
-  border: "1px solid var(--vp-color-border, #2b2e38)",
-  background: "var(--vp-color-surface, #17181d)",
-  color: "var(--vp-color-muted, #9ba1b1)",
-  font: "inherit",
-  fontSize: "0.9rem",
-  cursor: "pointer",
-};
-
-const viewTabActiveStyle: CSSProperties = {
-  ...viewTabStyle,
-  background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
-  borderColor: "var(--vp-color-accent, #e8b34b)",
-  color: "var(--vp-color-accent, #e8b34b)",
-  fontWeight: 600,
-};
 
 const typePickerStyle: CSSProperties = {
   display: "grid",
@@ -1245,4 +2846,73 @@ const binderHintStyle: CSSProperties = {
   margin: 0,
   fontSize: "0.85rem",
   color: "var(--vp-color-muted, #9ba1b1)",
+};
+
+/* L3 compile-order reorder (inline: LIBRARY_RESPONSIVE_CSS lives in
+ * libraryWiring, outside this lane). Phone-fit rows: title shrinks
+ * and wraps, move buttons stay 44x44 touch/keyboard targets. */
+const compileOrderStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 8,
+  minWidth: 0,
+  border: "1px solid var(--vp-color-border, #2b2e38)",
+  borderRadius: 14,
+  padding: "10px 12px",
+};
+
+const compileOrderHeadingStyle: CSSProperties = {
+  margin: 0,
+  fontSize: "0.92rem",
+  color: "var(--vp-color-text, #eceef4)",
+};
+
+const compileOrderListStyle: CSSProperties = {
+  margin: 0,
+  padding: 0,
+  listStyle: "none",
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+  minWidth: 0,
+};
+
+const compileOrderRowStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  minWidth: 0,
+};
+
+const compileOrderPositionStyle: CSSProperties = {
+  flex: "0 0 auto",
+  minWidth: 24,
+  textAlign: "right",
+  fontSize: "0.88rem",
+  color: "var(--vp-color-muted, #9ba1b1)",
+};
+
+const compileOrderTitleStyle: CSSProperties = {
+  flex: "1 1 auto",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  fontSize: "0.92rem",
+  color: "var(--vp-color-text, #eceef4)",
+};
+
+const compileOrderButtonStyle: CSSProperties = {
+  flex: "0 0 auto",
+  width: 44,
+  height: 44,
+  minWidth: 44,
+  minHeight: 44,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 12,
+  border: "1px solid var(--vp-color-border, #2b2e38)",
+  background: "var(--vp-color-surface, #17181d)",
+  color: "var(--vp-color-text, #eceef4)",
+  font: "inherit",
+  cursor: "pointer",
 };

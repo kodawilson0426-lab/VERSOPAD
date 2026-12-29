@@ -104,7 +104,10 @@ export function createProviderSyncState(
   providerId: CloudProviderId,
   deviceId: string,
 ): ProviderSyncState {
-  if (typeof deviceId !== "string" || deviceId.length === 0 || deviceId.length > 128) {
+  if (
+    typeof deviceId !== "string" || deviceId.length === 0 || deviceId.length > 128 ||
+    /[\u0000-\u001f\u007f]/.test(deviceId)
+  ) {
     throw new CloudSyncError(
       "INVALID_INPUT",
       providerId,
@@ -135,6 +138,8 @@ export function parseProviderSyncState(
     s.providerId !== providerId ||
     typeof s.deviceId !== "string" ||
     s.deviceId.length === 0 ||
+    s.deviceId.length > 128 ||
+    /[\u0000-\u001f\u007f]/.test(s.deviceId) ||
     !(
       s.lastSyncAt === null ||
       (typeof s.lastSyncAt === "number" && Number.isFinite(s.lastSyncAt))

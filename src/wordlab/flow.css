@@ -114,9 +114,22 @@ button.vp-flow__line:focus-visible {
 .vp-flow__text {
   font-family: var(--vp-font-body);
   font-size: var(--vp-text-base);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Bars wrap instead of truncating: internal-rhyme highlights at
+     the end of a long line must stay visible. */
+  overflow-wrap: anywhere;
+}
+
+/* Internal (mid-line) rhyme member: family color underline + tint.
+   Color comes from --vp-rhyme-0..7 via inline style in FlowView. */
+.vp-flow__internal {
+  border-bottom: 2px solid currentColor;
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 600;
+}
+
+.vp-flow__pattern {
+  font-style: italic;
 }
 
 .vp-flow__stress {
@@ -179,4 +192,105 @@ button.vp-flow__line:focus-visible {
   .vp-flow__cell--primary {
     transform: none;
   }
+}
+
+/* ---------- G10: depth, responsive fit, motion ---------- */
+
+.vp-flow {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface) 92%, var(--vp-color-accent) 3%),
+      var(--vp-color-surface) 34%
+    );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent),
+    var(--vp-shadow-card);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vp-flow__header {
+  min-width: 0;
+}
+.vp-flow__line {
+  min-width: 0;
+  transition:
+    background var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+button.vp-flow__line:active {
+  transform: scale(0.995);
+}
+.vp-flow__line--bar-start {
+  border-top: 1px solid transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--vp-color-accent),
+    var(--vp-color-border-strong) 34%,
+    transparent
+  );
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: top left;
+}
+.vp-flow__internal {
+  text-shadow: 0 0 12px color-mix(in srgb, currentColor 35%, transparent);
+}
+.vp-flow__cell {
+  transition:
+    transform var(--vp-motion-fast),
+    opacity var(--vp-motion-fast);
+}
+.vp-flow__meta {
+  overflow-wrap: anywhere;
+}
+
+/* Compact phones: meta wraps under the line instead of crushing the
+   lyric text at 320-412px. Text column keeps the width. */
+@media (max-width: 479px) {
+  .vp-flow {
+    padding: var(--vp-space-3);
+  }
+  .vp-flow__line {
+    grid-template-columns: 2rem 1.25rem minmax(0, 1fr);
+    column-gap: var(--vp-space-2);
+  }
+  .vp-flow__meta {
+    grid-column: 3;
+    text-align: left;
+    white-space: normal;
+  }
+  .vp-flow__bar {
+    font-size: 0.68rem;
+  }
+}
+/* Medium/expanded: a little more air, same structure. */
+@media (min-width: 600px) {
+  .vp-flow {
+    padding: var(--vp-space-5);
+  }
+  .vp-flow__line {
+    grid-template-columns: 2.75rem 1.5rem minmax(0, 1fr) auto;
+  }
+}
+/* Short landscape: tighter rows so more bars are visible. */
+@media (max-height: 500px) {
+  .vp-flow {
+    padding: var(--vp-space-3);
+    gap: var(--vp-space-2);
+  }
+  button.vp-flow__line {
+    min-height: var(--vp-touch-target);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  button.vp-flow__line:hover {
+    transform: translateX(2px);
+  }
+}
+/* In-app reduced motion mirrors the OS rule above; transitions use
+   duration tokens that tokens.css zeroes under both conditions, and
+   .vp-rhyme-in/.vp-anim-* are gated in global.css. */
+html[data-vp-motion="reduced"] .vp-flow__cell--primary {
+  transform: none;
 }

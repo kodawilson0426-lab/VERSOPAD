@@ -4,6 +4,29 @@
  * Each provider adapter supplies only its REST calls; the safety
  * rules live here once so no adapter can accidentally grow a
  * plaintext path or a silent-overwrite path.
+ *
+ * ERROR-HONESTY PATTERN (lane G7 — reuse for every provider,
+ * milestone, and docType; sync is whole-library so all six docTypes
+ * incl. private-as-ciphertext are covered uniformly):
+ *  1. Setup-needed is a first-class state with exact steps, never a
+ *     fake connect or a guessed endpoint/key.
+ *  2. Every failure is a typed error (code + HTTP status when any)
+ *     with a plain-language message that says what happened, what
+ *     to check, and explicitly what was NOT done ("nothing was
+ *     overwritten / imported / synced").
+ *  3. Ambiguous outcomes say so: a timed-out or unverifiable upload
+ *     "may or may not have reached the server" and names the
+ *     mechanism that settles it (next sync's keep-both check).
+ *  4. Malformed/unexpected success responses (HTML login page,
+ *     non-multistatus PROPFIND, non-JSON list) are errors, never
+ *     interpreted as "empty / not exists" — guessing is how
+ *     overwrites happen.
+ *  5. Transport errors are generic and never embed URLs, tokens,
+ *     credentials, or passphrases; auth (401), forbidden (403),
+ *     quota (507), rate-limit (429), conflict (409), and redirect
+ *     (3xx) each get their own accurate wording.
+ *  6. State is only advanced on verified success; on any error or
+ *     conflict the caller's sync state is returned unchanged.
  */
 
 import {
@@ -161,12 +184,21 @@ export function httpError(
   action: string,
   status: number,
 ): CloudSyncError {
-  return new CloudSyncError(
-    "HTTP_ERROR",
-    providerId,
-    `${displayName} refused to ${action} (HTTP ${status}). Nothing was overwritten.`,
-    status,
-  );
+  const detail =
+    status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+      ? `${displayName} redirected the request (HTTP ${status}) instead of answering it. Check the server URL. Nothing was overwritten.`
+      : status === 409
+        ? `${displayName} reported a conflict while trying to ${action} (HTTP 409). Nothing was overwritten; sync again to see both copies.`
+        : status === 413
+          ? `${displayName} refused the backup as too large (HTTP 413). Nothing was overwritten.`
+          : status === 429
+            ? `${displayName} is rate-limiting requests (HTTP 429). Wait a bit and try again; nothing was overwritten.`
+            : status === 507
+              ? `${displayName} is out of storage or over quota (HTTP 507), so it could not ${action}. Free space and try again; nothing was overwritten.`
+              : status >= 500
+                ? `${displayName} hit an internal error (HTTP ${status}) while trying to ${action}. Try again later; nothing was overwritten.`
+                : `${displayName} refused to ${action} (HTTP ${status}). Nothing was overwritten.`;
+  return new CloudSyncError("HTTP_ERROR", providerId, detail, status);
 }
 
 export function notFoundError(

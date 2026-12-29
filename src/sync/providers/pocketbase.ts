@@ -25,7 +25,20 @@
  *   GET  /api/collections/<collection>/records?perPage=1   (probe)
  *   POST /api/collections/<collection>/records             (first upload)
  *   PATCH /api/collections/<collection>/records/:id        (update)
- *   GET  /api/files/<collection>/:id/:ciphertextFilename   (download)
+ *   POST /api/files/token                                  (file token)
+ *   GET  /api/files/<collection>/:id/:ciphertextFilename?token=…
+ *
+ * The ciphertext file field is PROTECTED in server/pb_schema.json
+ * (lane G7, verified on PocketBase 0.40.6): with protected:false
+ * anyone who learned the file URL could download the ciphertext
+ * unauthenticated, owner rules notwithstanding. Protected files
+ * reject even the owner's Authorization header — download needs a
+ * short-lived (180s) file token from POST /api/files/token, which
+ * PocketBase scopes to the requesting account, so another account's
+ * token still gets 404. If the token endpoint is unavailable (a
+ * deployment created before this schema), download falls back to
+ * the plain authenticated GET so existing self-hosts keep working;
+ * operators should still flip the field to protected.
  * Create/update are multipart/form-data; the body is assembled as
  * text (the bundle envelope is JSON text) so it fits the text-only
  * FetchLike/native transport. The auth token lives only in the
@@ -223,7 +236,11 @@ export interface PocketBaseProviderOptions {
   tokenStore?: PocketBaseTokenStore;
   /** Transport override (tests, native HTTP bridge). */
   fetch?: FetchLike;
+  /** Per-request timeout in ms (default 120s; see WebDAV adapter). */
+  requestTimeoutMs?: number;
 }
+
+export const DEFAULT_POCKETBASE_TIMEOUT_MS = 120_000;
 
 function isLocalhost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -400,8 +417,18 @@ export class PocketBaseProvider implements CloudSyncProvider {
   readonly #collection: string;
   readonly #tokenStore: PocketBaseTokenStore | null;
   readonly #fetch: FetchLike | null;
+  readonly #timeoutMs: number;
 
   constructor(options: PocketBaseProviderOptions = {}) {
+    const timeoutMs = options.requestTimeoutMs ?? DEFAULT_POCKETBASE_TIMEOUT_MS;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new CloudSyncError(
+        "INVALID_INPUT",
+        ID,
+        "requestTimeoutMs must be a positive number of milliseconds.",
+      );
+    }
+    this.#timeoutMs = timeoutMs;
     const baseUrl = options.config?.baseUrl?.trim();
     // A present-but-invalid URL is a hard INVALID_INPUT (clearer than
     // failing at the server); a missing one is the UNCONFIGURED state.
@@ -545,21 +572,58 @@ export class PocketBaseProvider implements CloudSyncProvider {
     init: { method: string; headers?: Record<string, string>; body?: string },
   ): Promise<{ status: number; text: string }> {
     this.#requireConfigured();
-    let response;
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new CloudSyncError(
+          "NETWORK_ERROR",
+          ID,
+          "Your PocketBase server did not answer in time. The request may or may not have completed; nothing on this device was changed, and the next sync will keep both copies if the server copy moved. Check your connection and try again.",
+        ));
+      }, this.#timeoutMs);
+    });
     try {
-      response = await this.#fetch!(`${this.#baseUrl}${path}`, {
-        method: init.method,
-        headers: init.headers ?? {},
-        ...(init.body !== undefined ? { body: init.body } : {}),
-      });
-    } catch {
+      const response = await Promise.race([
+        this.#fetch!(`${this.#baseUrl}${path}`, {
+          method: init.method,
+          headers: init.headers ?? {},
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          // A followed redirect could rewrite POST/PATCH to GET and
+          // fake a success; a 3xx is surfaced as an error instead.
+          // (The native bridge ignores this and follows redirects
+          // itself — see docs/lanes/G7-cloud-verify.md.)
+          redirect: "manual",
+          ...(controller ? { signal: controller.signal } : {}),
+        }),
+        timeout,
+      ]);
+      const text = await Promise.race([response.text(), timeout]);
+      if (
+        response.status === 301 || response.status === 302 ||
+        response.status === 303 || response.status === 307 ||
+        response.status === 308
+      ) {
+        throw new CloudSyncError(
+          "HTTP_ERROR",
+          ID,
+          `Your PocketBase server redirected the request (HTTP ${response.status}) instead of answering it. Check the server URL is the exact HTTPS address of your PocketBase instance. Nothing was overwritten.`,
+          response.status,
+        );
+      }
+      return { status: response.status, text };
+    } catch (error) {
+      if (error instanceof CloudSyncError) throw error;
       throw new CloudSyncError(
         "NETWORK_ERROR",
         ID,
         "Could not reach your PocketBase server. Check the server URL and your connection; nothing was synced.",
       );
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
-    return { status: response.status, text: await response.text().catch(() => "") };
   }
 
   /**
@@ -636,12 +700,32 @@ export class PocketBaseProvider implements CloudSyncProvider {
       throw httpError(ID, this.displayName, "check the remote backup", res.status);
     }
     const parsed = parseJsonObject(res.text);
-    const items = parsed && Array.isArray(parsed.items) ? parsed.items : [];
+    if (!parsed || !Array.isArray(parsed.items)) {
+      // A 200 that is not a PocketBase list (proxy/login page,
+      // truncated body) must not read as "no backup exists" — the
+      // upload path would then create over someone else's bundle.
+      throw new CloudSyncError(
+        "HTTP_ERROR",
+        ID,
+        "Your PocketBase server answered, but not with a valid PocketBase response, so VersoPad stopped rather than guess. Check the server URL points at your PocketBase instance. Nothing was overwritten.",
+        res.status,
+      );
+    }
+    if (parsed.items.length === 0) return null;
     const first =
-      items.length > 0 && typeof items[0] === "object" && items[0] !== null
-        ? (items[0] as Record<string, unknown>)
+      typeof parsed.items[0] === "object" && parsed.items[0] !== null
+        ? (parsed.items[0] as Record<string, unknown>)
         : null;
-    return recordFromJson(first);
+    const record = recordFromJson(first);
+    if (!record) {
+      throw new CloudSyncError(
+        "HTTP_ERROR",
+        ID,
+        "The backup record on your PocketBase server is malformed, so VersoPad stopped rather than guess. Check the bundles collection against server/schema.md. Nothing was overwritten.",
+        res.status,
+      );
+    }
+    return record;
   }
 
   async probe(): Promise<ProviderRemoteInfo> {
@@ -678,10 +762,41 @@ export class PocketBaseProvider implements CloudSyncProvider {
     if (!record.ciphertextFilename) {
       throw httpError(ID, this.displayName, "download the remote backup", 200);
     }
-    const res = await this.#request(
-      `/api/files/${this.#collection}/${encodeURIComponent(record.id)}/${encodeURIComponent(record.ciphertextFilename)}`,
-      { method: "GET" },
-    );
+    const filePath =
+      `/api/files/${this.#collection}/${encodeURIComponent(record.id)}/` +
+      encodeURIComponent(record.ciphertextFilename);
+    // Protected file field (server/pb_schema.json): download needs a
+    // short-lived file token scoped to this account; the auth header
+    // alone gets 404. Legacy deployments with an unprotected field
+    // (or a PocketBase too old for /api/files/token) fall back to
+    // the plain authenticated GET so they keep working.
+    let res: { status: number; text: string } | null = null;
+    const tokenRes = await this.#request("/api/files/token", { method: "POST" })
+      .catch((error: unknown) => {
+        if (error instanceof CloudSyncError && error.code === "AUTH_FAILED") throw error;
+        return null;
+      });
+    const fileToken =
+      tokenRes && tokenRes.status === 200
+        ? parseJsonObject(tokenRes.text)?.token
+        : null;
+    if (typeof fileToken === "string" && fileToken.length > 0) {
+      res = await this.#request(
+        `${filePath}?token=${encodeURIComponent(fileToken)}`,
+        { method: "GET" },
+      );
+      if (res.status === 404) {
+        // Token accepted but file refused: either the record's file
+        // is gone or the field is protected and this account does
+        // not own the record. Try the legacy path once before
+        // declaring NOT_FOUND (unprotected field + stale token
+        // behaviour on some versions).
+        const legacy = await this.#request(filePath, { method: "GET" });
+        if (legacy.status === 200) res = legacy;
+      }
+    } else {
+      res = await this.#request(filePath, { method: "GET" });
+    }
     if (res.status === 404) throw notFoundError(ID, this.displayName);
     if (res.status !== 200) {
       throw httpError(ID, this.displayName, "download the remote backup", res.status);

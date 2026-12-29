@@ -71,8 +71,8 @@ export const FIREBASE_DEFAULT_OBJECT_PATH =
 const STORAGE_API = "https://firebasestorage.googleapis.com/v0";
 
 export const FIREBASE_SETUP_NEEDED =
-  "Firebase sync is not set up yet. To enable it: " +
-  "(1) In the Firebase console (console.firebase.google.com) create a project (free Spark plan is enough) and add an Android app with package name com.coldakoda.versopad. " +
+  "Firebase sync is not set up yet. Honest cost note first: Cloud Storage for Firebase is NOT available on the free Spark plan (Google ended Spark bucket access; Storage requires the pay-as-you-go Blaze plan with a billing account linked, though Blaze includes a no-cost quota in some regions — verify current terms in the console before relying on it, VersoPad cannot promise it stays free). If you do not want a billing account linked, use WebDAV, PocketBase, Drive, or Dropbox instead. To enable Firebase anyway: " +
+  "(1) In the Firebase console (console.firebase.google.com) create a project on the Blaze plan and add an Android app with package name com.coldakoda.versopad. " +
   "(2) Enable Firebase Authentication (at least one sign-in provider) and Cloud Storage, and set Storage security rules so only a signed-in user can read/write their own versopad path. " +
   "(3) Copy the storage bucket name (like your-project.appspot.com) from Project settings. " +
   "(4) Put the bucket name into VersoPad's sync config and wire the signed-in user's ID token provider (coordinator step; google-services.json is only needed if the native Firebase SDK is adopted later — this REST adapter does not read it). " +

@@ -12,13 +12,21 @@
 // on failure: a failed fetch resolves to an empty index with
 // loaded:false — never a throw into the UI, never invented results —
 // and clears the cache so a later open can retry.
+//
+// Memory (lane L2): the response body is streamed and parsed line by
+// line into one LexiconIndexBuilder, so the full 10.6 MB text and a
+// 153k-entry lines array are never held alongside the growing index
+// (the previous response.text() + split pipeline peaked at
+// +96–126 MB above baseline in Node; see
+// docs/lanes/L2-wordnet-memory.md for before/after numbers). Where
+// a body stream is unavailable (older WebView, test doubles), the
+// loader falls back to text() + the same chunked line scan.
 
 import {
+  LexiconIndexBuilder,
   buildLexiconIndex,
   lexiconPos,
   lookupRelation,
-  parseLexiconTsv,
-  type LexiconEntry,
   type LexiconIndex,
   type LexiconLookupOptions,
   type LexiconRelation,
@@ -51,19 +59,21 @@ const EMPTY_RESULT: WordNetLoadResult = {
 let cached: Promise<WordNetLoadResult> | null = null;
 
 // ---------------------------------------------------------------------------
-// Chunked parse+index (D2 performance)
+// Chunked parse+index (D2 performance, L2 memory)
 //
 // Measured 2026-12-28 on the build VM (1.5 shared CPU) against the real
-// 10,569,032-byte asset: parseLexiconTsv ~0.9–1.05 s + buildLexiconIndex
-// ~0.58–0.91 s, i.e. ~1.5–1.9 s of uninterrupted main-thread work on
-// first thesaurus open (152,921 entries, 145,108 words). A Note10+
-// WebView single thread is not faster than that. So the load path
-// parses and indexes in slices bounded by a time budget, yielding to
-// the event loop between slices: the sheet stays responsive (spinner
-// animates, taps land) while the index builds. Total work is the same;
-// only the blocking is removed. Result is identical to
+// 10,569,032-byte asset: the original parse+index was ~1.5–1.9 s of
+// uninterrupted main-thread work on first thesaurus open (152,921
+// entries, 145,108 words). A Note10+ WebView single thread is not
+// faster than that. So the load path parses and indexes in slices
+// bounded by a time budget, yielding to the event loop between
+// slices: the sheet stays responsive (spinner animates, taps land)
+// while the index builds. Result is identical to
 // buildLexiconIndex(parseLexiconTsv(text)) — same entries, same order
-// within each word bucket (chunks merge in file order).
+// within each word bucket (lines are fed to one builder in file
+// order). L2 removed the transient memory the old pipeline stacked
+// on top of the index: no lines array, no per-chunk slice/join copy,
+// no intermediate entry list, and (on the fetch path) no full text.
 // ---------------------------------------------------------------------------
 
 export interface ChunkedParseOptions {
@@ -87,6 +97,9 @@ function defaultYield(): Promise<void> {
  * Parse + index lexicon TSV without blocking the UI thread for the
  * whole asset. Yields between time-budgeted slices; never yields
  * before the first slice, so small inputs resolve in one slice.
+ * Scans with a cursor — the text is the only large allocation, and
+ * only because the caller already holds it; the fetch path below
+ * streams instead and never materializes it.
  */
 export async function parseWordNetTsvChunked(
   text: string,
@@ -95,24 +108,81 @@ export async function parseWordNetTsvChunked(
   const budgetMs = options.budgetMs ?? 8; // half a 60fps frame
   const linesPerStep = Math.max(1, options.linesPerStep ?? 1000);
   const yieldFn = options.yieldFn ?? defaultYield;
-  const lines = text.split(/\r?\n/);
-  const byWord = new Map<string, LexiconEntry[]>();
+  const builder = new LexiconIndexBuilder();
   let sliceStart = performance.now();
-  for (let i = 0; i < lines.length; i += linesPerStep) {
-    const chunk = lines.slice(i, i + linesPerStep).join("\n");
-    const partial = buildLexiconIndex(parseLexiconTsv(chunk));
-    for (const [word, bucket] of partial.byWord) {
-      const existing = byWord.get(word);
-      if (existing) existing.push(...bucket);
-      else byWord.set(word, bucket);
+  let start = 0;
+  for (;;) {
+    // One inner step: up to linesPerStep lines, cursor-scanned.
+    let done = false;
+    for (let i = 0; i < linesPerStep; i++) {
+      const newline = text.indexOf("\n", start);
+      if (newline === -1) {
+        builder.addLine(text.slice(start));
+        done = true;
+        break;
+      }
+      builder.addLine(text.slice(start, newline));
+      start = newline + 1;
     }
-    const isLast = i + linesPerStep >= lines.length;
-    if (!isLast && performance.now() - sliceStart >= budgetMs) {
+    if (done) return builder.finish();
+    if (performance.now() - sliceStart >= budgetMs) {
       await yieldFn();
       sliceStart = performance.now();
     }
   }
-  return { byWord, size: byWord.size };
+}
+
+/**
+ * Stream a response body into the builder line by line. Only the
+ * current network chunk plus one partial line are ever held; the
+ * decoder is incremental, so multi-byte characters and CRLF pairs
+ * split across chunks parse exactly as in the whole-text path.
+ * Yields on the same 8 ms budget as the chunked text parse, so a
+ * single huge chunk cannot block the sheet either.
+ */
+async function parseWordNetStream(
+  body: ReadableStream<Uint8Array>,
+): Promise<LexiconIndex> {
+  const builder = new LexiconIndexBuilder();
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let sliceStart = performance.now();
+  let linesSinceCheck = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      let lineStart = 0;
+      let newline = buffer.indexOf("\n", lineStart);
+      while (newline !== -1) {
+        builder.addLine(buffer.slice(lineStart, newline));
+        lineStart = newline + 1;
+        linesSinceCheck += 1;
+        if (linesSinceCheck >= 1000) {
+          linesSinceCheck = 0;
+          if (performance.now() - sliceStart >= 8) {
+            await defaultYield();
+            sliceStart = performance.now();
+          }
+        }
+        newline = buffer.indexOf("\n", lineStart);
+      }
+      // Keep only the partial line; the consumed prefix (and the
+      // chunk it came from) becomes garbage here, not retained.
+      buffer = lineStart === 0 ? buffer : buffer.slice(lineStart);
+      if (done) break;
+    }
+  } catch (error) {
+    // Honest failure upstream; stop pulling bytes we will not use.
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  // Final line without a trailing newline (empty buffer is a no-op).
+  builder.addLine(buffer);
+  return builder.finish();
 }
 
 /**
@@ -130,8 +200,14 @@ export function loadWordNetLexicon(
     try {
       const response = await fetchFn(url);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = await response.text();
-      const index = await parseWordNetTsvChunked(text);
+      // Stream when the platform supports it; a body without
+      // getReader (older WebView) falls back to text() rather than
+      // failing a load that would otherwise work.
+      const body = response.body;
+      const index =
+        body && typeof body.getReader === "function"
+          ? await parseWordNetStream(body)
+          : await parseWordNetTsvChunked(await response.text());
       if (index.size === 0) throw new Error("empty lexicon asset");
       return { index, loaded: true, entryCount: index.size };
     } catch {

@@ -778,3 +778,213 @@ describe("InboxPanel (SSR smoke)", () => {
     expect(empty).toContain("Inbox zero");
   });
 });
+
+// ---------------------------------------------------------------------------
+// K3 wave-4: word-level snapshot diff, inbox convert-to-section
+// ---------------------------------------------------------------------------
+
+import {
+  deriveSectionLabel,
+  diffWords,
+  isSectionKind,
+  pairedLineWordDiffs,
+} from "../src/creative";
+import { HistoryPanel as K3HistoryPanel } from "../src/components/HistoryPanel";
+import { InboxPanel as K3InboxPanel } from "../src/components/InboxPanel";
+
+describe("K3: diffWords", () => {
+  it("marks changed words and reconstructs both sides exactly", () => {
+    const before = "the moon over the studio tonight";
+    const after = "the moon above the quiet studio";
+    const d = diffWords(before, after);
+    expect(d.ops.filter((o) => o.type !== "remove").map((o) => o.text).join("")).toBe(after);
+    expect(d.ops.filter((o) => o.type !== "add").map((o) => o.text).join("")).toBe(before);
+    expect(d.addedWords).toBe(2); // above, quiet
+    expect(d.removedWords).toBe(2); // over, tonight
+    expect(d.unchangedWords).toBe(4); // the, moon, the, studio
+    expect(d.approximate).toBe(false);
+  });
+
+  it("identical and empty inputs", () => {
+    expect(diffWords("same line", "same line")).toMatchObject({
+      addedWords: 0,
+      removedWords: 0,
+      unchangedWords: 2,
+    });
+    expect(diffWords("", "new words here")).toMatchObject({ addedWords: 3, removedWords: 0 });
+    expect(diffWords("gone words", "")).toMatchObject({ addedWords: 0, removedWords: 2 });
+    expect(diffWords("", "")).toMatchObject({ addedWords: 0, removedWords: 0, ops: [] });
+  });
+
+  it("punctuation-only tokens do not count as words", () => {
+    const d = diffWords("hello, world — again", "hello, world — once more");
+    expect(d.removedWords).toBe(1); // again
+    expect(d.addedWords).toBe(2); // once, more
+  });
+
+  it("huge middles fall back to an approximate block, still reconstructing", () => {
+    const before = Array.from({ length: 900 }, (_, i) => `old${i}`).join(" ");
+    const after = Array.from({ length: 900 }, (_, i) => `new${i}`).join(" ");
+    const d = diffWords(before, after);
+    expect(d.approximate).toBe(true);
+    expect(d.ops.filter((o) => o.type !== "remove").map((o) => o.text).join("")).toBe(after);
+  });
+});
+
+describe("K3: pairedLineWordDiffs + diffSummary word totals", () => {
+  it("pairs edited lines, leaves wholly replaced lines unpaired", () => {
+    const before = "keep this line\nthe moon over the studio\ncompletely different words here now\ntail";
+    const after = "keep this line\nthe moon above the studio\nnothing alike whatsoever in this\ntail";
+    const paired = pairedLineWordDiffs(before, after);
+    expect(paired.pairs).toHaveLength(1);
+    expect(paired.pairs[0]).toMatchObject({ aIndex: 1, bIndex: 1 });
+    expect(paired.pairs[0].words.addedWords).toBe(1);
+    expect(paired.pairs[0].words.removedWords).toBe(1);
+    // Totals include the unpaired replacement line whole.
+    expect(paired.addedWords).toBe(1 + 5);
+    expect(paired.removedWords).toBe(1 + 5);
+  });
+
+  it("caps pairs but keeps totals complete", () => {
+    const before = Array.from({ length: 10 }, (_, i) => `line ${i} stays mostly same`).join("\n");
+    const after = Array.from({ length: 10 }, (_, i) => `line ${i} stays mostly changed`).join("\n");
+    const paired = pairedLineWordDiffs(before, after, { maxPairs: 3 });
+    expect(paired.pairs).toHaveLength(3);
+    expect(paired.truncatedPairs).toBe(7);
+    expect(paired.addedWords).toBe(10);
+    expect(paired.removedWords).toBe(10);
+  });
+
+  it("diffSummary reports +A/−R words for a same-length rewrite", () => {
+    const s = diffSummary("write all day every day", "write all night every night");
+    expect(s.wordDelta).toBe(0);
+    expect(s.addedWords).toBe(2);
+    expect(s.removedWords).toBe(2);
+    expect(s.summaryText).toContain("+2/−2 words");
+    // Pure additions keep the old net phrasing.
+    expect(diffSummary("write all day", "write all day everyday now").summaryText).toContain("+2 words");
+  });
+
+  it("snapshot store wordDiffAgainst matches pairedLineWordDiffs", () => {
+    const store = createSnapshotStore(harness());
+    const snap = store.create(doc("the moon over the studio\nsecond line"));
+    const paired = store.wordDiffAgainst("doc-1", snap.id, "the moon above the studio\nsecond line");
+    expect(paired.pairs).toHaveLength(1);
+    expect(paired.pairs[0].words.ops.some((o) => o.type === "add" && o.text.includes("above"))).toBe(true);
+    expect(() => store.wordDiffAgainst("doc-1", "nope", "x")).toThrow(CreativeError);
+  });
+});
+
+describe("K3: inbox convert-to-section", () => {
+  it("builds a section payload, marks converted, reopen clears it", () => {
+    const store = createInboxStore(harness());
+    const idea = store.capture("Midnight hook line\nsecond line of the hook", ["hook"]);
+    const payload = store.convertToSection(idea.id, { kind: "hook" });
+    expect(payload).toMatchObject({
+      ideaId: idea.id,
+      kind: "hook",
+      label: "Midnight hook line",
+      bodyText: "Midnight hook line\nsecond line of the hook",
+      tags: ["hook"],
+    });
+    expect(store.list("inbox")).toEqual([]);
+    const converted = store.get(idea.id);
+    expect(converted).toMatchObject({
+      status: "converted",
+      convertedTo: "section",
+      convertedSectionKind: "hook",
+      convertedSectionLabel: "Midnight hook line",
+    });
+    expect(converted.convertedDocumentId).toBeUndefined();
+    const reopened = store.reopen(idea.id);
+    expect(reopened.status).toBe("inbox");
+    expect(reopened.convertedTo).toBeUndefined();
+    expect(reopened.convertedSectionKind).toBeUndefined();
+  });
+
+  it("defaults to notes, honors label override, rejects unknown kinds", () => {
+    const store = createInboxStore(harness());
+    const a = store.capture("a stray scene idea");
+    expect(store.convertToSection(a.id).kind).toBe("notes");
+    const b = store.capture("another fragment");
+    expect(store.convertToSection(b.id, { kind: "scene", label: "  The Reveal  " }).label).toBe("The Reveal");
+    const c = store.capture("third fragment");
+    expect(() =>
+      store.convertToSection(c.id, { kind: "bogus" as never }),
+    ).toThrow(CreativeError);
+    // Failed validation leaves the idea in the inbox.
+    expect(store.get(c.id).status).toBe("inbox");
+    expect(isSectionKind("verse")).toBe(true);
+    expect(isSectionKind("bogus")).toBe(false);
+    expect(deriveSectionLabel("x".repeat(200)).length).toBeLessThanOrEqual(61);
+  });
+
+  it("convertToDocument records convertedTo=document and clears section fields", () => {
+    const store = createInboxStore(harness());
+    const idea = store.capture("make me a document");
+    store.convertToSection(idea.id, { kind: "verse" });
+    store.reopen(idea.id);
+    store.convertToDocument(idea.id, { docType: "song" });
+    const after = store.get(idea.id);
+    expect(after.convertedTo).toBe("document");
+    expect(after.convertedSectionKind).toBeUndefined();
+  });
+});
+
+describe("K3: panels (SSR smoke)", () => {
+  it("HistoryPanel renders inline word diff runs", () => {
+    const paired = pairedLineWordDiffs(
+      "the moon over the studio",
+      "the moon above the studio",
+    );
+    const html = renderToString(
+      createElement(K3HistoryPanel, {
+        snapshots: [
+          {
+            id: "s1",
+            documentId: "doc-1",
+            label: "Before",
+            createdAt: 1_000,
+            parentId: null,
+            branchName: "main",
+            title: "Song",
+            wordCount: 5,
+            lineCount: 1,
+            isBranchHead: true,
+          },
+        ],
+        wordDiffs: new Map([["s1", paired]]),
+        now: 2_000,
+      }),
+    );
+    expect(html).toContain("<del");
+    expect(html).toContain("over");
+    expect(html).toContain("<ins");
+    expect(html).toContain("above");
+  });
+
+  it("InboxPanel shows Add-as-section only when the callback is wired", () => {
+    const ideas = [
+      {
+        id: "i1",
+        text: "a hook idea",
+        tags: [],
+        status: "inbox" as const,
+        createdAt: 1_000,
+      },
+    ];
+    const withSection = renderToString(
+      createElement(K3InboxPanel, {
+        ideas,
+        onConvertIdea: () => undefined,
+        onConvertIdeaToSection: () => undefined,
+        now: 2_000,
+      }),
+    );
+    expect(withSection).toContain("Add as section");
+    const without = renderToString(
+      createElement(K3InboxPanel, { ideas, onConvertIdea: () => undefined, now: 2_000 }),
+    );
+    expect(without).not.toContain("Add as section");
+  });
+});

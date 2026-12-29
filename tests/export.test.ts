@@ -1,6 +1,7 @@
 // Round-trip tests for src/export (M1 lane 6).
 import { describe, expect, it } from "vitest";
 import {
+  createImportedDocuments,
   parseImport,
   serializeJsonBackup,
   serializeMarkdown,
@@ -364,5 +365,193 @@ describe("malformed input throws a clear error", () => {
 
   it("empty file", () => {
     expect(() => parseImport("x.txt", "  \n\n")).toThrow(/empty/);
+  });
+});
+
+describe("G6 import robustness", () => {
+  const BOM = String.fromCharCode(0xfeff);
+  const NUL = String.fromCharCode(0);
+
+  it("accepts a UTF-8 BOM in TXT, Markdown, and JSON backups", () => {
+    const txt = parseImport("song.txt",
+      BOM + "My Song\n\n[Verse 1]\nfirst line\n");
+    expect(txt.documents[0].title).toBe("My Song");
+    expect(txt.documents[0].bodyText).toBe("first line");
+    const md = parseImport("song.md",
+      BOM + "# My Song\n\n## [Verse] Verse 1\nline\n");
+    expect(md.documents[0].title).toBe("My Song");
+    const backup = serializeJsonBackup([{
+      schemaVersion: 1, id: "x", title: "T",
+      bodyJson: '{"type":"doc","content":[]}', bodyText: "",
+      createdAt: 0, updatedAt: 0, docType: "song", metadata: {},
+    }]);
+    expect(parseImport("backup.json", BOM + backup).documents[0].title)
+      .toBe("T");
+  });
+
+  it("rejects binary and wrong-encoding files cleanly, every format", () => {
+    for (const name of ["a.txt", "a.md", "a.json", "a"]) {
+      expect(
+        () => parseImport(name, `hello${NUL}world binary`),
+        name,
+      ).toThrow(/binary file/);
+    }
+    const controlRun = Array.from({ length: 8 }, (_, i) =>
+      String.fromCharCode(i + 1)).join("");
+    const controls = "word ".repeat(50) + controlRun.repeat(10);
+    expect(() => parseImport("a.txt", controls)).toThrow(/binary file/);
+    const mojibake = String.fromCharCode(0xfffd).repeat(100) +
+      " some words here";
+    expect(() => parseImport("a.txt", mojibake)).toThrow(/UTF-8/);
+    // Tabs, form feeds, and CRLF are legitimate text.
+    expect(parseImport("a.txt", "one\ttwo\r\nthree\fFour\n")
+      .documents[0].bodyText).toContain("one\ttwo");
+  });
+
+  it("rejects absurdly nested backup bodies, accepts normal depth", () => {
+    const nested = (depth: number) => {
+      let inner = '{"type":"text","text":"deep"}';
+      for (let i = 0; i < depth; i++) {
+        inner = `{"type":"wrapper","content":[${inner}]}`;
+      }
+      return `{"type":"doc","content":[{"type":"section","attrs":` +
+        `{"id":"s","kind":"verse","label":"Verse 1"},"content":` +
+        `[{"type":"paragraph","content":[${inner}]}]}]}`;
+    };
+    const backup = (bodyJson: string) => JSON.stringify({
+      app: "VersoPad", schemaVersion: 1,
+      documents: [{ title: "D", bodyJson, bodyText: "deep" }],
+    });
+    expect(parseImport("b.json", backup(nested(10))).documents[0].bodyText)
+      .toBe("deep");
+    expect(() => parseImport("b.json", backup(nested(5000))))
+      .toThrow(/nested too deeply/);
+  });
+
+  it("section labels with newlines round-trip as one-line headings", () => {
+    const doc: VersoDocument = {
+      schemaVersion: 1, id: "x", title: "T",
+      bodyJson: JSON.stringify({
+        type: "doc",
+        content: [
+          section("s", "verse", "Verse\n1 [Hook]", [para(textNode("line"))]),
+        ],
+      }),
+      bodyText: "line", createdAt: 0, updatedAt: 0,
+      docType: "song", metadata: {},
+    };
+    for (const [name, text] of [
+      ["t.txt", serializeTxt(doc)],
+      ["t.md", serializeMarkdown(doc)],
+    ] as const) {
+      const back = parseImport(name, text).documents[0];
+      expect(back.bodyText).toBe("line");
+      expect(back.bodyJson).toContain("Verse 1 [Hook]");
+    }
+  });
+
+  it("title truncation never splits a surrogate pair", () => {
+    const title = "a".repeat(499) + "🎤🎤";
+    const imported = parseImport("t.md", `# ${title}\n\nline\n`)
+      .documents[0];
+    expect([...imported.title]).toHaveLength(500);
+    expect(imported.title.endsWith("🎤")).toBe(true);
+  });
+
+  it("marker-only and heading-only files import without phantom loss", () => {
+    const txt = parseImport("t.txt", "[Verse 1]\n[Hook]\n");
+    expect(txt.documents[0].bodyJson).toContain("Hook");
+    const md = parseImport("t.md", "# Only A Title\n");
+    expect(md.documents[0].title).toBe("Only A Title");
+  });
+});
+
+describe("G6 atomic imported-document creation", () => {
+  it("creates all entries in order on success", async () => {
+    const events: string[] = [];
+    const ids = await createImportedDocuments(["a", "b"], {
+      create: async (entry) => {
+        events.push(`create:${entry}`);
+        return `id-${entry}`;
+      },
+      save: async (id) => { events.push(`save:${id}`); },
+      remove: async (id) => { events.push(`remove:${id}`); },
+    });
+    expect(ids).toEqual(["id-a", "id-b"]);
+    expect(events).toEqual(
+      ["create:a", "save:id-a", "create:b", "save:id-b"]);
+  });
+
+  it("rolls back every created row when a later save fails", async () => {
+    const removed: string[] = [];
+    await expect(createImportedDocuments(["a", "b", "c"], {
+      create: async (entry) => `id-${entry}`,
+      save: async (id) => {
+        if (id === "id-b") throw new Error("storage full");
+      },
+      remove: async (id) => { removed.push(id); },
+    })).rejects.toThrow("storage full");
+    // Reverse order, including the half-saved placeholder; "c" was
+    // never created and nothing pre-existing was touched.
+    expect(removed).toEqual(["id-b", "id-a"]);
+  });
+
+  it("reports rollback failures instead of hiding them", async () => {
+    await expect(createImportedDocuments(["a"], {
+      create: async () => "id-a",
+      save: async () => { throw new Error("save failed"); },
+      remove: async () => { throw new Error("delete failed"); },
+    })).rejects.toThrow(/save failed.*could not be removed/);
+  });
+});
+
+describe("G6 private export guard (importExport helper)", () => {
+  it("refuses private documents for every docType and format", async () => {
+    const { exportDocument } = await import(
+      "../src/components/importExport");
+    for (const docType of
+      ["song", "novel", "poem", "screenplay", "journal", "general"] as const) {
+      const doc: VersoDocument = {
+        schemaVersion: 1, id: "x", title: "Private entry",
+        bodyJson: "Y2lwaGVydGV4dA==", bodyText: "",
+        createdAt: 0, updatedAt: 0, docType,
+        metadata: {
+          private: true,
+          crypto: { salt: "c2FsdA==", iv: "aXY=", iterations: 210000 },
+        },
+      };
+      for (const format of ["txt", "markdown", "json"] as const) {
+        await expect(exportDocument(doc, format), `${docType}/${format}`)
+          .rejects.toThrow(/Private entries export from the document screen/);
+      }
+    }
+  });
+});
+
+describe("K2 private compile guard", () => {
+  it("refuses private documents in every compile mode and format", async () => {
+    const { buildCompiledExport, planCompiledExport } = await import(
+      "../src/components/importExport");
+    const priv: VersoDocument = {
+      schemaVersion: 1, id: "x", title: "Private entry",
+      bodyJson: "Y2lwaGVydGV4dA==", bodyText: "",
+      createdAt: 0, updatedAt: 0, docType: "novel",
+      metadata: {
+        private: true,
+        crypto: { salt: "c2FsdA==", iv: "aXY=", iterations: 210000 },
+      },
+    };
+    for (const mode of ["manuscript", "songbook", "screenplay"] as const) {
+      for (const format of ["docx", "pdf", "epub"] as const) {
+        expect(() => buildCompiledExport([priv], format, { mode }),
+          `${mode}/${format}`).toThrow(/Private entries compile/);
+      }
+      expect(() => planCompiledExport([priv], { mode }))
+        .toThrow(/Private entries compile/);
+    }
+    // One private document poisons a multi-document compile whole.
+    const open: VersoDocument = { ...priv, id: "y", metadata: {} };
+    expect(() => buildCompiledExport([open, priv], "pdf",
+      { mode: "songbook" })).toThrow(/Nothing was compiled/);
   });
 });

@@ -11,9 +11,15 @@ import {
   normalizeBinderDocs, normalizeFolder, normalizeTag, renameFolder, renameTag,
   setDocumentTags, sortDocuments,
 } from "../src/board/binder";
-import { defaultGoalFor, goalPace, goalPresetsFor, goalProgress, summarizeGoals } from "../src/board/goals";
 import {
-  continuityReport, createEntity, createEntityStore, deserializeEntities,
+  addDaysToDateKey, dailyGoalProgress, defaultGoalFor, diffDateKeys,
+  goalPace, goalPresetsFor, goalProgress, isValidDateKey, localDateKey,
+  recordWritingDay, sanitizeWritingDays, sessionGoalProgress,
+  summarizeGoals, writingStreak,
+} from "../src/board/goals";
+import {
+  consistencyIssues, continuityReport, createEntity, createEntityStore,
+  deserializeEntities,
   entitiesByCard, entitiesForSection, findMentions, groupEntitiesByKind,
   linkSection, pruneDanglingLinks, sanitizeEntity, searchEntities,
   serializeEntities, unlinkSection, updateEntity,
@@ -22,6 +28,8 @@ import type { KeyValueStorage } from "../src/board/entities";
 import { BoardView, GoalEditor } from "../src/components/BoardView";
 import {
   buildFolderTree, continuityWarnings, danglingLinkWarnings,
+  dragAutoScrollDelta, entityConsistencyWarnings, isDropClickSuppressed,
+  resolveDragDrop,
   deriveBinderView, draftFromEntity, dropTargetId, emptyEntityDraft,
   flattenFolderTree, folderPaths, formatUpdatedAt, isEntityDraftDirty,
   orderedEntityKinds, parseGoalInput, parseListInput, parseTagInput,
@@ -513,5 +521,227 @@ describe("GoalEditor + BoardView phase 2 (SSR smoke)", () => {
     expect(readOnly).not.toContain("Press and hold");
     expect(readOnly).not.toContain("Word goal presets");
     expect(readOnly).toContain("11 / 500 words"); // static bar still shows
+  });
+});
+
+
+describe("G5 novel goals: daily/session/streaks", () => {
+  it("date keys are calendar-safe across DST and month/year edges", () => {
+    expect(isValidDateKey("2026-02-29")).toBe(false); // 2026 not a leap year
+    expect(isValidDateKey("2028-02-29")).toBe(true);
+    expect(addDaysToDateKey("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDaysToDateKey("2026-03-08", 1)).toBe("2026-03-09"); // US DST start
+    expect(diffDateKeys("2026-03-07", "2026-03-09")).toBe(2);
+    expect(addDaysToDateKey("junk", 1)).toBe("");
+    // Same instant, different zones, different local days.
+    const instant = Date.UTC(2026, 11, 29, 2, 0); // Dec 29 02:00 UTC
+    expect(localDateKey(instant, "America/New_York")).toBe("2026-12-28");
+    expect(localDateKey(instant, "UTC")).toBe("2026-12-29");
+    expect(localDateKey(instant, "Not/AZone")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("pace counts calendar days, and due-today is labelled honestly", () => {
+    const now = Date.UTC(2026, 11, 28, 23, 0);
+    const tomorrowMorning = Date.UTC(2026, 11, 29, 9, 0);
+    expect(goalPace(0, 1000, tomorrowMorning, now, { timeZone: "UTC" }))
+      .toMatchObject({ daysLeft: 1, wordsPerDay: 1000 });
+    const dueToday = goalPace(400, 1000, Date.UTC(2026, 11, 28, 23, 59),
+      Date.UTC(2026, 11, 28, 12, 0), { timeZone: "UTC" });
+    expect(dueToday?.daysLeft).toBe(0);
+    expect(dueToday?.label).toContain("Due today");
+    expect(dueToday?.overdue).toBe(false);
+  });
+
+  it("history sanitizes, merges duplicates, records deltas clamped at 0", () => {
+    const days = sanitizeWritingDays([
+      { dateKey: "2026-12-28", words: 300 },
+      { dateKey: "2026-12-28", words: 200 },
+      { dateKey: "2026-13-01", words: 999 },
+      { dateKey: "2026-12-27", words: -50 },
+      "junk", null,
+    ]);
+    expect(days).toEqual([
+      { dateKey: "2026-12-27", words: 0 },
+      { dateKey: "2026-12-28", words: 500 },
+    ]);
+    expect(recordWritingDay(days, "2026-12-28", -800))
+      .toContainEqual({ dateKey: "2026-12-28", words: 0 });
+    expect(recordWritingDay(days, "2026-12-29", 250))
+      .toContainEqual({ dateKey: "2026-12-29", words: 250 });
+    expect(sanitizeWritingDays("nope")).toEqual([]);
+  });
+
+  it("streak survives an unwritten today, breaks after a missed day", () => {
+    const days = [
+      { dateKey: "2026-12-25", words: 400 },
+      { dateKey: "2026-12-26", words: 400 },
+      { dateKey: "2026-12-27", words: 400 },
+    ];
+    const pending = writingStreak(days, "2026-12-28");
+    expect(pending).toMatchObject({
+      currentStreak: 3, longestStreak: 3, wroteToday: false,
+      wordsLast7Days: 1200,
+    });
+    expect(pending.label).toContain("write today to keep it");
+    expect(writingStreak(days, "2026-12-29").currentStreak).toBe(0);
+    const withToday = writingStreak(
+      [...days, { dateKey: "2026-12-28", words: 10 }], "2026-12-28");
+    expect(withToday).toMatchObject({ currentStreak: 4, wroteToday: true });
+    // Zero-word day is honest history but breaks the run.
+    const gapped = writingStreak([
+      { dateKey: "2026-12-26", words: 100 },
+      { dateKey: "2026-12-27", words: 0 },
+      { dateKey: "2026-12-28", words: 100 },
+    ], "2026-12-28");
+    expect(gapped).toMatchObject({ currentStreak: 1, longestStreak: 1 });
+  });
+
+  it("daily and session progress, incl. net deletions", () => {
+    const days = [{ dateKey: "2026-12-28", words: 750 }];
+    const daily = dailyGoalProgress(days, "2026-12-28", 1000);
+    expect(daily?.label).toContain("750 / 1,000 words today");
+    expect(daily?.progress.remaining).toBe(250);
+    expect(dailyGoalProgress(days, "2026-12-28", null)).toBeNull();
+    expect(sessionGoalProgress(5000, 5600, 1000)?.label)
+      .toContain("600 / 1,000 session words");
+    const deleted = sessionGoalProgress(5000, 4800, 1000);
+    expect(deleted?.netWords).toBe(-200);
+    expect(deleted?.progress.current).toBe(0);
+    expect(deleted?.label).toContain("deleted this session");
+    expect(sessionGoalProgress(0, 10, 0)).toBeNull();
+  });
+
+  it("GoalEditor shows daily/streak/session only when history is supplied", () => {
+    const nowMs = Date.UTC(2026, 11, 28, 12, 0);
+    const todayKey = localDateKey(nowMs);
+    const html = renderToString(createElement(GoalEditor, {
+      currentWords: 5600, goalWords: 50000, docType: "novel",
+      onGoalChange: () => {}, nowMs,
+      writingDays: [{ dateKey: todayKey, words: 750 }],
+      dailyGoalWords: 1000, sessionGoalWords: 1000, sessionStartWords: 5000,
+    }));
+    expect(html).toContain("750 / 1,000 words today");
+    expect(html).toContain("1-day streak");
+    expect(html).toContain("600 / 1,000 session words");
+    const bare = renderToString(createElement(GoalEditor, {
+      currentWords: 5600, goalWords: 50000, docType: "novel",
+      onGoalChange: () => {},
+    }));
+    expect(bare).not.toContain("streak");
+  });
+});
+
+describe("G5 continuity consistency (warn, never rewrite)", () => {
+  const sections = [
+    { id: "c1", kind: "chapter", label: "Chapter 1", startLine: 0, lineCount: 4 },
+  ];
+  const body = [
+    "Mary Jane opened the door. Mary's coat was wet.",
+    "Mery Jane smiled at Jonh.",
+    "Later, mary jane left with MJ.",
+    "MARY JANE shouted from the porch.",
+  ].join("\n");
+  const maryJane = createEntity(
+    { docId: "d", kind: "character", name: "Mary Jane", aliases: ["MJ", "Polly"] },
+    "e-mj", 1)!;
+  const john = createEntity(
+    { docId: "d", kind: "character", name: "John", aliases: ["MJ"] }, "e-j", 1)!;
+
+  it("possessive and multi-space mentions count; substrings do not", () => {
+    expect(findMentions({ name: "Mary", aliases: [] }, sections, body)[0].count)
+      .toBeGreaterThanOrEqual(3); // Mary Jane x?, Mary's, mary jane, MARY JANE
+    const maryland = findMentions(
+      { name: "Mary", aliases: [] }, sections, "Maryland is far.\nMary  Jane left.");
+    expect(maryland).toEqual([{ sectionId: "c1", count: 1, lines: [1] }]);
+  });
+
+  it("flags collisions, spelling variants, unused alias, case drift", () => {
+    const issues = consistencyIssues([maryJane, john], sections, body);
+    const codes = issues.map((issue) => issue.code);
+    expect(codes).toContain("name-collision"); // both claim MJ
+    expect(issues.find((i) => i.code === "spelling-variant" && i.found === "Mery"))
+      .toBeTruthy();
+    expect(issues.find((i) => i.code === "spelling-variant" && i.found === "Jonh"))
+      .toBeTruthy();
+    expect(issues.find((i) => i.code === "alias-unused" && i.found === "Polly"))
+      .toBeTruthy();
+    expect(issues.find((i) => i.code === "case-variant")).toBeTruthy();
+    // Evidence only: inputs untouched.
+    expect(maryJane.name).toBe("Mary Jane");
+    expect(body).toContain("Mery Jane");
+    const warnings = entityConsistencyWarnings([maryJane, john], sections, body);
+    expect(warnings.every((w) => w.message.length > 0)).toBe(true);
+    expect(warnings.some((w) => w.code === "name-collision")).toBe(true);
+  });
+
+  it("clean text produces no consistency issues", () => {
+    const clean = consistencyIssues([maryJane], sections,
+      "Mary Jane left. MJ waved. Polly is Mary Jane, truly.");
+    expect(clean).toEqual([]);
+  });
+});
+
+describe("G5 board drag correctness", () => {
+  const rects = [
+    { id: "a", left: 0, top: 0, right: 100, bottom: 100 },
+    { id: "b", left: 110, top: 0, right: 210, bottom: 100 },
+    { id: "c", left: 0, top: 110, right: 100, bottom: 210 },
+  ];
+
+  it("drop outside the board cancels instead of targeting the nearest card", () => {
+    expect(dropTargetId(rects, { x: 105, y: 50 }, "a")).toBe("b"); // gap
+    expect(dropTargetId(rects, { x: 900, y: 900 }, "a")).toBeNull();
+    expect(dropTargetId(rects, { x: 50, y: 260 }, "a")).toBeNull();
+    expect(dropTargetId(rects, { x: Number.NaN, y: 50 }, "a")).toBeNull();
+    // Malformed / duplicate rects are ignored, first per id wins.
+    expect(dropTargetId(
+      [...rects, { id: "b", left: 0, top: 0, right: 999, bottom: 999 },
+        { id: "x", left: 0, top: 0, right: -5, bottom: 10 }],
+      { x: 160, y: 50 }, "a")).toBe("b");
+  });
+
+  it("resolveDragDrop: cancel/self/stale emit nothing; result is a permutation", () => {
+    const ids = ["a", "b", "c", "d"];
+    expect(resolveDragDrop(ids, "a", null)).toBeNull();       // outside/cancel
+    expect(resolveDragDrop(ids, "a", "a")).toBeNull();        // dropped on self
+    expect(resolveDragDrop(ids, "gone", "b")).toBeNull();     // stale drag
+    expect(resolveDragDrop(ids, "a", "gone")).toBeNull();     // stale target
+    expect(resolveDragDrop(ids, null, "b")).toBeNull();
+    const next = resolveDragDrop(ids, "a", "c");
+    expect(next).toEqual(["b", "c", "a", "d"]);
+    expect(isPermutation(ids, next!)).toBe(true);
+    expect(ids).toEqual(["a", "b", "c", "d"]); // never mutated
+  });
+
+  it("edge auto-scroll and click suppression expiry", () => {
+    expect(dragAutoScrollDelta(400, 800)).toBe(0);
+    expect(dragAutoScrollDelta(10, 800)).toBeLessThan(0);
+    expect(dragAutoScrollDelta(790, 800)).toBeGreaterThan(0);
+    expect(dragAutoScrollDelta(Number.NaN, 800)).toBe(0);
+    expect(isDropClickSuppressed(1000, 900)).toBe(true);
+    expect(isDropClickSuppressed(1000, 2000)).toBe(false);
+  });
+});
+
+describe("board spine tokens (lane I4, J2 tokens)", () => {
+  it("every section kind spine is a --vp-section-* token with graphite fallback", () => {
+    const expected: Record<string, string> = {
+      verse: "var(--vp-section-verse, #e8b34b)",
+      hook: "var(--vp-section-hook, #f0716b)",
+      chorus: "var(--vp-section-chorus, #e88bb0)",
+      bridge: "var(--vp-section-bridge, #7bb8e8)",
+      intro: "var(--vp-section-intro, #7bc47f)",
+      outro: "var(--vp-section-outro, #b49ae0)",
+      adlibs: "var(--vp-section-adlibs, #e89a5b)",
+      notes: "var(--vp-section-notes, #9ba1b1)",
+      chapter: "var(--vp-section-chapter, #c98f6d)",
+      scene: "var(--vp-section-scene, #5fc4c9)",
+      stanza: "var(--vp-section-stanza, #a4c86b)",
+      act: "var(--vp-section-act, #9d8fe8)",
+      part: "var(--vp-section-part, #e87fa8)",
+    };
+    for (const [kind, spineColor] of Object.entries(expected)) {
+      expect(sectionKindMeta(kind).spineColor).toBe(spineColor);
+    }
   });
 });

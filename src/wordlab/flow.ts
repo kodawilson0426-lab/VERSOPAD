@@ -49,6 +49,11 @@ export interface FlowLine {
   /** Scheme letter ("A", "B", ... "Z", "A1"...) or "" when ungrouped. */
   schemeLetter: string;
   stressCells: StressCell[];
+  /**
+   * Dominant foot label ("iambic"/"trochaic"/"even"/"mixed"), or
+   * "estimated" when stress is not dictionary-backed, "" for blank.
+   */
+  stressPattern: string;
   /** Bar (0-based) the line starts in; -1 for blank lines. */
   startBar: number;
   /** Syllable offset within startBar where the line begins. */
@@ -199,11 +204,18 @@ function toFlowLine(
     : Math.max(0, startOffsetInBar + line.syllables - syllablesPerBar) %
       syllablesPerBar;
 
-  const stressCells: StressCell[] = [...line.stress].map((digit, i) => {
+  // One cell per syllable. The contract's stress string normally
+  // has one digit per syllable; if a producer ever reports fewer
+  // digits than syllables, pad with honest "unknown" cells rather
+  // than silently dropping syllables from the strip (and if it
+  // reports more, the extra digits are real data and stay).
+  const cellCount = Math.max(line.stress.length, isBlank ? 0 : line.syllables);
+  const stressCells: StressCell[] = Array.from({ length: cellCount }, (_, i) => {
     const positionInBar = (startOffsetInBar + i) % syllablesPerBar;
+    const digit = line.stress[i];
     return {
       syllableIndex: i,
-      level: stressLevel(digit, line.estimated),
+      level: digit === undefined ? "unknown" : stressLevel(digit, line.estimated),
       beatInBar: Math.floor(positionInBar / syllablesPerBeat),
       onBeat: positionInBar % syllablesPerBeat === 0,
     };
@@ -225,6 +237,7 @@ function toFlowLine(
         ? schemeLetterFor(groupOrder.get(line.rhymeGroup) ?? -1)
         : "",
     stressCells,
+    stressPattern: patternFromCells(stressCells, isBlank, line.estimated),
     startBar,
     startOffsetInBar,
     barsSpanned,
@@ -240,9 +253,20 @@ function toFlowLine(
  * Estimated lines return "estimated" — pattern would be a guess.
  */
 export function stressPatternLabel(line: FlowLine): string {
-  if (line.isBlank || line.stressCells.length === 0) return "";
-  if (line.estimated) return "estimated";
-  const digits = line.stressCells.map((c) =>
+  return patternFromCells(line.stressCells, line.isBlank, line.estimated);
+}
+
+function patternFromCells(
+  cells: readonly StressCell[],
+  isBlank: boolean,
+  estimated: boolean,
+): string {
+  if (isBlank || cells.length === 0) return "";
+  if (estimated) return "estimated";
+  // Unknown cells (padded or unreported stress) make any foot label
+  // a guess; say so instead of classifying around the gap.
+  if (cells.some((c) => c.level === "unknown")) return "estimated";
+  const digits = cells.map((c) =>
     c.level === "primary" ? 1 : c.level === "secondary" ? 0.5 : 0,
   );
   if (digits.every((d) => d === digits[0])) return "even";
