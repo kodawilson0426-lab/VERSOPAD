@@ -1430,7 +1430,7 @@ describe("L3 compile-order reorder (library sheet)", () => {
     expect(compileOrderAnnouncement("  ", 0, 2)).toContain("“Untitled”");
   });
 
-  it("screen: 44px keyboard buttons, focus follows, order feeds build", () => {
+  it("screen: 48px keyboard buttons (CSS class), focus follows, order feeds build", () => {
     const root = new URL("..", import.meta.url).pathname;
     const screen = readFileSync(
       join(root, "src/screens/LibraryScreen.tsx"),
@@ -1449,15 +1449,21 @@ describe("L3 compile-order reorder (library sheet)", () => {
       // Preview + build read the same reordered docs array.
       "api.planCompiledExport(compileSheet.docs, {",
       "compileSheet.docs,",
-      // 44px targets, phone-fit title shrink.
-      "minWidth: 48",
-      "minHeight: 48",
-      "overflowWrap: \"anywhere\"",
+      // 48px targets via .vp-l5-btn in library.css (asserted below),
+      // phone-fit title shrink via .vp-l5-compile-order__title.
+      'className="vp-l5-btn"',
+      "vp-l5-compile-order__title",
       // Focus trap preserved around the sheet.
       "useDialogFocusTrap({",
     ]) {
       expect(screen).toContain(needle);
     }
+    const libraryCss = readFileSync(
+      join(root, "src/screens/library.css"),
+      "utf8",
+    );
+    expect(libraryCss).toMatch(/\.vp-l5-btn,[^{]*\{[^}]*min-width:48px;min-height:48px/);
+    expect(libraryCss).toMatch(/\.vp-l5-compile-order__title\{[^}]*overflow-wrap:anywhere/);
     // Reorder only offered when there is an order to change.
     expect(screen).toContain("compileSheet.docs.length > 1 && (");
     // Edge buttons disabled, not hidden (stable tab order).

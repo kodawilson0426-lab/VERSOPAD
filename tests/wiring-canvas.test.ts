@@ -1883,7 +1883,7 @@ describe("I5 wave-4 inbox idea -> section + word diffs (K3)", () => {
       "snapshotStoreRef.current.wordDiffAgainst(",
       "wordDiffs={snapshotWordDiffs}",
       'if (!gates.canSnapshot || toolTab !== "history") return undefined;',
-      '{ id: "inbox", label: "Ideas", Icon: LinesIcon }',
+      '{ id: "inbox", label: "Ideas", Icon: IdeasIcon }',
       "onConvertIdeaToSection: convertIdeaToSection",
       "convertIdeaToSectionWithReopen(",
       "appendIdeaSectionToBodyJson(",
