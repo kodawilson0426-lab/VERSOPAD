@@ -1,5 +1,59 @@
 # STATE — VersoPad (Universal Creative Writing Studio)
 
+## 5.1.0 improvement wave (2026-12-29, push queued)
+- Jane asked how VersoPad can be made better (UI/UX/animation/
+  icons, visual tools, writing-style tools); research + ranked
+  plan in docs/PLAN-NEXT-IMPROVEMENTS.md, top wave built same day
+  in 8 lanes, coordinator-integrated.
+- Shipped: last pill wall killed (Canvas Page-tools sheet is now
+  wrapping binder tabs; toolbar act renamed Binder, sheet Page
+  tools); 19 new original icons + semantic fixes (Voice notes,
+  Ideas, Commands, More, Settings/Read/Help/Pin/Duplicate etc.);
+  Tension & Motif Ink Arc strip; rhyme heatmap gutter cells +
+  tap-family isolate; Echo finder (repeated words/phrases,
+  intentional marks) and Readability shape (distributions, no
+  grade) in Words tab; PDF preflight warning in export menu
+  (characters PDF would turn into "?", DOCX/EPUB offered);
+  genre starting pads in New document (150 workspace x pack
+  skeletons, structure only, deletable).
+- Honest limits: tension tags session-only; rhyme density is
+  end-rhyme only; readability syllables estimated; echo/
+  readability describe, never grade. Nothing device-verified.
+- releases/VersoPad-5.1.0-debug.apk 16,082,080 B sha256
+  baf284757bd21fc2c93bc86ce6240cfd3bc5dc9aacbe71d5b7f6859eab9f0459
+  versionCode 48 (installs over 5.0.0), verify-apk 8/8.
+  Verification: tsc clean; vitest 212/212 files pass; vite build
+  OK; Gradle assembleDebug BUILD SUCCESSFUL (egress CA rotated
+  again, truststore refreshed with backup).
+- Jane's gates: device verdict 5.0.0 + 5.1.0, GitHub push
+  approval (5.0.0 + 5.1.0 queued), plan decisions in
+  PLAN-NEXT-IMPROVEMENTS.md §6.
+
+## 5.0.0 identity overhaul FINAL (2026-12-29, push queued)
+- "Writer's pad, not a DAW" (docs/BUILD-PAPER-IDENTITY.md): pad
+  tokens/motion, ToolsHub binder spine split (mount-active +
+  visited-set, per-tab chunks, skeleton shell), two-zone never-clip
+  toolbar + margin rail, WordLab stamps/Flow brackets, library
+  spines/board/binder/journal, reader un-fork (THEME_TOKENS
+  injection, no hex in reader.css), settings mini-pages, help leaf,
+  panels migration, perf/identity audits.
+- Integration decisions: 12px readability floor wins over the
+  paper's 11px instrument sketch (no sub-12 text); 48dp touch floor
+  app-wide (44 cohort deleted, incl. panelUi TOUCH_TARGET_PX);
+  unused lane-1 pad primitives + dead global wordlab/settings
+  blocks removed so initial CSS meets budget (74,769 B ≤ 75,000).
+- releases/VersoPad-5.0.0-debug.apk 16,058,198 B sha256
+  5b5899b67928cb2a306935e14895d19e736cbc1e2cc0eb7208e819633f62799c
+  versionCode 47 (installs over 4.5.0), verify-apk 8/8.
+- Verification: tsc clean; vitest 7277/7279 in full run (2 latency
+  benchmarks failed under parallel load, pass isolated: dictionary
+  p95 6.02ms, meaning p95 48.53ms); vite build OK; ToolsHub shell
+  4,770 B gz (≤60KB), largest chunk story 234,373 B gz (≤250KB);
+  C++ host 121/121; Python reference 61/61.
+- Jane's gates: device verdict (docs/TEST-NOTES-IDENTITY.md — lag,
+  toolbar, spine hub, margin, stamps), GitHub push approval.
+  Nothing here is device-verified yet.
+
 Updated: 2026-12-28 ~22:50 EST (overnight M10-M15 session; 1.3.0 built,
 push QUEUED for Jane approval; APK deliveries 03:00 + 05:00 EST).
 

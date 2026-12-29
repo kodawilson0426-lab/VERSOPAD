@@ -1,5 +1,72 @@
 # Changelog
 
+## [5.1.0] — Improvement wave (queued) — 2026-12-29
+
+> Research + ranked plan: docs/PLAN-NEXT-IMPROVEMENTS.md.
+> Top wave built in 8 lanes; device verdict + GitHub push
+> queued for Jane.
+
+### Added
+- Tension & Motif Ink Arc: the tension curve as an ink line over
+  ruled paper with motif stamps; gaps break the line honestly.
+- Rhyme heatmap: per-line gutter cells (density steps, scheme
+  letter, pattern border) and tap-a-family isolate.
+- Echo finder: repeated words/phrases near each other, with
+  "intentional" marks (Words tab).
+- Readability shape: sentence/line-length distributions, long-
+  unit share, passive-marker density — described, never graded.
+- PDF preflight: export menu warns which characters the PDF
+  would replace with "?" and offers DOCX/EPUB instead.
+- Genre starting pads: New document can start from any of 150
+  workspace x genre-pack skeletons (structure only, deletable).
+- 19 new original icons (settings, commands, read, voice notes,
+  ideas, help, pin, duplicate, archive, drag grip, play/pause,
+  writing-act marks) with semantic fixes across library/canvas.
+
+### Changed
+- Last pill wall removed: Page-tools sheet tabs are wrapping
+  binder tabs; toolbar act renamed Tools -> Binder, sheet
+  renamed Page tools; help copy updated.
+
+## [5.0.0] — Identity overhaul (queued) — 2026-12-29
+
+> "This ain't a DAW, it's a writer's pad." Blueprint:
+> docs/BUILD-PAPER-IDENTITY.md. All 8 lanes integrated; device
+> verdict + GitHub push queued for Jane
+> (docs/TEST-NOTES-IDENTITY.md).
+
+### Changed
+- ToolsHub: 19-tab pill wall becomes a binder grouped by writing
+  act (Write / Shape / Sound-out / Knowledge / Keep); only the
+  active tab mounts, visited tabs stay mounted, tab code loads
+  behind dynamic imports with an instant skeleton shell — the
+  7.2MB single-chunk open-lag defect (§8) is fixed: shell chunk
+  13,030 B raw / 4,770 B gz, largest chunk 234,373 B gz (≤250KB cap).
+- Canvas toolbar recomposed two-zone (≤4 labelled primary acts +
+  More) so no labelled control can clip; margin rail carries
+  tallies/scheme marks; Word Lab modes become margin stamps
+  under a serif headline word; sheets peek/dock/full and never
+  cover the caret line.
+- Density renegotiated: furniture shrinks (12px instrument mono —
+  the readability floor won over the paper's 11px sketch; no sub-12
+  text ships — 6-10px radii, pills abolished), writing does not
+  (sentence floor 14px, editor line-height ≥1.55, contrast audited).
+  Touch targets floor at 48dp app-wide; the 44dp cohort is gone.
+- Motion tokens (press/ink/margin/page/section/settle/exit)
+  with spring linear() curves, bezier fallbacks, and
+  reduced-motion zeroing.
+
+### Added
+- Perf/audit gates: ToolsHub shell ≤60KB gz, any JS chunk
+  ≤250KB gz, tool-open structural budgets, no-pill-wall /
+  never-clip / density / motion-token audits
+  (tests/perf-budget.test.ts, tests/tool-open-perf.test.ts,
+  tests/identity-audits.test.ts).
+- Reader un-forked onto THEME_TOKENS injection (no hex in
+  reader.css); settings theme mini-pages; help contents leaf;
+  library spines/board index cards/binder/journal; panels.css
+  migration (ground-on-danger recording text clears AA).
+
 All notable changes to VersoPad. Format follows Keep a Changelog;
 versions follow the milestone plan in `docs/REVISED-PLAN-2026-12-28.md`.
 
