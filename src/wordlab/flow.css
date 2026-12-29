@@ -294,3 +294,77 @@ button.vp-flow__line:active {
 html[data-vp-motion="reduced"] .vp-flow__cell--primary {
   transform: none;
 }
+
+/* ---------- wave2 readability: contrast, size, 48dp rows ----------
+   Secondary text moves off the faint token and the smallest size so
+   bars, counts, and notes read at a glance in every theme; tappable
+   lines get a full 48px (Android dp) row. */
+.vp-flow__title {
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-base);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.vp-flow__scheme {
+  color: var(--vp-color-text);
+  font-size: var(--vp-text-sm);
+  letter-spacing: 0;
+}
+.vp-flow__scheme-letters {
+  color: var(--vp-color-accent);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.vp-flow__summary {
+  color: var(--vp-color-text);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.vp-flow__note {
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.45;
+  flex-basis: 100%;
+}
+.vp-flow__line {
+  padding: var(--vp-space-2);
+}
+button.vp-flow__line {
+  min-height: max(48px, var(--vp-touch-target));
+}
+.vp-flow__bar {
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  font-weight: 600;
+}
+.vp-flow__letter {
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+}
+.vp-flow__text {
+  line-height: 1.45;
+}
+.vp-flow__meta {
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+  line-height: 1.4;
+}
+.vp-flow__empty {
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-base);
+  line-height: 1.45;
+}
+.vp-flow__stress {
+  gap: 4px;
+  margin-top: 4px;
+}
+.vp-flow__cell {
+  width: 9px;
+  height: 9px;
+}
+@media (max-width: 479px) {
+  /* Keep the bar label readable on compact phones too (was 0.68rem). */
+  .vp-flow__bar {
+    font-size: var(--vp-text-xs);
+  }
+}
