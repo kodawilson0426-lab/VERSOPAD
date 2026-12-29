@@ -124,18 +124,119 @@ const WINANSI_EXTRA: Record<string, number> = {
   "\u201E": 0x84, "\u02C6": 0x88, "\u02DC": 0x98,
 };
 
+/**
+ * WinAnsi byte for one character, or null when this writer cannot
+ * represent it (the encoder then emits "?"). Single source of truth
+ * shared by the encoder and pdfPreflight, so the preflight warning
+ * can never drift from what actually prints. Representable, exactly:
+ * printable ASCII U+0020–U+007E, Latin-1 supplement U+00A0–U+00FF
+ * (é, ñ, ü, NBSP, ×, ÷…), the WINANSI_EXTRA punctuation above
+ * (curly quotes, em/en dash, ellipsis, bullet, €, ™, Œ/œ, Š/š,
+ * Ž/ž, Ÿ, ƒ, †, ‡, ‰, ‹, ›, ‚, „, ˆ, ˜), and tab (printed as a
+ * space). Everything else — emoji, CJK, ♪, combining marks, other
+ * scripts, control characters — is unrepresentable.
+ */
+function winAnsiByte(ch: string): number | null {
+  const code = ch.codePointAt(0) ?? 0x3f;
+  if (code >= 0x20 && code <= 0x7e) return code;
+  if (code >= 0xa0 && code <= 0xff) return code;
+  if (WINANSI_EXTRA[ch] !== undefined) return WINANSI_EXTRA[ch];
+  if (ch === "\t") return 0x20;
+  return null;
+}
+
 /** Encode a string as WinAnsi bytes; unrepresentable chars become "?". */
 function winAnsiBytes(text: string): number[] {
   const bytes: number[] = [];
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0x3f;
-    if (code >= 0x20 && code <= 0x7e) bytes.push(code);
-    else if (code >= 0xa0 && code <= 0xff) bytes.push(code);
-    else if (WINANSI_EXTRA[ch] !== undefined) bytes.push(WINANSI_EXTRA[ch]);
-    else if (ch === "\t") bytes.push(0x20);
-    else bytes.push(0x3f); // "?"
-  }
+  for (const ch of text) bytes.push(winAnsiByte(ch) ?? 0x3f); // "?"
   return bytes;
+}
+
+/** One distinct character this PDF writer cannot print. */
+export interface PdfUnsupportedChar {
+  /** The exact character (one Unicode code point). */
+  char: string;
+  /** Its Unicode code point, e.g. 0x1f525 for 🔥. */
+  codePoint: number;
+  /** "U+1F525" label — the readable name for invisible characters. */
+  label: string;
+  /** How many times it occurs in the scanned text. */
+  count: number;
+  /** Code-point index of its first occurrence in the scanned text. */
+  firstIndex: number;
+  /**
+   * Short context around the first occurrence (whitespace flattened,
+   * "…" where trimmed), so the writer can find it in their text.
+   */
+  example: string;
+}
+
+export interface PdfPreflightResult {
+  /** True when every character prints exactly as written. */
+  ok: boolean;
+  /** Distinct unprintable characters, in first-appearance order. */
+  unsupported: PdfUnsupportedChar[];
+  /** Total unprintable occurrences (sum of unsupported counts). */
+  totalUnsupported: number;
+  /** Distinct unprintable characters (unsupported.length). */
+  distinctUnsupported: number;
+  /** Code points scanned. */
+  checkedCharacters: number;
+  /** What each unprintable character becomes in the PDF: "?". */
+  replacement: "?";
+}
+
+/**
+ * Pure preflight scan (plan §4.4): which characters in `text` cannot
+ * encode in this writer's WinAnsi and would print as "?" — exact
+ * distinct characters, counts, and a find-it example each. Uses the
+ * encoder's own winAnsiByte, so the answer matches generatePdf by
+ * construction. Line breaks (\n, \r) are layout, never glyphs, and
+ * tab prints as a space, so none of them are flagged; every other
+ * unrepresentable character is, including combining marks (a
+ * decomposed "e" + U+0301 flags the mark; precomposed "é" is fine)
+ * and emoji joiners/selectors (U+200D, U+FE0F) as their own entries.
+ * Scan the same text that will print (title + section labels + body)
+ * — PDF metadata is UTF-16 and exact, but the printed title is not.
+ */
+export function pdfPreflight(text: string): PdfPreflightResult {
+  const chars = Array.from(text);
+  const byChar = new Map<string, PdfUnsupportedChar>();
+  let totalUnsupported = 0;
+  chars.forEach((ch, index) => {
+    if (ch === "\n" || ch === "\r") return; // layout, not a glyph
+    if (winAnsiByte(ch) !== null) return;
+    totalUnsupported += 1;
+    const seen = byChar.get(ch);
+    if (seen) {
+      seen.count += 1;
+      return;
+    }
+    const codePoint = ch.codePointAt(0) ?? 0x3f;
+    const from = Math.max(0, index - 12);
+    const to = Math.min(chars.length, index + 13);
+    const example =
+      (from > 0 ? "…" : "") +
+      chars.slice(from, to).join("").replace(/\s+/g, " ").trim() +
+      (to < chars.length ? "…" : "");
+    byChar.set(ch, {
+      char: ch,
+      codePoint,
+      label: `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`,
+      count: 1,
+      firstIndex: index,
+      example,
+    });
+  });
+  const unsupported = [...byChar.values()];
+  return {
+    ok: unsupported.length === 0,
+    unsupported,
+    totalUnsupported,
+    distinctUnsupported: unsupported.length,
+    checkedCharacters: chars.length,
+    replacement: "?",
+  };
 }
 
 /** PDF literal string "(...)" with escapes, as raw bytes. */

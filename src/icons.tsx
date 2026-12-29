@@ -373,3 +373,284 @@ export function TagIcon({ size = 20, className }: IconProps) {
     </svg>
   );
 }
+
+/* ---- The Pad icons (identity LANE 1, same hand-drawn system) ---- */
+
+/** Binder: spine tabs over a page — ToolsHub / acts navigation. */
+export function BinderIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 8.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19V8.5" />
+      <path d="M4 8.5 6.2 4h4l1 4.5M11.2 8.5 12.4 4h4.4L20 8.5" />
+      <path d="M8 13h8M8 16.5h5" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Margin rail: page with its ruled margin and tally marks. */
+export function MarginRailIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="4" y="3.5" width="16" height="17" rx="1.6" />
+      <path d="M9 3.5v17" />
+      <path d="M6 8h.1M6 12h.1M6 16h.1" strokeWidth={2.6} />
+      <path d="M12 8h5M12 12h5M12 16h3.5" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Stamp: state inked on the object (draft/final/kept). */
+export function StampIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 4.5a2.6 2.6 0 0 1 2.6 2.6c0 2.4-1.4 3.4-1.4 5.4H10.8c0-2-1.4-3-1.4-5.4A2.6 2.6 0 0 1 12 4.5Z" />
+      <path d="M5 16.5h14M4 20.5h16" />
+    </svg>
+  );
+}
+
+/** Sheet at peek: page still visible above the docked sheet. */
+export function SheetPeekIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="4" y="3.5" width="16" height="17" rx="1.6" />
+      <path d="M4 14.5h16" />
+      <path d="M10 17.8h4" strokeWidth={2.4} />
+      <path d="M7.5 8h9" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Overflow "More" act for the two-zone toolbar (labelled in UI). */
+export function MoreIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M5 12h.1M12 12h.1M19 12h.1" strokeWidth={2.8} />
+    </svg>
+  );
+}
+
+/** Index card: the movable unit of structure. */
+export function IndexCardIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="6" width="17" height="12" rx="1.6" />
+      <path d="M3.5 10h17" opacity={0.55} />
+      <path d="M7 14.5h6" />
+    </svg>
+  );
+}
+
+/* ---- Icon system completion (plan 1.2, same hand-drawn system) ----
+ * One glyph per act, drawn from the pad's own furniture: inside
+ * cover, contents page, prompt book, margin, unfiled card, manual
+ * leaf. Labels stay beside icons in the UI; these support words. */
+
+/** Settings: sliders ruled inside the pad's front cover (spine at left). */
+export function SettingsIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="4" y="3.5" width="16" height="17" rx="1.6" />
+      <path d="M7.5 3.5v17" opacity={0.55} />
+      <path d="M10.5 9h3M16.5 9h1.5M10.5 15h1.5M15 15h3" />
+      <circle cx="15" cy="9" r="1.7" />
+      <circle cx="13.5" cy="15" r="1.7" />
+    </svg>
+  );
+}
+
+/** Commands: the contents index — dotted leaders to page tallies. */
+export function CommandsIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="4.5" y="3.5" width="15" height="17" rx="1.6" />
+      <path d="M7.5 8h5M7.5 12h6.5M7.5 16h4" />
+      <path d="M15.5 8h1M16.5 12h.5M14.5 16H17" opacity={0.55} />
+      <path d="M13.5 8h.1M15 12h.1M12.5 16h.1" strokeWidth={2.4} />
+    </svg>
+  );
+}
+
+/** Read: the prompt book, open at the spine with ruled lines. */
+export function ReadIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 6.2C10.2 4.9 7.6 4.4 4.5 4.8v13.7c3.1-.4 5.7.1 7.5 1.4 1.8-1.3 4.4-1.8 7.5-1.4V4.8c-3.1-.4-5.7.1-7.5 1.4Z" />
+      <path d="M12 6.2v13.7" />
+      <path d="M7 8.8c1.2-.1 2.3 0 3.2.5M7 12.3c1.2-.1 2.3 0 3.2.5M13.8 9.3c.9-.5 2-.6 3.2-.5M13.8 12.8c.9-.5 2-.6 3.2-.5" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Voice notes: a mic standing in the margin beside its tallies. */
+export function VoiceNotesIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M5.5 3.5v17" opacity={0.55} />
+      <path d="M8.5 7h3.5M8.5 11h3.5M8.5 15h2.5" opacity={0.55} />
+      <rect x="14.6" y="4" width="4.4" height="8" rx="2.2" />
+      <path d="M13.2 10.5a3.7 3.7 0 0 0 7.4 0M16.8 14.2V17M14.3 20h5" />
+    </svg>
+  );
+}
+
+/** Ideas: one unfiled card, slipped askew with its stray line. */
+export function IdeasIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <g transform="rotate(-7 11 13)">
+        <rect x="3.5" y="7" width="15" height="11" rx="1.6" />
+        <path d="M6.5 11h8M6.5 14.5h5.5" opacity={0.55} />
+      </g>
+      <path d="M18.8 3.2v3.6M17 5h3.6" />
+    </svg>
+  );
+}
+
+/** Help: a manual leaf, corner turned, question inked on it. */
+export function HelpIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M6 3.5h8l4.5 4.5v12.5H6Z" />
+      <path d="M14 3.5V8h4.5" />
+      <path d="M10 11.2a2.1 2.1 0 1 1 3 1.9c-.6.3-.9.7-.9 1.5" />
+      <path d="M12.1 17.4v.1" strokeWidth={2.6} />
+    </svg>
+  );
+}
+
+/** Pin: the board pin that holds a piece to the top. */
+export function PinIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M9.5 3.5h5l-.7 6.2 2.7 2.8H7.5l2.7-2.8Z" />
+      <path d="M12 12.5V20" />
+    </svg>
+  );
+}
+
+/** Duplicate: a second sheet slipped out from behind the first. */
+export function DuplicateIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M15.5 3.5h3A1.5 1.5 0 0 1 20 5v10.5" opacity={0.55} />
+      <rect x="4" y="7" width="12.5" height="13.5" rx="1.6" />
+      <path d="M7.5 11.5h5.5M7.5 15h5.5" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Archive: the storage box, lid ruled, slot handle. */
+export function ArchiveIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3.5 8.5 5 4h14l1.5 4.5Z" />
+      <path d="M5 8.5v10A1.5 1.5 0 0 0 6.5 20h11A1.5 1.5 0 0 0 19 18.5v-10" />
+      <path d="M9.5 12.5h5" />
+    </svg>
+  );
+}
+
+/** Drag grip: two columns of grip dots on a card edge. */
+export function DragGripIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path
+        d="M9.5 6h.1M14.5 6h.1M9.5 12h.1M14.5 12h.1M9.5 18h.1M14.5 18h.1"
+        strokeWidth={2.8}
+      />
+    </svg>
+  );
+}
+
+export function ChevronRightIcon({ size = 18, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />
+    </svg>
+  );
+}
+
+export function MinusIcon({ size = 18, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+/** Play: the take starts — solid ink triangle. */
+export function PlayIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)} fill="currentColor">
+      <path d="M7.5 5.2v13.6L18.5 12Z" />
+    </svg>
+  );
+}
+
+/** Pause: the take rests — two ruled bars. */
+export function PauseIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="6.5" y="5" width="3.6" height="14" rx="1.2" />
+      <rect x="13.9" y="5" width="3.6" height="14" rx="1.2" />
+    </svg>
+  );
+}
+
+/* ---- Five act marks (Write / Shape / Sound-out / Knowledge / Keep) ---- */
+
+/** Write act: nib meeting the ruled line. */
+export function WriteIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m14.8 4.2 5 5L10 19l-5.2 1.2L6 15Z" />
+      <path d="m12.6 6.4 5 5" opacity={0.55} />
+      <path d="M4 21.5h9" opacity={0.55} />
+    </svg>
+  );
+}
+
+/** Shape act: sections stacked as ruled blocks off the spine. */
+export function ShapeIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M5 3.5v17" opacity={0.55} />
+      <rect x="8" y="5" width="11.5" height="3.6" rx="1" />
+      <rect x="8" y="10.2" width="7.5" height="3.6" rx="1" />
+      <rect x="8" y="15.4" width="13" height="3.6" rx="1" />
+    </svg>
+  );
+}
+
+/** Sound-out act: a verse line spoken, arcs leaving the page. */
+export function SoundOutIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3.5 8.5h6M3.5 12h7.5M3.5 15.5h5" />
+      <path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.3 6.8a7.4 7.4 0 0 1 0 10.4" />
+    </svg>
+  );
+}
+
+/** Knowledge act: the reference card drawer, tab up, label ruled. */
+export function KnowledgeIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M5 20.5v-13h5l1.8-3h7.7v16Z" />
+      <path d="M5 11h14.5" opacity={0.55} />
+      <path d="M9 15.8h6.5" />
+    </svg>
+  );
+}
+
+/** Keep act: the sheet kept, ribbon marking the place. */
+export function KeepIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="5.5" y="3.5" width="13" height="17" rx="1.6" />
+      <path d="M9 8h6M9 11.5h6" opacity={0.55} />
+      <path d="M14.5 20.5v-5l1.8 1.6 1.8-1.6v5" />
+    </svg>
+  );
+}
