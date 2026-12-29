@@ -72,6 +72,12 @@ export function StructureRail({
         className="vp-rail__scroll"
         role="list"
         aria-label="Song structure"
+        style={{
+          maxWidth: "var(--vp-content-max-width, 760px)",
+          marginInline: "auto",
+          scrollPaddingInline: 12,
+          overscrollBehaviorX: "contain",
+        }}
       >
         {sections.length === 0 && (
           <span className="vp-rail__empty">
@@ -97,7 +103,17 @@ export function StructureRail({
             aria-label={`${section.label}, ${sectionKindLabel(section.kind)}, ${section.lineCount} ${section.lineCount === 1 ? "line" : "lines"}. Tap to jump.`}
           >
             <span className="vp-chip__spine" aria-hidden={true} />
-            <span className="vp-chip__label">{section.label}</span>
+            <span
+              className="vp-chip__label"
+              title={section.label}
+              style={{
+                maxWidth: "min(40vw, 220px)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {section.label}
+            </span>
             <span className="vp-chip__kind">
               {sectionKindLabel(section.kind)}
             </span>
@@ -119,7 +135,18 @@ export function StructureRail({
       </div>
 
       {addMenuOpen && (
-        <div className="vp-rail__menu" role="menu" aria-label="Add section">
+        <div
+          className="vp-rail__menu"
+          role="menu"
+          aria-label="Add section"
+          style={{
+            maxWidth: "var(--vp-content-max-width, 760px)",
+            marginInline: "auto",
+            maxHeight: "calc(var(--app-height, 100dvh) * 0.4)",
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+          }}
+        >
           {SECTION_KINDS.map(({ kind, label }) => (
             <button
               key={kind}
@@ -148,8 +175,24 @@ export function StructureRail({
           className="vp-rail__actions"
           role="group"
           aria-label={`Section actions for ${selected.label}`}
+          style={{
+            maxWidth: "var(--vp-content-max-width, 760px)",
+            marginInline: "auto",
+            flexWrap: "wrap",
+            overflowX: "visible",
+          }}
         >
-          <span className="vp-rail__actions-label">{selected.label}</span>
+          <span
+            className="vp-rail__actions-label"
+            title={selected.label}
+            style={{
+              maxWidth: "min(45vw, 240px)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {selected.label}
+          </span>
           <button
             type="button"
             className="vp-rail__action"
@@ -187,6 +230,13 @@ export function StructureRail({
           className="vp-rail__menu"
           role="menu"
           aria-label={`Change kind of ${selected.label}`}
+          style={{
+            maxWidth: "var(--vp-content-max-width, 760px)",
+            marginInline: "auto",
+            maxHeight: "calc(var(--app-height, 100dvh) * 0.4)",
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+          }}
         >
           {SECTION_KINDS.map(({ kind, label }) => (
             <button

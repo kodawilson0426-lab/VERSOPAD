@@ -27,6 +27,18 @@ export interface JournalEntry {
   locked?: boolean;
 }
 
+/**
+ * True when an entry's content must be treated as locked. A private
+ * entry is locked unless the caller explicitly marked it unlocked
+ * (`locked: false`, the shape libraryWiring produces from a live
+ * session) — a missing/stale `locked` flag on a private entry must
+ * never make its (possibly leftover) title/body/tags searchable
+ * (lane G3 hardening; previously only `locked: true` was honored).
+ */
+export function isLockedEntry(entry: JournalEntry): boolean {
+  return entry.locked === true || (entry.private === true && entry.locked !== false);
+}
+
 // ---------------------------------------------------------------------------
 // date keys
 // ---------------------------------------------------------------------------
@@ -42,7 +54,19 @@ export function isDateKey(value: string): boolean {
   );
 }
 
-/** Local calendar day (YYYY-MM-DD) for a timestamp in `timeZone`. */
+/** Zero-padded YYYY-MM-DD (year padded to 4 so slicing stays valid). */
+export function formatDateKey(year: number, month: number, day: number): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(year).padStart(4, "0")}-${pad(month)}-${pad(day)}`;
+}
+
+/**
+ * Local calendar day (YYYY-MM-DD) for a timestamp in `timeZone`.
+ * Intl resolves the zone's UTC offset at that instant, so DST
+ * spring-forward/fall-back (including the repeated fall hour) and
+ * date-line jumps land on the day the writer actually lived.
+ * Throws RangeError for a non-finite timestamp or unknown zone.
+ */
 export function dateKey(timestamp: number, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -50,8 +74,38 @@ export function dateKey(timestamp: number, timeZone?: string): string {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(new Date(timestamp));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  return formatDateKey(get("year"), get("month"), get("day"));
+}
+
+/**
+ * True when `key` is a day that actually occurred in `timeZone`.
+ * Almost always true; false for a date-line skip (e.g. Pacific/Apia
+ * jumped 2011-12-29 -> 2011-12-31, so 2011-12-30 never existed
+ * there). Probed by sampling instants around the UTC day: any local
+ * day's instants lie within [UTC midnight - 14h, +36h). Cached —
+ * streak math asks this only for gaps, and answers never change.
+ */
+const dateExistsCache = new Map<string, boolean>();
+export function dateExistsInTimeZone(key: string, timeZone?: string): boolean {
+  if (!isDateKey(key)) return false;
+  const cacheKey = `${timeZone ?? ""}|${key}`;
+  const cached = dateExistsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const [y, m, d] = key.split("-").map(Number);
+  const utcMidnight = Date.UTC(y, m - 1, d);
+  let exists = false;
+  // 15-minute steps: a real local day is never shorter than that in
+  // the IANA database, and this only runs for streak gaps.
+  for (let offset = -14 * 3_600_000; offset < 36 * 3_600_000; offset += 900_000) {
+    if (dateKey(utcMidnight + offset, timeZone) === key) {
+      exists = true;
+      break;
+    }
+  }
+  if (dateExistsCache.size > 512) dateExistsCache.clear();
+  dateExistsCache.set(cacheKey, exists);
+  return exists;
 }
 
 export function todayKey(timeZone?: string, now: number = Date.now()): string {
@@ -62,8 +116,7 @@ export function todayKey(timeZone?: string, now: number = Date.now()): string {
 export function addDays(key: string, days: number): string {
   const [y, m, d] = key.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+  return formatDateKey(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
 }
 
 /** Whole days from a to b (b - a). */
@@ -134,19 +187,29 @@ export function calendarMonthGrid(
   entries: readonly JournalEntry[],
   options: { weekStartsOn?: number; today?: string; timeZone?: string } = {},
 ): CalendarMonth {
-  const weekStartsOn = ((options.weekStartsOn ?? 0) % 7 + 7) % 7;
+  const rawWeekStart = options.weekStartsOn ?? 0;
+  const weekStartsOn = Number.isFinite(rawWeekStart)
+    ? ((Math.trunc(rawWeekStart) % 7) + 7) % 7
+    : 0;
+  // Normalize overflow months (13 -> next January, 0 -> last December)
+  // so prev/next navigation can never produce a grid with no in-month
+  // cells; non-finite input falls back to today's month.
   const today = options.today ?? todayKey(options.timeZone);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) {
+    year = Number(today.slice(0, 4));
+    month = Number(today.slice(5, 7));
+  } else {
+    const normalized = new Date(Date.UTC(Math.trunc(year), Math.trunc(month) - 1, 1));
+    year = normalized.getUTCFullYear();
+    month = normalized.getUTCMonth() + 1;
+  }
   const byDate = groupEntriesByDate(entries, options.timeZone);
 
   const firstOfMonth = new Date(Date.UTC(year, month - 1, 1));
   const lead = (firstOfMonth.getUTCDay() - weekStartsOn + 7) % 7;
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const cellCount = Math.ceil((lead + daysInMonth) / 7) * 7;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const startKey = addDays(
-    `${year}-${pad(month)}-01`,
-    -lead,
-  );
+  const startKey = addDays(formatDateKey(year, month, 1), -lead);
 
   const weeks: CalendarCell[][] = [];
   for (let i = 0; i < cellCount; i++) {
@@ -158,7 +221,7 @@ export function calendarMonthGrid(
       inMonth: Number(key.slice(5, 7)) === month && Number(key.slice(0, 4)) === year,
       isToday: key === today,
       entryCount: dayEntries.length,
-      hasLocked: dayEntries.some((e) => e.locked),
+      hasLocked: dayEntries.some((e) => isLockedEntry(e)),
       entryIds: dayEntries.map((e) => e.id),
     };
     if (i % 7 === 0) weeks.push([]);
@@ -177,6 +240,25 @@ export interface Streaks {
   longest: number;
   totalDays: number;
   lastEntryDate: string | null;
+  /** Distinct entry days after today (clock skew / future-dated): not
+   * counted in any streak until those days arrive. */
+  futureDays: number;
+}
+
+/**
+ * Two entry days are streak-adjacent when they are consecutive
+ * calendar days, or when every day between them never existed in
+ * this timezone (date-line skip) — the writer still wrote on
+ * consecutive lived days.
+ */
+function streakAdjacent(a: string, b: string, timeZone?: string): boolean {
+  const gap = daysBetween(a, b);
+  if (gap === 1) return true;
+  if (gap < 2 || gap > 3) return false;
+  for (let i = 1; i < gap; i++) {
+    if (dateExistsInTimeZone(addDays(a, i), timeZone)) return false;
+  }
+  return true;
 }
 
 export function computeStreaks(
@@ -184,30 +266,47 @@ export function computeStreaks(
   options: { today?: string; timeZone?: string } = {},
 ): Streaks {
   const today = options.today ?? todayKey(options.timeZone);
-  const days = [
+  const allDays = [
     ...new Set(entries.map((e) => dateKey(e.createdAt, options.timeZone))),
   ].sort();
+  const days = allDays.filter((d) => d <= today);
+  const futureDays = allDays.length - days.length;
   if (days.length === 0) {
-    return { current: 0, longest: 0, totalDays: 0, lastEntryDate: null };
+    return { current: 0, longest: 0, totalDays: 0, lastEntryDate: null, futureDays };
   }
   let longest = 1;
   let run = 1;
   for (let i = 1; i < days.length; i++) {
-    run = daysBetween(days[i - 1], days[i]) === 1 ? run + 1 : 1;
+    run = streakAdjacent(days[i - 1], days[i], options.timeZone) ? run + 1 : 1;
     if (run > longest) longest = run;
   }
-  // Current streak: anchored at today, or yesterday if today has no
-  // entry yet (the streak is still alive until the day ends).
+  // Current streak: anchored at today, or at the previous day that
+  // actually existed here if today has no entry yet (the streak is
+  // still alive until the day ends). Walking back skips nonexistent
+  // days so a date-line jump doesn't kill a live streak.
   const daySet = new Set(days);
   let anchor: string | null = null;
-  if (daySet.has(today)) anchor = today;
-  else if (daySet.has(addDays(today, -1))) anchor = addDays(today, -1);
+  if (daySet.has(today)) {
+    anchor = today;
+  } else {
+    let cursor = addDays(today, -1);
+    // At most a couple of skipped days in the IANA database.
+    for (let step = 0; step < 3 && !dateExistsInTimeZone(cursor, options.timeZone); step++) {
+      cursor = addDays(cursor, -1);
+    }
+    if (daySet.has(cursor)) anchor = cursor;
+  }
   let current = 0;
   if (anchor) {
     let cursor = anchor;
-    while (daySet.has(cursor)) {
+    for (;;) {
       current++;
-      cursor = addDays(cursor, -1);
+      let prev = addDays(cursor, -1);
+      for (let step = 0; step < 3 && !daySet.has(prev) && !dateExistsInTimeZone(prev, options.timeZone); step++) {
+        prev = addDays(prev, -1);
+      }
+      if (!daySet.has(prev)) break;
+      cursor = prev;
     }
   }
   return {
@@ -215,6 +314,7 @@ export function computeStreaks(
     longest,
     totalDays: days.length,
     lastEntryDate: days[days.length - 1],
+    futureDays,
   };
 }
 
@@ -245,7 +345,7 @@ export function extractHashtags(bodyText: string | undefined): string[] {
 
 /** All tags for an entry: metadata tags + hashtags (unlocked only). */
 export function entryTags(entry: JournalEntry): string[] {
-  if (entry.locked) return [];
+  if (isLockedEntry(entry)) return [];
   const tags = new Set<string>();
   for (const raw of entry.tags ?? []) {
     const tag = normalizeTag(raw);
@@ -315,7 +415,7 @@ export function searchEntries(
   if (terms.length === 0) return [];
   const results: SearchResult[] = [];
   for (const entry of entries) {
-    if (entry.locked) continue;
+    if (isLockedEntry(entry)) continue;
     const title = entry.title.toLowerCase();
     const body = (entry.bodyText ?? "").toLowerCase();
     const tags = entryTags(entry);
@@ -352,12 +452,33 @@ export function searchEntries(
 export interface JournalStats {
   totalEntries: number;
   lockedEntries: number;
+  /** Private entries (locked or unlocked). Their plaintext is never
+   * read by analytics — see totalWords. */
+  privateEntries: number;
   daysWritten: number;
   currentStreak: number;
   longestStreak: number;
-  /** Words across unlocked entries only. */
+  /**
+   * Words across NON-private unlocked entries only. Private entries
+   * (even currently unlocked in memory) contribute entry/day counts
+   * — metadata already visible in the calendar — but their words are
+   * never read here. `wordsExcludedEntries` says how many entries
+   * that exclusion covered, so the UI can label the number honestly.
+   */
   totalWords: number;
+  wordsExcludedEntries: number;
   entriesThisWeek: number; // last 7 calendar days incl. today
+}
+
+/** Analytics word count: whitespace-separated tokens (journal-local). */
+function countEntryWords(bodyText: string | undefined): number {
+  if (!bodyText) return 0;
+  return bodyText.split(/\s+/).filter(Boolean).length;
+}
+
+/** True when analytics must not read this entry's plaintext at all. */
+export function isPrivateForAnalytics(entry: JournalEntry): boolean {
+  return entry.private === true || isLockedEntry(entry);
 }
 
 export function journalStats(
@@ -368,21 +489,125 @@ export function journalStats(
   const streaks = computeStreaks(entries, { today, timeZone: options.timeZone });
   const weekStart = addDays(today, -6);
   let totalWords = 0;
+  let wordsExcludedEntries = 0;
   let entriesThisWeek = 0;
   for (const entry of entries) {
-    if (!entry.locked && entry.bodyText) {
-      totalWords += entry.bodyText.split(/\s+/).filter(Boolean).length;
-    }
+    if (isPrivateForAnalytics(entry)) wordsExcludedEntries++;
+    else totalWords += countEntryWords(entry.bodyText);
     const key = dateKey(entry.createdAt, options.timeZone);
     if (key >= weekStart && key <= today) entriesThisWeek++;
   }
   return {
     totalEntries: entries.length,
-    lockedEntries: entries.filter((e) => e.locked).length,
+    lockedEntries: entries.filter((e) => isLockedEntry(e)).length,
+    privateEntries: entries.filter((e) => e.private === true).length,
     daysWritten: streaks.totalDays,
     currentStreak: streaks.current,
     longestStreak: streaks.longest,
     totalWords,
+    wordsExcludedEntries,
     entriesThisWeek,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// writing stats (words/day chart data)
+// ---------------------------------------------------------------------------
+
+export interface DayWritingStat {
+  dateKey: string;
+  /** Words in non-private entries that day; private words never read. */
+  words: number;
+  /** All entries that day (existence/date is visible metadata). */
+  entries: number;
+  /** Private/locked entries that day, counted but word-excluded. */
+  privateEntries: number;
+}
+
+export interface WritingStats {
+  /** Oldest -> today, exactly `rangeDays` entries, zero days included. */
+  days: DayWritingStat[];
+  rangeDays: number;
+  totalWords: number;
+  /** Days in range with at least one entry (private included). */
+  activeDays: number;
+  /** totalWords / days with counted words, 0 when none. Rounded. */
+  averageWordsPerWritingDay: number;
+  bestDay: { dateKey: string; words: number } | null;
+  /** Private/locked entries in range whose words were not read. */
+  privateEntriesExcluded: number;
+  /** Entries dated after today, excluded from the range entirely. */
+  futureEntriesExcluded: number;
+  /** Honest one-line label for the chart. */
+  label: string;
+}
+
+/**
+ * Words-per-day series for the last `days` calendar days ending
+ * today (default 14, clamped 1..366). Private guard: a private or
+ * locked entry contributes only its entry count (already visible in
+ * the calendar); its plaintext is never read, even if the caller
+ * passes bodyText for an unlocked private entry. The label states
+ * the exclusion whenever it happened.
+ */
+export function writingStats(
+  entries: readonly JournalEntry[],
+  options: { days?: number; today?: string; timeZone?: string } = {},
+): WritingStats {
+  const today = options.today ?? todayKey(options.timeZone);
+  const rawDays = options.days ?? 14;
+  const rangeDays = Number.isFinite(rawDays)
+    ? Math.min(366, Math.max(1, Math.trunc(rawDays)))
+    : 14;
+  const startKey = addDays(today, -(rangeDays - 1));
+  const byKey = new Map<string, DayWritingStat>();
+  const days: DayWritingStat[] = [];
+  for (let i = 0; i < rangeDays; i++) {
+    const day: DayWritingStat = {
+      dateKey: addDays(startKey, i),
+      words: 0,
+      entries: 0,
+      privateEntries: 0,
+    };
+    days.push(day);
+    byKey.set(day.dateKey, day);
+  }
+  let futureEntriesExcluded = 0;
+  for (const entry of entries) {
+    const key = dateKey(entry.createdAt, options.timeZone);
+    if (key > today) {
+      futureEntriesExcluded++;
+      continue;
+    }
+    const day = byKey.get(key);
+    if (!day) continue; // before the range
+    day.entries++;
+    if (isPrivateForAnalytics(entry)) day.privateEntries++;
+    else day.words += countEntryWords(entry.bodyText);
+  }
+  const totalWords = days.reduce((sum, d) => sum + d.words, 0);
+  const activeDays = days.filter((d) => d.entries > 0).length;
+  const wordDays = days.filter((d) => d.words > 0).length;
+  const best = days.reduce<DayWritingStat | null>(
+    (acc, d) => (d.words > 0 && (acc === null || d.words > acc.words) ? d : acc),
+    null,
+  );
+  const privateEntriesExcluded = days.reduce((sum, d) => sum + d.privateEntries, 0);
+  const label =
+    privateEntriesExcluded > 0
+      ? `Words count non-private entries only — ${privateEntriesExcluded} private ${
+          privateEntriesExcluded === 1 ? "entry" : "entries"
+        } in this range ${privateEntriesExcluded === 1 ? "is" : "are"} counted as written days, but their words are never read.`
+      : "Words count non-private entries; no private entries in this range.";
+  return {
+    days,
+    rangeDays,
+    totalWords,
+    activeDays,
+    averageWordsPerWritingDay: wordDays > 0 ? Math.round(totalWords / wordDays) : 0,
+    bestDay: best ? { dateKey: best.dateKey, words: best.words } : null,
+    privateEntriesExcluded,
+    futureEntriesExcluded,
+    label,
   };
 }

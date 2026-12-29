@@ -12,6 +12,8 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
@@ -46,8 +48,17 @@ import javax.net.ssl.SSLSocketFactory
  *    connection (Connection: close); no keep-alive pool to leak auth
  *    across hosts.
  *  - Whole-request deadline from timeoutMs (connect + redirects +
- *    body). Error messages are generic and never embed the URL, host,
- *    or headers — credentials travel in Authorization.
+ *    body), enforced by per-read socket timeouts plus a watchdog that
+ *    closes the socket at the deadline (Java sockets have no write
+ *    timeout, so a server that stops reading could otherwise pin the
+ *    worker thread forever). DNS resolution itself is not
+ *    interruptible; the platform resolver bounds it in practice.
+ *    Error messages are generic and never embed the URL, host, or
+ *    headers — credentials travel in Authorization.
+ *  - Interim 1xx responses (100 Continue, 103 Early Hints) are
+ *    consumed and the final response read; unsupported
+ *    Transfer-/Content-Encoding fails closed instead of returning
+ *    garbled bytes as a successful sync payload.
  *
  * This file has no Android imports on purpose: it is plain JVM
  * (java.net / javax.net.ssl) so it can be host-tested against a local
@@ -62,6 +73,7 @@ object HttpBridge {
     const val MAX_HEADER_BYTES = 64 * 1024
     const val MAX_RESPONSE_HEADERS = 200
     private const val MAX_CONNECT_TIMEOUT_MS = 20_000
+    private const val MAX_INTERIM_RESPONSES = 8
     private const val BUFFER_BYTES = 64 * 1024
 
     const val CODE_INVALID_ARGUMENT = "INVALID_ARGUMENT"
@@ -195,12 +207,21 @@ object HttpBridge {
             val nextHeaders = LinkedHashMap(headers)
             if (!sameHost(uri, next)) {
                 nextHeaders.keys.removeAll {
-                    it.equals("authorization", true) || it.equals("cookie", true)
+                    it.equals("authorization", true) ||
+                        it.equals("cookie", true) ||
+                        it.equals("cookie2", true)
                 }
             }
-            if (raw.status in REWRITE_STATUSES &&
-                method != "GET" && method != "HEAD"
-            ) {
+            // Fetch-spec rewrite: 303 turns any method but GET/HEAD
+            // into GET; 301/302 rewrite only POST (rewriting e.g. a
+            // WebDAV PROPFIND that a server 301s to a trailing-slash
+            // URL would silently turn the listing into a GET).
+            val rewrites = when (raw.status) {
+                303 -> method != "GET" && method != "HEAD"
+                301, 302 -> method == "POST"
+                else -> false
+            }
+            if (rewrites) {
                 method = "GET"
                 body = null
                 nextHeaders.keys.removeAll {
@@ -214,7 +235,6 @@ object HttpBridge {
     }
 
     private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
-    private val REWRITE_STATUSES = setOf(301, 302, 303)
 
     private fun effectivePort(uri: URI): Int =
         if (uri.port != -1) uri.port
@@ -267,25 +287,58 @@ object HttpBridge {
         val host = uri.host.removeSurrounding("[", "]")
         val port = effectivePort(uri)
         val useTls = uri.scheme.equals("https", true)
-        var socket: Socket? = null
+        val socketRef = AtomicReference<Socket?>(null)
+        val watchdog = startDeadlineWatchdog(socketRef, deadline)
         try {
-            socket = openSocket(host, port, useTls, deadline)
+            // Build (and validate) the request head before connecting,
+            // so a malformed method/header fails as INVALID_ARGUMENT
+            // without opening a connection to the server first.
+            val requestHead = buildRequestHead(uri, method, headers, body)
+            val socket = openSocket(host, port, useTls, deadline) {
+                socketRef.set(it)
+            }
             socket.soTimeout = remainingMs(deadline)
             val out = socket.getOutputStream()
-            out.write(buildRequestHead(uri, method, headers, body))
-            if (body != null && body.isNotEmpty()) out.write(body)
+            out.write(requestHead)
+            if (body != null && body.isNotEmpty()) {
+                // Chunked writes with deadline checks; the watchdog
+                // covers a single write blocked on a non-reading peer.
+                var offset = 0
+                while (offset < body.size) {
+                    if (System.currentTimeMillis() > deadline) {
+                        throw networkError()
+                    }
+                    val chunk = minOf(BUFFER_BYTES, body.size - offset)
+                    out.write(body, offset, chunk)
+                    offset += chunk
+                }
+            }
             out.flush()
 
             val input = BufferedInputStream(socket.getInputStream(), BUFFER_BYTES)
-            val reader = LineReader(input, deadline)
-            val statusLine = reader.readLine(MAX_HEADER_BYTES)
-                ?: throw networkError()
-            val status = parseStatusLine(statusLine)
-            val responseHeaders = readHeaders(reader)
-            val responseBody = readBody(
-                method, status, responseHeaders, input, reader, deadline,
-            )
-            return RawResponse(status, responseHeaders, responseBody)
+            val reader = LineReader(input, deadline, socket)
+            // Consume interim 1xx (100 Continue / 103 Early Hints from
+            // CDNs) and read the final response that follows on the
+            // same connection. 101 Switching Protocols is never
+            // expected here and fails closed.
+            var interimCount = 0
+            while (true) {
+                val statusLine = reader.readLine(MAX_HEADER_BYTES)
+                    ?: throw networkError()
+                val status = parseStatusLine(statusLine)
+                val responseHeaders = readHeaders(reader)
+                if (status in 100..199) {
+                    if (status == 101 || ++interimCount > MAX_INTERIM_RESPONSES) {
+                        throw networkError()
+                    }
+                    continue
+                }
+                val responseBody = readBody(
+                    method, status, responseHeaders, input, reader,
+                    deadline, socket,
+                )
+                return RawResponse(status, responseHeaders, responseBody)
+            }
         } catch (e: HttpBridgeException) {
             throw e
         } catch (e: IOException) {
@@ -293,12 +346,54 @@ object HttpBridge {
         } catch (e: RuntimeException) {
             throw networkError()
         } finally {
+            watchdog.cancel()
             try {
-                socket?.close()
+                socketRef.get()?.close()
             } catch (_: IOException) {
                 // Closing a failed socket must not mask the real result.
             }
         }
+    }
+
+    /**
+     * Closes the in-flight socket when the whole-request deadline
+     * passes, unblocking any read/write/handshake stuck on a peer
+     * that stopped cooperating. One short-lived daemon thread per
+     * request hop; cancelled (interrupted) on completion.
+     */
+    private class DeadlineWatchdog(private val thread: Thread) {
+        private val cancelled = AtomicBoolean(false)
+        fun cancel() {
+            cancelled.set(true)
+            thread.interrupt()
+        }
+        fun isCancelled(): Boolean = cancelled.get()
+    }
+
+    private fun startDeadlineWatchdog(
+        socketRef: AtomicReference<Socket?>,
+        deadline: Long,
+    ): DeadlineWatchdog {
+        lateinit var watchdog: DeadlineWatchdog
+        val thread = Thread({
+            try {
+                val waitMs = deadline - System.currentTimeMillis()
+                if (waitMs > 0) Thread.sleep(waitMs)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            if (!watchdog.isCancelled()) {
+                try {
+                    socketRef.get()?.close()
+                } catch (_: IOException) {
+                    // The request thread reports the failure itself.
+                }
+            }
+        }, "versopad-http-deadline")
+        thread.isDaemon = true
+        watchdog = DeadlineWatchdog(thread)
+        thread.start()
+        return watchdog
     }
 
     private fun openSocket(
@@ -306,16 +401,19 @@ object HttpBridge {
         port: Int,
         useTls: Boolean,
         deadline: Long,
+        onSocketCreated: (Socket) -> Unit,
     ): Socket {
         val connectTimeout = minOf(remainingMs(deadline), MAX_CONNECT_TIMEOUT_MS)
         val address = InetSocketAddress(host, port)
         if (!useTls) {
             val socket = Socket()
+            onSocketCreated(socket)
             socket.connect(address, connectTimeout)
             return socket
         }
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val socket = factory.createSocket() as SSLSocket
+        onSocketCreated(socket)
         val params: SSLParameters = socket.sslParameters
         // Hostname verification during the handshake, plus SNI for
         // IP-literal hosts skipped (SNI must be a DNS name).
@@ -361,6 +459,14 @@ object HttpBridge {
                 append(':').append(uri.port)
             }
         }
+        // Defense in depth (the plugin allowlists methods and header
+        // names/values too): nothing reaching the wire may contain
+        // CR/LF, or a crafted header could smuggle a second request.
+        if (method.isEmpty() || method.any { it <= ' ' || it.code == 0x7F }) {
+            throw HttpBridgeException(
+                CODE_INVALID_ARGUMENT, "method is invalid",
+            )
+        }
         val head = StringBuilder()
         head.append(method).append(' ').append(target).append(" HTTP/1.1\r\n")
         head.append("Host: ").append(hostHeader).append("\r\n")
@@ -375,6 +481,13 @@ object HttpBridge {
                 "user-agent" -> hasUserAgent = true
                 "accept-encoding" -> hasAcceptEncoding = true
             }
+            if (name.any { it <= ' ' || it == ':' || it.code == 0x7F } ||
+                value.any { it == '\r' || it == '\n' || it.code == 0 }
+            ) {
+                throw HttpBridgeException(
+                    CODE_INVALID_ARGUMENT, "header is invalid",
+                )
+            }
             head.append(name).append(": ").append(value).append("\r\n")
         }
         if (!hasUserAgent) head.append("User-Agent: VersoPad/1.0\r\n")
@@ -385,7 +498,10 @@ object HttpBridge {
             head.append("Content-Length: 0\r\n")
         }
         head.append("Connection: close\r\n\r\n")
-        return head.toString().toByteArray(Charsets.US_ASCII)
+        // UTF-8, not US-ASCII: header values can legitimately carry
+        // non-ASCII (e.g. a Dropbox-API-Arg JSON path); US-ASCII
+        // encoding would silently mangle those bytes to '?'.
+        return head.toString().toByteArray(Charsets.UTF_8)
     }
 
     private val BODY_METHODS = setOf("POST", "PUT", "PATCH")
@@ -436,22 +552,44 @@ object HttpBridge {
         input: BufferedInputStream,
         reader: LineReader,
         deadline: Long,
+        socket: Socket,
     ): ByteArray {
-        if (method == "HEAD" || status in 100..199 ||
-            status == 204 || status == 304
-        ) {
+        if (method == "HEAD" || status == 204 || status == 304) {
             return ByteArray(0)
         }
-        val transferEncoding = headers["transfer-encoding"]
+        // We advertise only gzip. A server answering with a transfer
+        // or content encoding we cannot decode must fail closed, not
+        // hand garbled bytes to sync as a successful payload.
+        val transferTokens = headers["transfer-encoding"]
             ?.lowercase(Locale.ROOT)
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        if (transferTokens != null &&
+            transferTokens.any { it != "chunked" && it != "identity" }
+        ) {
+            throw networkError()
+        }
+        val contentEncoding = headers["content-encoding"]
+            ?.trim()?.lowercase(Locale.ROOT)
+        if (contentEncoding != null &&
+            contentEncoding != "gzip" && contentEncoding != "identity"
+        ) {
+            throw networkError()
+        }
         val framed: InputStream = when {
-            transferEncoding != null &&
-                transferEncoding.split(',').map { it.trim() }
-                    .contains("chunked") ->
-                ChunkedInputStream(input, reader, deadline)
+            transferTokens?.contains("chunked") == true ->
+                ChunkedInputStream(input, reader, deadline, socket)
             headers["content-length"] != null -> {
-                val length = headers["content-length"]!!.trim().toLongOrNull()
-                    ?: throw networkError()
+                // Repeated Content-Length headers arrive joined with
+                // ", "; identical duplicates are legal, conflicting
+                // values are a smuggling signal and fail closed.
+                val lengths = headers["content-length"]!!
+                    .split(',').map { it.trim().toLongOrNull() }
+                if (lengths.any { it == null } ||
+                    lengths.distinct().size != 1
+                ) {
+                    throw networkError()
+                }
+                val length = lengths[0]!!
                 if (length < 0) throw networkError()
                 if (length > MAX_RESPONSE_BYTES &&
                     headers["content-encoding"] == null
@@ -466,9 +604,7 @@ object HttpBridge {
             else -> input // connection-close framing
         }
         val decoded: InputStream =
-            if (headers["content-encoding"]?.trim()
-                    .equals("gzip", ignoreCase = true)
-            ) {
+            if (contentEncoding == "gzip") {
                 try {
                     GZIPInputStream(framed)
                 } catch (e: IOException) {
@@ -481,7 +617,10 @@ object HttpBridge {
         val buffer = ByteArray(BUFFER_BYTES)
         var total = 0L
         while (true) {
-            if (System.currentTimeMillis() > deadline) throw networkError()
+            // Refresh the per-read timeout to the time actually left,
+            // so one blocking read cannot overshoot the deadline by
+            // up to a whole timeout window.
+            socket.soTimeout = remainingMs(deadline)
             val read = decoded.read(buffer)
             if (read < 0) break
             total += read
@@ -496,24 +635,29 @@ object HttpBridge {
         return out.toByteArray()
     }
 
-    /** Reads one CRLF/LF-terminated line as ASCII; null at clean EOF. */
+    /**
+     * Reads one CRLF/LF-terminated line; null at clean EOF. Decoded
+     * as ISO-8859-1, which maps bytes 1:1, so non-ASCII header bytes
+     * survive instead of becoming replacement characters.
+     */
     private class LineReader(
         private val input: InputStream,
         private val deadline: Long,
+        private val socket: Socket,
     ) {
         fun readLine(maxBytes: Int): String? {
             val out = ByteArrayOutputStream()
             var previous = -1
             while (true) {
-                if (System.currentTimeMillis() > deadline) throw networkError()
+                socket.soTimeout = remainingMs(deadline)
                 val byte = input.read()
                 if (byte < 0) {
                     return if (out.size() == 0 && previous == -1) null
-                    else String(out.toByteArray(), Charsets.US_ASCII)
+                    else String(out.toByteArray(), Charsets.ISO_8859_1)
                         .removeSuffix("\r")
                 }
                 if (byte == '\n'.code) {
-                    return String(out.toByteArray(), Charsets.US_ASCII)
+                    return String(out.toByteArray(), Charsets.ISO_8859_1)
                         .removeSuffix("\r")
                 }
                 out.write(byte)
@@ -549,6 +693,7 @@ object HttpBridge {
         private val input: InputStream,
         private val reader: LineReader,
         private val deadline: Long,
+        private val socket: Socket,
     ) : InputStream() {
         private var chunkRemaining = 0L
         private var finished = false
@@ -585,7 +730,7 @@ object HttpBridge {
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             if (length == 0) return 0
             if (chunkRemaining == 0L && !nextChunk()) return -1
-            if (System.currentTimeMillis() > deadline) throw networkError()
+            socket.soTimeout = remainingMs(deadline)
             val toRead = minOf(length.toLong(), chunkRemaining).toInt()
             val read = input.read(buffer, offset, toRead)
             if (read < 0) throw networkError() // truncated chunk

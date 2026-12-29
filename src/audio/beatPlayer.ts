@@ -24,6 +24,8 @@ export interface AudioElementLike {
   paused: boolean;
   loop: boolean;
   preservesPitch?: boolean;
+  /** MediaError-shaped; code 4 = format not supported. */
+  error?: { code: number } | null;
   play(): Promise<void>;
   pause(): void;
   load(): void;
@@ -36,6 +38,26 @@ export interface BeatPlayerOptions {
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onEnded?: () => void;
   onPlayStateChange?: (playing: boolean) => void;
+  /**
+   * The media element failed to load/decode the track (unsupported
+   * format, corrupt file). Message is human-readable; playback state
+   * has already been reported as stopped.
+   */
+  onError?: (error: Error) => void;
+}
+
+/** Human message for a MediaError code (1 aborted … 4 not supported). */
+export function mediaErrorMessage(code: number | undefined): string {
+  switch (code) {
+    case 2:
+      return "That beat file could not be read — it may be corrupt or incomplete.";
+    case 3:
+      return "That beat file could not be decoded — it may be corrupt.";
+    case 4:
+      return "That audio format is not supported on this device. Try an MP3, WAV, M4A or OGG file.";
+    default:
+      return "That beat file could not be played.";
+  }
 }
 
 function defaultElementFactory(): AudioElementLike {
@@ -60,9 +82,32 @@ export class BeatPlayer {
     this.emitTime();
   };
   private readonly handleEnded = (): void => {
+    // A loop whose end is the track end (the default A=0, B=duration
+    // section) fires `ended` before the 40 ms watcher can wrap it.
+    // Wrap and replay here instead of stopping.
+    if (this.element && this.isLoopEnabled && this.loopRange) {
+      this.element.currentTime = this.loopRange.start;
+      this.emitTime();
+      void this.element.play().catch(() => {
+        this.stopWatcher();
+        this.options.onPlayStateChange?.(false);
+        this.options.onEnded?.();
+      });
+      return;
+    }
     this.stopWatcher();
     this.options.onPlayStateChange?.(false);
     this.options.onEnded?.();
+  };
+  private readonly handleError = (): void => {
+    // Clearing src (clear/dispose/load) can surface an error event for
+    // the empty source; only report failures for a loaded track.
+    if (!this.objectUrl) return;
+    this.stopWatcher();
+    this.options.onPlayStateChange?.(false);
+    this.options.onError?.(
+      new Error(mediaErrorMessage(this.element?.error?.code)),
+    );
   };
   private readonly handlePlay = (): void => {
     this.startWatcher();
@@ -113,29 +158,60 @@ export class BeatPlayer {
   }
 
   /**
-   * Load a user-picked file/blob. Replaces any current track and resets
-   * position; the loop range is kept only if it fits the new duration
-   * once metadata arrives (callers may re-set it explicitly).
+   * Load a user-picked file/blob. Replaces any current track, resets
+   * position and clears the A-B loop (the old section points into a
+   * different song). Playback stops; call play() to start the new
+   * track. A failed load leaves the previous track untouched.
    */
   loadBlob(blob: Blob, name = ""): void {
-    const element = this.ensureElement();
-    this.revokeObjectUrl();
+    if (!blob || blob.size === 0) {
+      throw new Error("That beat file is empty.");
+    }
     if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
       throw new Error("Object URLs are not available in this environment.");
     }
-    this.objectUrl = URL.createObjectURL(blob);
+    const element = this.ensureElement();
+    // Create the new URL before revoking the old one, so a failure
+    // here cannot strand the element on a revoked source.
+    const nextUrl = URL.createObjectURL(blob);
+    const wasPlaying = !element.paused;
+    this.stopWatcher();
+    element.pause();
+    this.revokeObjectUrl();
+    this.objectUrl = nextUrl;
     this.name = name;
+    this.loopRange = null;
+    this.loopEnabled = false;
     element.src = this.objectUrl;
     element.loop = false; // A-B loop is ours; native loop is whole-track.
     element.playbackRate = this.rate;
     if ("preservesPitch" in element) element.preservesPitch = true;
     element.load();
+    if (wasPlaying) this.options.onPlayStateChange?.(false);
+    this.emitTime();
   }
 
   async play(): Promise<void> {
     const element = this.ensureElement();
     if (!this.objectUrl) throw new Error("No beat loaded yet.");
-    await element.play();
+    try {
+      await element.play();
+    } catch (error) {
+      // play() interrupted by pause()/load() rejects with AbortError;
+      // that is the user changing their mind, not a playback failure.
+      const name =
+        typeof error === "object" && error !== null
+          ? String((error as { name?: unknown }).name ?? "")
+          : "";
+      if (name === "AbortError") return;
+      if (name === "NotSupportedError") {
+        throw new Error(mediaErrorMessage(4));
+      }
+      throw error;
+    }
+    // The `play` event normally starts the watcher; if the element
+    // was already playing it may not fire again.
+    if (!element.paused) this.startWatcher();
   }
 
   pause(): void {
@@ -166,7 +242,8 @@ export class BeatPlayer {
   }
 
   setVolume(volume: number): void {
-    if (this.element) {
+    // element.volume = NaN throws in browsers; ignore non-finite input.
+    if (this.element && Number.isFinite(volume)) {
       this.element.volume = Math.min(1, Math.max(0, volume));
     }
   }
@@ -182,7 +259,9 @@ export class BeatPlayer {
     const range =
       duration > 0
         ? normalizeLoop(start, end, duration)
-        : Number.isFinite(start) && Number.isFinite(end) && end - start >= 0.05
+        : Number.isFinite(start) &&
+            Number.isFinite(end) &&
+            end - Math.max(0, start) >= 0.05
           ? { start: Math.max(0, start), end }
           : null;
     this.loopRange = range;
@@ -228,11 +307,16 @@ export class BeatPlayer {
       this.element.removeEventListener("ended", this.handleEnded);
       this.element.removeEventListener("play", this.handlePlay);
       this.element.removeEventListener("pause", this.handlePause);
+      this.element.removeEventListener("error", this.handleError);
       this.element.src = "";
+      this.element.load();
       this.element = null;
     }
     this.revokeObjectUrl();
     this.name = "";
+    this.loopRange = null;
+    this.loopEnabled = false;
+    this.options.onPlayStateChange?.(false);
   }
 
   private ensureElement(): AudioElementLike {
@@ -242,6 +326,7 @@ export class BeatPlayer {
       this.element.addEventListener("ended", this.handleEnded);
       this.element.addEventListener("play", this.handlePlay);
       this.element.addEventListener("pause", this.handlePause);
+      this.element.addEventListener("error", this.handleError);
     }
     return this.element;
   }

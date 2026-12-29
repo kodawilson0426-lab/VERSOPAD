@@ -233,15 +233,25 @@ export function repairSectionIdsTransaction(
 
 /* ---------- Find / replace ---------- */
 
-interface CharCell {
-  /** Document position of this character. */
+/**
+ * One inline run of a block: a text node (or a hard_break, length 1,
+ * text "\n"). Find/replace maps match offsets to document positions
+ * through runs instead of a per-character cell array — on a 100k-word
+ * document the cell array was ~700k objects and dominated the search
+ * (lane G3: miss 95-130ms before, see docs/lanes/G3-canvas.md).
+ */
+interface InlineRun {
+  /** Character offset of this run in the block text. */
+  start: number;
+  /** Document position of this run's first character. */
   pos: number;
+  length: number;
   marks: readonly Mark[];
 }
 
 interface BlockText {
   text: string;
-  cells: CharCell[];
+  runs: InlineRun[];
 }
 
 /** Per-textblock plain text; hard_break is "\n" (a match barrier). */
@@ -249,24 +259,45 @@ function blockTexts(doc: ProseMirrorNode): BlockText[] {
   const blocks: BlockText[] = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    let text = "";
-    const cells: CharCell[] = [];
+    const parts: string[] = [];
+    const runs: InlineRun[] = [];
+    let length = 0;
     node.forEach((child, offset) => {
       const childPos = pos + 1 + offset;
       if (child.isText && child.text) {
-        for (let i = 0; i < child.text.length; i++) {
-          text += child.text[i];
-          cells.push({ pos: childPos + i, marks: child.marks });
-        }
+        parts.push(child.text);
+        runs.push({
+          start: length,
+          pos: childPos,
+          length: child.text.length,
+          marks: child.marks,
+        });
+        length += child.text.length;
       } else if (child.type === versoSchema.nodes.hard_break) {
-        text += "\n";
-        cells.push({ pos: childPos, marks: [] });
+        parts.push("\n");
+        runs.push({ start: length, pos: childPos, length: 1, marks: [] });
+        length += 1;
       }
     });
-    blocks.push({ text, cells });
+    blocks.push({ text: parts.length === 1 ? parts[0] : parts.join(""), runs });
     return false;
   });
   return blocks;
+}
+
+/** Document position + marks for a block-text character offset. */
+function runAt(block: BlockText, offset: number): InlineRun {
+  // Matches arrive in document order and blocks are small; a linear
+  // scan from the end (matches cluster late in long blocks rarely)
+  // would be wrong-headed — binary search the run starts.
+  let low = 0;
+  let high = block.runs.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (block.runs[mid].start <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return block.runs[low];
 }
 
 function escapeRegExp(value: string): string {
@@ -308,7 +339,16 @@ export function findReplaceTransaction(
   all: boolean,
 ): FindReplaceResult {
   if (!query || query.includes("\n")) return { transaction: null, count: 0 };
-  const pattern = new RegExp(escapeRegExp(query), "gi");
+  // Literal case-insensitive search. indexOf on the lowercased block
+  // is far cheaper than a regex exec per block on large documents;
+  // the regex path remains for inputs whose lowercase form changes
+  // length (offset-shifting folds like İ), where indexOf offsets
+  // would no longer map back to the original text.
+  const queryLower = query.toLowerCase();
+  const pattern =
+    queryLower.length === query.length
+      ? null
+      : new RegExp(escapeRegExp(query), "gi");
 
   interface Match {
     from: number;
@@ -317,20 +357,42 @@ export function findReplaceTransaction(
   }
   const matches: Match[] = [];
   for (const block of blockTexts(state.doc)) {
-    pattern.lastIndex = 0;
-    let found: RegExpExecArray | null;
-    while ((found = pattern.exec(block.text)) !== null) {
-      const start = found.index;
-      const end = start + found[0].length;
-      if (end > start) {
-        matches.push({
-          from: block.cells[start].pos,
-          to: block.cells[end - 1].pos + 1,
-          marks: block.cells[start].marks,
-        });
-        if (!all) break;
+    const starts: number[] = [];
+    let foldShifted = false;
+    if (pattern === null) {
+      const haystack = block.text.toLowerCase();
+      foldShifted = haystack.length !== block.text.length;
+      if (!foldShifted) {
+        let index = haystack.indexOf(queryLower);
+        while (index !== -1) {
+          starts.push(index);
+          if (!all) break;
+          index = haystack.indexOf(queryLower, index + queryLower.length);
+        }
       }
-      if (found[0].length === 0) pattern.lastIndex++;
+    }
+    if (pattern !== null || foldShifted) {
+      const fallback = pattern ?? new RegExp(escapeRegExp(query), "gi");
+      fallback.lastIndex = 0;
+      let found: RegExpExecArray | null;
+      while ((found = fallback.exec(block.text)) !== null) {
+        if (found[0].length > 0) {
+          starts.push(found.index);
+          if (!all) break;
+        } else {
+          fallback.lastIndex++;
+        }
+      }
+    }
+    for (const start of starts) {
+      const end = start + query.length;
+      const firstRun = runAt(block, start);
+      const lastRun = runAt(block, end - 1);
+      matches.push({
+        from: firstRun.pos + (start - firstRun.start),
+        to: lastRun.pos + (end - 1 - lastRun.start) + 1,
+        marks: firstRun.marks,
+      });
     }
     if (!all && matches.length > 0) break;
   }

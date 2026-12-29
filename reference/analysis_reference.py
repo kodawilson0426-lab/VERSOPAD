@@ -202,10 +202,15 @@ def analyze_text(text: str) -> dict:
 #   - rhymeSearch candidates = dictionary words union override words,
 #     minus the query word itself; filters are inclusive; length filters
 #     use the normalized word's character count; limit <= 0 -> no results;
-#     sort score desc, syllable closeness to the query's first
-#     pronunciation, then alphabetical. Query whitespace is not trimmed
-#     by the engine (callers trim). Unknown query (no valid override,
-#     not in dictionary) -> empty results.
+#     sort kind rank desc (multisyllabic > perfect > slant > assonance;
+#     subsumes score desc and splits the perfect/multisyllabic 1.0 tie),
+#     then shared-tail strength desc (lane J1: tail phonemes shared with
+#     the query, longer of the run from the tail start and the run from
+#     the word end, max over pronunciation pairs achieving the best
+#     kind), then syllable closeness to the query's first pronunciation,
+#     then alphabetical. Query whitespace is not trimmed by the engine
+#     (callers trim). Unknown query (no valid override, not in
+#     dictionary) -> empty results.
 # ---------------------------------------------------------------------------
 
 ARPABET_VOWELS = frozenset(
@@ -378,17 +383,51 @@ def rhyme_kind_between(pron_a, pron_b) -> str:
     return "assonance"
 
 
-def _best_kind(prons_a, prons_b, strictness) -> str:
-    """Best strictness-allowed kind across pronunciation pairs, else none."""
-    best = "none"
+def shared_tail_phonemes(pron_a, pron_b) -> int:
+    """Shared-tail strength (lane J1): tail phonemes shared by a pair,
+    counted as the longer of the run from the tail start and the run
+    from the word end (base phonemes, stress ignored). Mirrors
+    sharedTailPhonemes in src/wordlab/phonetics.ts and the C++ core.
+    Raw count, uncapped."""
+    tail_a, _ = _rhyme_tail(pron_a)
+    tail_b, _ = _rhyme_tail(pron_b)
+    limit = min(len(tail_a), len(tail_b))
+    from_start = 0
+    while from_start < limit and tail_a[from_start] == tail_b[from_start]:
+        from_start += 1
+    from_end = 0
+    while (from_end < limit
+           and tail_a[len(tail_a) - 1 - from_end]
+           == tail_b[len(tail_b) - 1 - from_end]):
+        from_end += 1
+    return max(from_start, from_end)
+
+
+def _best_match(prons_a, prons_b, strictness):
+    """(kind, shared_tail): best strictness-allowed kind across
+    pronunciation pairs, and among pairs achieving that kind the
+    largest shared-tail strength. Kind dominates strength; a none
+    match reports strength 0."""
+    best_kind = "none"
+    best_shared = 0
     for pron_a in prons_a:
         for pron_b in prons_b:
             kind = rhyme_kind_between(pron_a, pron_b)
-            if _kind_allowed(kind, strictness) and (
-                RHYME_KIND_RANK[kind] > RHYME_KIND_RANK[best]
-            ):
-                best = kind
-    return best
+            if not _kind_allowed(kind, strictness):
+                continue
+            if RHYME_KIND_RANK[kind] < RHYME_KIND_RANK[best_kind]:
+                continue
+            shared = shared_tail_phonemes(pron_a, pron_b)
+            if (RHYME_KIND_RANK[kind] > RHYME_KIND_RANK[best_kind]
+                    or shared > best_shared):
+                best_kind = kind
+                best_shared = shared
+    return best_kind, best_shared
+
+
+def _best_kind(prons_a, prons_b, strictness) -> str:
+    """Best strictness-allowed kind across pronunciation pairs, else none."""
+    return _best_match(prons_a, prons_b, strictness)[0]
 
 
 def analyze_text_v2(text, dictionary=None, strictness=DEFAULT_STRICTNESS,
@@ -530,7 +569,7 @@ def rhyme_search(word, dictionary=None, strictness=DEFAULT_STRICTNESS,
             continue
         if max_length is not None and len(candidate) > max_length:
             continue
-        kind = _best_kind(query_prons, prons, strictness)
+        kind, shared_tail = _best_match(query_prons, prons, strictness)
         if kind == "none":
             continue
         results.append(
@@ -540,12 +579,17 @@ def rhyme_search(word, dictionary=None, strictness=DEFAULT_STRICTNESS,
                 "stress": pronunciation_stress(prons[0]),
                 "score": RHYME_KIND_SCORE[kind],
                 "kind": kind,
+                # Ordering only (lane J1); stripped before return so
+                # the contract result shape is unchanged.
+                "_shared_tail": shared_tail,
             }
         )
     results.sort(
-        key=lambda r: (-r["score"], abs(r["syllables"] - query_syllables),
-                       r["word"])
+        key=lambda r: (-RHYME_KIND_RANK[r["kind"]], -r["_shared_tail"],
+                       abs(r["syllables"] - query_syllables), r["word"])
     )
+    for result in results:
+        del result["_shared_tail"]
     return {"results": results[: int(limit)],
             "dictionaryLoaded": dictionary_loaded}
 
@@ -741,6 +785,29 @@ VECTOR_V2_CASES = [
      "input": {"word": "cat", "dictionary": False}},
     {"name": "search-query-normalized", "kind": "rhymeSearch",
      "input": {"word": "CAT"}},
+    # --- rhymeSearch ordering (lane J1: kind rank, shared tail) ---
+    # zattat (AE1 T AH0 T) is slant vs cat sharing AE T (2 tail
+    # phonemes); cast/last are slant sharing 1. Stronger tail first
+    # within the kind, despite zattat's extra syllable and spelling.
+    {"name": "search-slant-shared-tail-strength", "kind": "rhymeSearch",
+     "input": {"word": "cat",
+               "overrides": {"zattat": "Z AE1 T AH0 T"}}},
+    # zatta (AE1 T AH0) is assonance vs cat sharing AE T (2); the
+    # dictionary assonances share only AE (1). Slant cast/last still
+    # rank above every assonance: kind dominates tail strength.
+    {"name": "search-assonance-shared-tail-strength", "kind": "rhymeSearch",
+     "input": {"word": "cat", "strictness": 0.4,
+               "overrides": {"zatta": "Z AE1 T AH0"}}},
+    # present has two pronunciations: EH1 Z AH0 N T tail (noun) and
+    # EH1 N T tail (verb). zpresent matches the first tail exactly
+    # (multisyllabic), asent the second (perfect). Both score 1;
+    # multisyllabic ranks first even though asent is alphabetically
+    # first and closer in syllables to the query's first
+    # pronunciation.
+    {"name": "search-multisyllabic-before-perfect", "kind": "rhymeSearch",
+     "input": {"word": "present",
+               "overrides": {"asent": "AH0 S EH1 N T",
+                             "zpresent": "AH0 K EH1 Z AH0 N T"}}},
 ]
 
 

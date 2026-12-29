@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type {
   PronunciationOverrides,
   RhymeCandidate,
@@ -30,6 +31,7 @@ import {
   setOverrideM1,
 } from "./m1Bridge";
 import { errorMessage, pluralize } from "./format";
+import { useDialogFocusTrap } from "../creative/panelUi";
 import { AlertIcon, CheckIcon, CloseIcon, CopyIcon, StarIcon } from "../icons";
 import {
   WORD_LAB_MODES,
@@ -39,8 +41,12 @@ import {
   lexiconWords,
   loadWordNetLexicon,
   lookupThesaurusMode,
+  mergePronunciationOverrides,
+  rankRhymeCandidates,
   searchByPattern,
   searchSavedWords,
+  slangEntry,
+  slangOnsetOverrides,
   thesaurusSummary,
 } from "../wordlab";
 import type { LexiconIndex, WordLabMode } from "../wordlab";
@@ -60,6 +66,9 @@ const MODE_LABELS: Record<WordLabSheetMode, string> = {
 
 /** Related-word lists run past the lexicon default of 50 (WIRING §6). */
 const THESAURUS_LIMIT = 120;
+
+/** Phonetic onsets for built-in slang seed words (alliteration mode). */
+const SLANG_ONSETS = slangOnsetOverrides();
 
 interface WordLabProps {
   open: boolean;
@@ -192,6 +201,18 @@ export function WordLab({
   const searchSeqRef = useRef(0);
   const wasOpenRef = useRef(false);
   const queryInputRef = useRef<HTMLInputElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // J2: modal sheet — Tab cycles inside, Escape closes exactly this
+  // layer, focus restores to the invoker. Initial focus is the close
+  // button (Settings/Help pattern), not the query input, so opening
+  // the sheet does not pop the keyboard unasked.
+  useDialogFocusTrap({
+    active: open,
+    containerRef: sheetRef,
+    onEscape: onClose,
+    initialFocusRef: closeRef,
+  });
 
   const parseOptionalInt = (value: string): number | undefined => {
     const trimmed = value.trim();
@@ -234,10 +255,14 @@ export function WordLab({
           maxSyllables: maxSyl,
           minLength: minLen,
           maxLength: maxLen,
-          overrides,
+          // Built-in slang seed under the writer's own overrides, so
+          // words CMUdict lacks (finna, bruh, flexin...) are known
+          // queries and can also appear as rhyme candidates. A user
+          // override for the same word always wins.
+          overrides: mergePronunciationOverrides(overrides),
         });
         if (seq !== searchSeqRef.current) return;
-        setResults(outcome.results);
+        setResults(rankRhymeCandidates(outcome.results));
         setDictionaryLoaded(outcome.dictionaryLoaded);
         setSearchedWord(clean);
         setSearchState("done");
@@ -310,7 +335,10 @@ export function WordLab({
     }
     if (mode === "alliteration") {
       const words = lexiconWordList ?? [...savedWords, ...harvestedWords];
-      return findAlliterations(q, words, { limit: THESAURUS_LIMIT }).map(
+      return findAlliterations(q, words, {
+        limit: THESAURUS_LIMIT,
+        onsetOverrides: SLANG_ONSETS,
+      }).map(
         (result) => ({
           word: result.word,
           meta: result.score >= 1 ? `onset ${result.onset}` : "same first letter",
@@ -345,7 +373,9 @@ export function WordLab({
       setQuery(seed);
       setSubmittedQuery(seed);
       setOverrideWord(seed);
-      setOverridePhonemes(seed ? (overrides[seed] ?? "") : "");
+      setOverridePhonemes(
+        seed ? (overrides[seed] ?? slangEntry(seed)?.phonemes ?? "") : "",
+      );
       setOverrideError(null);
       setOverrideNotice(null);
       setCopyError(null);
@@ -380,16 +410,6 @@ export function WordLab({
     const timer = window.setTimeout(() => void runSearch(searchedWord), 350);
     return () => window.clearTimeout(timer);
   }, [open, runSearch, searchedWord, strictness]);
-
-  // Escape closes the sheet.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, open]);
 
   if (!open) return null;
 
@@ -464,8 +484,13 @@ export function WordLab({
     try {
       const next = await deleteOverrideM1(word);
       onOverridesChange(next);
-      setOverridePhonemes("");
-      setOverrideNotice(`Pronunciation override removed for “${word}”.`);
+      const seed = slangEntry(word);
+      setOverridePhonemes(seed?.phonemes ?? "");
+      setOverrideNotice(
+        seed
+          ? `Your pronunciation for “${word}” was removed; the built-in slang one applies again.`
+          : `Pronunciation override removed for “${word}”.`,
+      );
     } catch (error) {
       setOverrideError(errorMessage(error));
     } finally {
@@ -474,10 +499,12 @@ export function WordLab({
   };
 
   const existingOverride = overrides[overrideWord.trim().toLowerCase()];
+  const seedEntry = slangEntry(overrideWord.trim().toLowerCase());
 
   return (
     <div className="vp-sheet-backdrop" onClick={onClose}>
       <section
+        ref={sheetRef}
         className="vp-sheet"
         role="dialog"
         aria-modal="true"
@@ -489,6 +516,7 @@ export function WordLab({
           <h2 className="vp-sheet__title">Word Lab</h2>
           <span className="vp-sheet__subtitle">Rhymes, thesaurus, and word play</span>
           <button
+            ref={closeRef}
             type="button"
             className="vp-icon-btn"
             onClick={onClose}
@@ -511,8 +539,9 @@ export function WordLab({
                 role="tab"
                 aria-selected={mode === entry}
                 onClick={() => switchMode(entry)}
+                className="vp-pressable"
                 style={{
-                  minHeight: 38,
+                  minHeight: 44,
                   padding: "0 14px",
                   borderRadius: 999,
                   border: `1px solid ${mode === entry ? "var(--vp-color-accent, #e8b34b)" : "var(--vp-color-border, #2b2e38)"}`,
@@ -681,7 +710,7 @@ export function WordLab({
             {searchState === "done" && results.length === 0 && dictionaryLoaded !== false && (
               <p className="vp-wordlab__status">
                 No rhymes found for “{searchedWord}” at this strictness. If
-                it’s a name or slang the dictionary doesn’t know, teach it
+                it’s a name or slang beyond the built-in set, teach it
                 below with a pronunciation override.
               </p>
             )}
@@ -694,10 +723,11 @@ export function WordLab({
                   to save it.
                 </p>
                 <ul className="vp-wordlab__results">
-                  {results.map((result) => {
+                  {results.map((result, resultIndex) => {
                     const isSaved = savedSet.has(result.word.toLowerCase());
                     return (
-                      <li key={result.word} className="vp-wordlab__result">
+                      <li key={result.word} className="vp-wordlab__result vp-anim-card-in"
+                          style={{ "--vp-i": resultIndex } as CSSProperties}>
                         <button
                           type="button"
                           className="vp-wordlab__result-main"
@@ -826,10 +856,11 @@ export function WordLab({
                     star to save it.
                   </p>
                   <ul className="vp-wordlab__results">
-                    {modeResults.map((result) => {
+                    {modeResults.map((result, resultIndex) => {
                       const isSaved = savedSet.has(result.word.toLowerCase());
                       return (
-                        <li key={result.word} className="vp-wordlab__result">
+                        <li key={result.word} className="vp-wordlab__result vp-anim-card-in"
+                          style={{ "--vp-i": resultIndex } as CSSProperties}>
                           <button
                             type="button"
                             className="vp-wordlab__result-main"
@@ -879,7 +910,7 @@ export function WordLab({
             </div>
           )}
 
-          <section className="vp-wordlab__section" aria-label="Saved words">
+          <section className="vp-wordlab__section vp-anim-panel-in" aria-label="Saved words">
             <h3 className="vp-wordlab__heading">Saved words</h3>
             {savedError && (
               <p className="vp-wordlab__error" role="alert">
@@ -894,8 +925,9 @@ export function WordLab({
               </p>
             ) : (
               <ul className="vp-wordlab__saved">
-                {savedWords.map((word) => (
-                  <li key={word} className="vp-wordlab__saved-chip">
+                {savedWords.map((word, wordIndex) => (
+                  <li key={word} className="vp-wordlab__saved-chip vp-anim-pop-in"
+                  style={{ "--vp-i": wordIndex } as CSSProperties}>
                     <button
                       type="button"
                       className="vp-wordlab__saved-word"
@@ -923,14 +955,16 @@ export function WordLab({
           </section>
 
           <section
-            className="vp-wordlab__section"
+            className="vp-wordlab__section vp-anim-panel-in"
             aria-label="Pronunciation override"
           >
             <h3 className="vp-wordlab__heading">Teach a pronunciation</h3>
             <p className="vp-wordlab__status">
-              For names and slang the dictionary misses. ARPABET phonemes
-              with stress digits on vowels, e.g.{" "}
-              <code>K AE1 T</code> for “cat”.
+              For names and slang the dictionary misses. Common slang
+              (finna, bruh, flexin…) is built in; teach anything else
+              here. ARPABET phonemes with stress digits on vowels, e.g.{" "}
+              <code>K AE1 T</code> for “cat”. Your pronunciation always
+              wins over the built-in one.
             </p>
             <div className="vp-wordlab__override-fields">
               <label className="vp-field">
@@ -940,8 +974,9 @@ export function WordLab({
                   value={overrideWord}
                   onChange={(event) => {
                     setOverrideWord(event.target.value);
+                    const key = event.target.value.trim().toLowerCase();
                     const existing =
-                      overrides[event.target.value.trim().toLowerCase()];
+                      overrides[key] ?? slangEntry(key)?.phonemes;
                     if (existing) setOverridePhonemes(existing);
                   }}
                   placeholder="e.g. koda"
@@ -963,7 +998,16 @@ export function WordLab({
             </div>
             {existingOverride && (
               <p className="vp-wordlab__status">
-                Current override: <code>{existingOverride}</code>
+                Your pronunciation: <code>{existingOverride}</code>
+                {seedEntry
+                  ? ` (built-in slang: ${seedEntry.phonemes} — ${seedEntry.gloss}; deleting yours returns to it)`
+                  : ""}
+              </p>
+            )}
+            {!existingOverride && seedEntry && (
+              <p className="vp-wordlab__status">
+                Built-in slang pronunciation: <code>{seedEntry.phonemes}</code>{" "}
+                — {seedEntry.gloss}. Edit and save to make it yours.
               </p>
             )}
             {overrideError && (

@@ -80,13 +80,20 @@ export function lineDurationSeconds(options: LineFollowOptions): number {
   return secondsPerBar(clampBpm(options.bpm), ts) * clampBarsPerLine(options.barsPerLine);
 }
 
+function startOffset(options: LineFollowOptions): number {
+  const offset = options.startOffsetSeconds;
+  return typeof offset === "number" && Number.isFinite(offset)
+    ? Math.max(0, offset)
+    : 0;
+}
+
 /** Elapsed time at which `lineIndex` starts (includes start offset). */
 export function lineStartSeconds(
   lineIndex: number,
   options: LineFollowOptions,
 ): number {
-  const offset = Math.max(0, options.startOffsetSeconds ?? 0);
-  return offset + Math.max(0, Math.floor(lineIndex)) * lineDurationSeconds(options);
+  const index = Number.isFinite(lineIndex) ? Math.max(0, Math.floor(lineIndex)) : 0;
+  return startOffset(options) + index * lineDurationSeconds(options);
 }
 
 function positionFromBeats(
@@ -142,7 +149,7 @@ export function currentLineAt(
   elapsedSeconds: number,
   options: LineFollowOptions,
 ): LinePosition {
-  const offset = Math.max(0, options.startOffsetSeconds ?? 0);
+  const offset = startOffset(options);
   if (!Number.isFinite(elapsedSeconds)) {
     return positionFromBeats(Number.NaN, options);
   }

@@ -24,7 +24,7 @@
  * Styling: inline styles over design tokens, same as BoardView. No assets.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { docTypeDefaults } from "../board/board";
 import { normalizeFolder } from "../board/binder";
@@ -35,6 +35,7 @@ import {
   parseTagInput, toggleTagSelection,
 } from "../board/panels";
 import type { BinderViewState } from "../board/panels";
+import { useDialogFocusTrap } from "../creative/panelUi";
 
 export interface BinderPanelProps {
   documents: readonly BinderDocument[];
@@ -47,6 +48,9 @@ export interface BinderPanelProps {
   initialFilter?: BinderViewState;
   readOnly?: boolean;
   now?: number;
+  /** Sheet-host contract (J2): supply only when hosted in a modal
+   *  sheet; enables the focus trap + Escape-to-close. Omit inline. */
+  onRequestClose?: () => void;
 }
 
 const c = {
@@ -67,22 +71,22 @@ const styles: Record<string, CSSProperties> = {
   muted: { color: c.muted, fontSize: "0.8rem" },
   searchRow: { display: "flex", gap: 6 },
   input: {
-    flex: 1, minHeight: 40, borderRadius: 10, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "8px 12px", fontSize: "0.92rem",
+    flex: 1, minHeight: 44, borderRadius: 10, border: `1px solid ${c.border}`,
+    background: c.surface, color: c.text, padding: "8px 12px", fontSize: "1rem",
     minWidth: 0,
   },
   smallInput: {
-    minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "0.88rem",
+    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem",
     flex: 1, minWidth: 0,
   },
   select: {
-    minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "6px 8px", fontSize: "0.85rem",
+    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, padding: "6px 8px", fontSize: "1rem", maxWidth: "100%",
   },
   chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
   chip: {
-    minHeight: 34, borderRadius: 999, border: `1px solid ${c.border}`,
+    minHeight: 44, borderRadius: 999, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, padding: "4px 12px",
     fontSize: "0.82rem", cursor: "pointer",
   },
@@ -93,14 +97,14 @@ const styles: Record<string, CSSProperties> = {
   },
   treeRow: { display: "flex", alignItems: "center", gap: 4 },
   treeBtn: {
-    flex: 1, textAlign: "left", minHeight: 38, borderRadius: 8,
+    flex: 1, textAlign: "left", minHeight: 44, borderRadius: 8,
     border: "1px solid transparent", background: "transparent", color: c.text,
     padding: "6px 10px", fontSize: "0.9rem", cursor: "pointer",
     display: "flex", justifyContent: "space-between", gap: 8, minWidth: 0,
   },
   treeBtnActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
   iconBtn: {
-    minWidth: 38, minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
+    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
     background: c.raised, color: c.muted, fontSize: "0.85rem", cursor: "pointer",
     flexShrink: 0,
   },
@@ -110,7 +114,7 @@ const styles: Record<string, CSSProperties> = {
   },
   row: {
     background: c.surface, border: `1px solid ${c.border}`,
-    borderRadius: "var(--vp-radius-md, 12px)", padding: "10px 12px",
+    borderRadius: "var(--vp-radius-md, 12px)", padding: "10px 12px 10px 16px",
     display: "flex", flexDirection: "column", gap: 5, marginBottom: 8,
   },
   rowHead: { display: "flex", alignItems: "baseline", gap: 7, minWidth: 0 },
@@ -131,10 +135,10 @@ const styles: Record<string, CSSProperties> = {
   },
   meta: { fontSize: "0.78rem", color: c.muted, display: "flex", gap: 8, flexWrap: "wrap" },
   goalTrack: { height: 5, borderRadius: 999, background: c.raised, overflow: "hidden" },
-  goalFill: { height: "100%", background: c.accent, borderRadius: 999 },
+  goalFill: { height: "100%", width: "100%", background: c.accent, borderRadius: 999 },
   actionRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
   actionBtn: {
-    minHeight: 36, borderRadius: 8, border: `1px solid ${c.border}`,
+    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, padding: "4px 12px",
     fontSize: "0.82rem", cursor: "pointer",
   },
@@ -149,8 +153,26 @@ type RowAction = { id: string; kind: "move" | "tags"; groupKey: string } | null;
 export function BinderPanel(props: BinderPanelProps) {
   const {
     documents, selectedId, onOpen, onMoveToFolder, onRenameFolder,
-    onRenameTag, onSetTags, readOnly,
+    onRenameTag, onSetTags, readOnly, onRequestClose,
   } = props;
+  // J2 sheet-host focus trap: this panel is not itself a modal (it
+  // renders inside a host sheet or inline in a page), so the trap is
+  // opt-in via onRequestClose. When the host supplies it, Tab cycles
+  // inside the enclosing aria-modal sheet (header/tabs included) or
+  // this root, Escape requests close of exactly that layer, and focus
+  // restores to the invoker. Without it: no trap, no behavior change
+  // (trapping an inline panel would strand keyboard users).
+  const sheetTrapRef = useRef<HTMLElement | null>(null);
+  useDialogFocusTrap({
+    active: onRequestClose !== undefined,
+    containerRef: sheetTrapRef,
+    onEscape: () => onRequestClose?.(),
+  });
+  const trapRootRef = (el: HTMLElement | null) => {
+    sheetTrapRef.current =
+      el?.closest<HTMLElement>('[aria-modal="true"]') ?? el;
+  };
+
   const now = props.now ?? Date.now();
   const initial = props.initialFilter ?? {};
 
@@ -238,11 +260,11 @@ export function BinderPanel(props: BinderPanelProps) {
   };
 
   if (view.totalCount === 0) {
-    return <div style={styles.empty}>No documents yet — create one to start the binder.</div>;
+    return <div ref={trapRootRef} className="vp-anim-panel-in" style={styles.empty}>No documents yet — create one to start the binder.</div>;
   }
 
   return (
-    <div style={styles.root}>
+    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in" style={styles.root}>
       <div style={styles.header}>
         <span style={styles.title}>Binder</span>
         <span style={styles.muted}>
@@ -304,7 +326,7 @@ export function BinderPanel(props: BinderPanelProps) {
                 onClick={() => toggleCollapsed(node.path)}>
                 {collapsed.has(node.path) ? "›" : "⌄"}
               </button>
-            ) : <span style={{ width: 38, flexShrink: 0 }} aria-hidden />}
+            ) : <span style={{ width: 44, flexShrink: 0 }} aria-hidden />}
             {renamingFolder?.path === node.path ? (
               <>
                 <input style={styles.smallInput} value={renamingFolder.draft}
@@ -336,7 +358,7 @@ export function BinderPanel(props: BinderPanelProps) {
           </div>
         ))}
         <div style={styles.treeRow}>
-          <span style={{ width: 38, flexShrink: 0 }} aria-hidden />
+          <span style={{ width: 44, flexShrink: 0 }} aria-hidden />
           <button type="button" aria-pressed={folder === null}
             style={{ ...styles.treeBtn, ...(folder === null ? styles.treeBtnActive : {}) }}
             onClick={() => setFolder(folder === null ? undefined : null)}>
@@ -357,7 +379,7 @@ export function BinderPanel(props: BinderPanelProps) {
                   {`#${name} · ${count}`}
                 </button>
                 {canEdit && onRenameTag && renamingTag?.tag !== name && (
-                  <button type="button" style={{ ...styles.iconBtn, minWidth: 32, minHeight: 32 }}
+                  <button type="button" className="vp-pressable" style={{ ...styles.iconBtn, minWidth: 44, minHeight: 44 }}
                     aria-label={`Rename tag ${name}`}
                     onClick={() => { setRenamingTag({ tag: name, draft: name }); setActionError(null); }}>
                     ✎
@@ -418,22 +440,24 @@ export function BinderPanel(props: BinderPanelProps) {
             Clear filters
           </button>
         </div>
-      ) : view.groups.map((group) => (
+      ) : view.groups.map((group, groupIndex) => (
         <div key={group.key}>
           {groupBy !== "none" && (
             <div style={styles.groupLabel}>{`${group.label} · ${group.documents.length}`}</div>
           )}
-          {group.documents.map((doc) => {
+          {group.documents.map((doc, docIndex) => {
             const defaults = docTypeDefaults(doc.docType);
             const progress = goalProgress(doc.wordCount, doc.goalWords);
             const action = rowAction?.id === doc.id && rowAction.groupKey === group.key
               ? rowAction.kind : null;
             return (
-              <article key={`${group.key}:${doc.id}`} style={{
+              <article key={`${group.key}:${doc.id}`}
+                className="vp-identity-card vp-anim-card-in" style={{
                 ...styles.row,
                 outline: selectedId === doc.id ? `2px solid ${c.accent}` : "none",
                 outlineOffset: -2,
-              }}>
+                "--vp-i": groupIndex + docIndex,
+              } as CSSProperties}>
                 <div style={styles.rowHead}>
                   <span style={styles.typeIcon} aria-hidden>{defaults.iconText}</span>
                   <button type="button" style={styles.docTitle}
@@ -450,7 +474,7 @@ export function BinderPanel(props: BinderPanelProps) {
                 {progress && (
                   <div aria-label={`Word goal: ${progress.label}`}>
                     <div style={styles.goalTrack}>
-                      <div style={{ ...styles.goalFill, width: `${progress.percent}%` }} />
+                      <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
                     </div>
                     <div style={styles.muted}>{progress.label}</div>
                   </div>
@@ -459,7 +483,7 @@ export function BinderPanel(props: BinderPanelProps) {
                   <div style={styles.chipRow}>
                     {doc.tags.map((tag) => (
                       <button key={tag} type="button" aria-pressed={tags.includes(tag)}
-                        style={{ ...styles.chip, minHeight: 30, fontSize: "0.76rem",
+                        className="vp-pressable" style={{ ...styles.chip, minHeight: 44, fontSize: "0.82rem",
                           ...(tags.includes(tag) ? styles.chipActive : {}) }}
                         onClick={() => setTags((prev) => toggleTagSelection(prev, tag))}>
                         {`#${tag}`}

@@ -4,6 +4,16 @@
 // recorder with take export/share, wired to document metadata
 // (bpm/key/time signature) and pinned to the active section for takes.
 //
+// Variants: "performance" (songs: metronome + beat + recorder) and
+// "voice-notes" (poem/journal/etc.: recorder + takes only, no music
+// controls forced). Private documents: pass privateTakes (H1) so takes
+// encrypt at rest under the session passphrase and every encrypted
+// operation refuses while locked; the imported beat encrypts under
+// the same access (J3) — locked import is disabled, a locked saved
+// beat shows as a placeholder, lock stops beat playback, and a legacy
+// plaintext beat is badged "Not encrypted" with an Encrypt action.
+// recordDisabledReason remains the hard-off gate when no encrypted
+// access is wired (the beat then plays but is never saved plaintext).
 // Coordinator wiring:
 //   <PerformanceStrip metadata={doc.metadata}
 //     onMetadataChange={saveMetadata} documentId={doc.id}
@@ -35,13 +45,18 @@ import {
   formatDurationMs,
   formatTime,
   formatTimeSignature,
+  exportNeedsDecryptConfirm,
   getBeatStore,
   getTakeStore,
+  nextTakeName,
+  takeKeyVault,
+  takeStorageLabel,
   normalizeLoop,
   normalizeSubdivision,
   timeSignatureOrDefault,
   type ExportableAudio,
   type Peak,
+  type PrivateTakeAccess,
   type Subdivision,
   type VoiceTake,
 } from "../audio";
@@ -58,54 +73,121 @@ export interface PerformanceStripProps {
    * sheet when available and falls back to a browser download.
    */
   onExportTake?: (audio: ExportableAudio, take: VoiceTake) => Promise<void> | void;
+  /**
+   * "performance" (default): full metronome + beat + recorder strip
+   * for songs. "voice-notes": recorder + takes only — no metronome,
+   * beat, key/time or loop UI — for poems, journals and other
+   * docTypes where a spoken note makes sense without forcing music
+   * controls. onMetadataChange is never called in voice-notes mode.
+   * Takes use the same store/pinning/export in both variants.
+   */
+  variant?: "performance" | "voice-notes";
+  /**
+   * When set, recording is disabled and this reason is shown (takes
+   * can still be played/exported/deleted). Hard-off gate: use when a
+   * private document has no encrypted-take access wired (privateTakes
+   * absent), so it must not silently record plaintext voice notes.
+   */
+  recordDisabledReason?: string;
+  /**
+   * Encrypted-take access for a private document (H1). When present,
+   * recording saves AES-GCM ciphertext under the live session
+   * passphrase, encrypted takes play/export/rename only while
+   * unlocked, export needs a decrypt-confirm tap, legacy plaintext
+   * takes are labeled "Not encrypted" with an Encrypt action, and a
+   * lock event stops playback and drops cached keys. The imported
+   * beat uses the same access (J3): it encrypts at rest, import is
+   * disabled while locked, a locked saved beat placeholders, and a
+   * legacy plaintext beat gets the same label + Encrypt action.
+   * When the document is locked the strip disables recording itself
+   * with the reason shown — the coordinator does not need
+   * recordDisabledReason for the locked state, only for "private
+   * but not wired" (in which case the beat is never saved plaintext
+   * either; it only plays for the session).
+   */
+  privateTakes?: PrivateTakeAccess;
 }
 
 const STRIP_CSS = `
+/* Responsive contract (Jane: all Android phones/tablets/foldables,
+   portrait + landscape, system font scales; Note10+ is one reference):
+   every row/group wraps, every touch target is >=44px, nothing has a
+   fixed width that can overflow a 320px viewport, and large-font text
+   grows controls vertically instead of clipping. Verified by layout
+   arithmetic at 320x568, 360x640, 412x915, 800x1280 and 915x412
+   landscape (see docs/lanes/G2-audio.md); no horizontal scroll. */
+.vp-perf,.vp-perf *{box-sizing:border-box}
 .vp-perf{border:1px solid var(--vp-color-border,#2b2e38);border-radius:var(--vp-radius-lg,16px);
  background:var(--vp-color-surface,#17181d);color:var(--vp-color-text,#eceef4);
  padding:var(--vp-space-3,12px);display:flex;flex-direction:column;gap:var(--vp-space-3,12px);
- font-family:var(--vp-font-ui,system-ui,sans-serif);font-size:var(--vp-text-sm,.875rem)}
-.vp-perf__row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--vp-space-2,8px)}
-.vp-perf__title{font-weight:700;letter-spacing:.02em;margin-right:auto}
-.vp-perf__group{display:flex;align-items:center;gap:6px}
+ font-family:var(--vp-font-ui,system-ui,sans-serif);font-size:var(--vp-text-sm,.875rem);
+ max-width:100%;min-width:0}
+.vp-perf__row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--vp-space-2,8px);min-width:0}
+.vp-perf__title{font-weight:700;letter-spacing:.02em;margin-right:auto;overflow-wrap:anywhere}
+.vp-perf__group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}
 .vp-perf__label{color:var(--vp-color-muted,#9ba1b1);font-size:var(--vp-text-xs,.75rem);
- text-transform:uppercase;letter-spacing:.06em}
-.vp-perf__btn{min-height:40px;padding:0 14px;border-radius:var(--vp-radius-md,12px);
+ text-transform:uppercase;letter-spacing:.06em;overflow-wrap:anywhere}
+.vp-perf__btn{min-height:44px;min-width:44px;padding:6px 14px;border-radius:var(--vp-radius-md,12px);
  border:1px solid var(--vp-color-border,#2b2e38);
- background:var(--vp-color-surface-raised,#1f2129);color:inherit;font:inherit;font-weight:600;cursor:pointer}
+ background:var(--vp-color-surface-raised,#1f2129);color:inherit;font:inherit;font-weight:600;cursor:pointer;
+ overflow-wrap:anywhere}
 .vp-perf__btn:disabled{opacity:.5;cursor:default}
+.vp-perf__btn:focus-visible,.vp-perf__beat:focus-visible,
+.vp-perf__select:focus-visible,.vp-perf__num:focus-visible,
+.vp-perf__slider:focus-visible{outline:2px solid var(--vp-color-accent,#e8b34b);outline-offset:2px}
 .vp-perf__btn--primary{background:var(--vp-color-accent,#e8b34b);border-color:var(--vp-color-accent,#e8b34b);
  color:var(--vp-color-on-accent,#211806)}
 .vp-perf__btn--record{border-color:var(--vp-color-danger,#f0716b);color:var(--vp-color-danger,#f0716b)}
 .vp-perf__btn--recording{background:var(--vp-color-danger,#f0716b);color:#fff;border-color:var(--vp-color-danger,#f0716b)}
 .vp-perf__btn[aria-pressed="true"]{background:var(--vp-color-accent-soft,rgba(232,179,75,.14));
  border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__select,.vp-perf__num{min-height:40px;border-radius:var(--vp-radius-md,12px);
+.vp-perf__select,.vp-perf__num{min-height:44px;border-radius:var(--vp-radius-md,12px);
  border:1px solid var(--vp-color-border,#2b2e38);background:var(--vp-color-surface,#17181d);
- color:inherit;font:inherit;padding:0 8px}
+ color:inherit;font:inherit;padding:6px 8px;max-width:100%;min-width:0}
 .vp-perf__num{width:72px;text-align:center}
 .vp-perf__num--time{width:64px}
-.vp-perf__slider{accent-color:var(--vp-color-accent,#e8b34b);min-width:110px;flex:1}
-.vp-perf__beats{display:flex;gap:6px;align-items:center}
-.vp-perf__beat{width:22px;height:22px;border-radius:999px;border:2px solid var(--vp-color-border-strong,#3a3e4c);
- background:transparent;cursor:pointer;padding:0}
-.vp-perf__beat--accent{border-color:var(--vp-color-accent,#e8b34b)}
-.vp-perf__beat--on{background:var(--vp-color-accent,#e8b34b)}
-.vp-perf__beat--on-soft{background:var(--vp-color-muted,#9ba1b1)}
-.vp-perf__canvas{width:100%;height:64px;display:block;border-radius:var(--vp-radius-md,12px);
+.vp-perf__rename{flex:1 1 140px;min-width:0}
+.vp-perf__slider{accent-color:var(--vp-color-accent,#e8b34b);height:44px;min-width:0;
+ flex:1 1 110px;max-width:340px;margin:0}
+.vp-perf__beats{display:flex;flex-wrap:wrap;gap:2px;align-items:center;min-width:0}
+/* 44px touch target with a 22px visual dot centered inside it. */
+.vp-perf__beat{width:44px;height:44px;border:0;background:transparent;cursor:pointer;
+ padding:0;position:relative;flex:0 0 auto}
+.vp-perf__beat::before{content:"";position:absolute;inset:11px;border-radius:999px;
+ border:2px solid var(--vp-color-border-strong,#3a3e4c)}
+.vp-perf__beat--accent::before{border-color:var(--vp-color-accent,#e8b34b)}
+.vp-perf__beat--on::before{background:var(--vp-color-accent,#e8b34b)}
+.vp-perf__beat--on-soft::before{background:var(--vp-color-muted,#9ba1b1)}
+.vp-perf__canvas{width:100%;max-width:100%;height:64px;display:block;border-radius:var(--vp-radius-md,12px);
  background:var(--vp-color-bg,#101114);cursor:pointer;touch-action:manipulation}
-.vp-perf__muted{color:var(--vp-color-muted,#9ba1b1)}
-.vp-perf__error{display:flex;gap:8px;align-items:center;border:1px solid var(--vp-color-danger,#f0716b);
+.vp-perf__muted{color:var(--vp-color-muted,#9ba1b1);overflow-wrap:anywhere;min-width:0}
+.vp-perf__error{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid var(--vp-color-danger,#f0716b);
  background:var(--vp-color-danger-soft,rgba(240,113,107,.13));border-radius:var(--vp-radius-md,12px);padding:8px 12px}
-.vp-perf__level{height:8px;border-radius:999px;background:var(--vp-color-bg,#101114);overflow:hidden;flex:1;min-width:80px}
+.vp-perf__error>span{overflow-wrap:anywhere;min-width:0}
+.vp-perf__level{height:8px;border-radius:999px;background:var(--vp-color-bg,#101114);overflow:hidden;flex:1 1 80px;min-width:0}
 .vp-perf__level-fill{height:100%;background:var(--vp-color-success,#7bc47f);transition:width 90ms linear}
-.vp-perf__takes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.vp-perf__take{display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+.vp-perf__takes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.vp-perf__take{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;
  border:1px solid var(--vp-color-border,#2b2e38);border-radius:var(--vp-radius-md,12px);padding:6px 10px}
+.vp-perf__take>span{overflow-wrap:anywhere;min-width:0}
 .vp-perf__take--current{border-color:var(--vp-color-accent,#e8b34b)}
 .vp-perf__badge{font-size:var(--vp-text-xs,.75rem);color:var(--vp-color-accent,#e8b34b);
- border:1px solid var(--vp-color-accent,#e8b34b);border-radius:999px;padding:1px 8px}
+ border:1px solid var(--vp-color-accent,#e8b34b);border-radius:999px;padding:1px 8px;overflow-wrap:anywhere}
 .vp-perf__hidden{display:none}
+/* Small phones / folded cover screens / split-screen panes. */
+@media (max-width:380px){
+ .vp-perf{padding:10px;gap:10px}
+ .vp-perf__btn{padding:6px 10px}
+ .vp-perf__num{width:64px}
+ .vp-perf__num--time{width:58px}
+ .vp-perf__canvas{height:56px}
+}
+/* Tablets / unfolded foldables / landscape: keep sliders and the
+   waveform from stretching absurdly; rows simply fit on fewer lines. */
+@media (min-width:700px){
+ .vp-perf__slider{max-width:300px}
+ .vp-perf__canvas{height:72px}
+}
 `;
 
 export function PerformanceStrip({
@@ -115,7 +197,11 @@ export function PerformanceStrip({
   activeSectionId = null,
   activeSectionLabel,
   onExportTake,
+  variant = "performance",
+  recordDisabledReason,
+  privateTakes,
 }: PerformanceStripProps) {
+  const voiceNotes = variant === "voice-notes";
   const bpm = clampBpm(metadata.bpm);
   const timeSignature = timeSignatureOrDefault(metadata.timeSignature);
   const timeSignatureText = formatTimeSignature(timeSignature);
@@ -134,6 +220,11 @@ export function PerformanceStrip({
   const metronomeRef = useRef<Metronome | null>(null);
   const tapTrackerRef = useRef<TapTempoTracker | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeBusy, setMetronomeBusy] = useState(false);
+  const [countInBeat, setCountInBeat] = useState(0);
+  // Text mirror while typing BPM, so clearing the field does not
+  // instantly clamp to 30 and fight the next keystroke.
+  const [bpmText, setBpmText] = useState<string | null>(null);
   const [currentBeat, setCurrentBeat] = useState(-1);
   const [countIn, setCountIn] = useState(true);
   const [subdivision, setSubdivision] = useState<Subdivision>("off");
@@ -176,6 +267,7 @@ export function PerformanceStrip({
   }, [countIn]);
 
   const toggleMetronome = async () => {
+    if (metronomeBusy) return; // double-tap while resume() is pending
     try {
       if (!metronomeRef.current) {
         metronomeRef.current = new Metronome({
@@ -190,26 +282,35 @@ export function PerformanceStrip({
               setCurrentBeat(beat.beatInBar);
               setBeatIndex(beat.index);
               setCountingIn(beat.countIn);
+              if (beat.countIn) setCountInBeat(beat.beatInBar + 1);
             }
           },
         });
       }
-      if (metronomeOn) {
+      // Trust the metronome's own state over the React mirror.
+      if (metronomeRef.current.isRunning) {
         metronomeRef.current.stop();
         setMetronomeOn(false);
         setCurrentBeat(-1);
         setBeatIndex(null);
         setCountingIn(false);
+        setCountInBeat(0);
       } else {
         metronomeRef.current.setBpm(bpm);
         metronomeRef.current.setTimeSignature(timeSignature, accentPattern);
         metronomeRef.current.setSubdivision(subdivision);
         metronomeRef.current.setSwing(swing);
         metronomeRef.current.setCountIn(countIn);
-        await metronomeRef.current.start();
-        setMetronomeOn(true);
+        setMetronomeBusy(true);
+        try {
+          await metronomeRef.current.start();
+          setMetronomeOn(metronomeRef.current.isRunning);
+        } finally {
+          setMetronomeBusy(false);
+        }
       }
     } catch (error) {
+      setMetronomeOn(false);
       setError(error instanceof Error ? error.message : "Metronome unavailable.");
     }
   };
@@ -237,9 +338,36 @@ export function PerformanceStrip({
   const [peaks, setPeaks] = useState<Peak[]>([]);
   const [loopStart, setLoopStart] = useState(0);
   const [loopEnd, setLoopEnd] = useState(0);
+  // Text mirrors while typing, so "4." / "" are not coerced to 4 / 0.
+  const [loopStartText, setLoopStartText] = useState<string | null>(null);
+  const [loopEndText, setLoopEndText] = useState<string | null>(null);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [rate, setRate] = useState(1);
   const [beatPersisted, setBeatPersisted] = useState(false);
+  // J3 private beat: encryption mirrors the stored record; lockReason
+  // is set when a saved encrypted beat could not be decrypted (locked
+  // placeholder — name/waveform/playback withheld, Remove still works).
+  const [beatEncryption, setBeatEncryption] = useState<"private" | undefined>(
+    undefined,
+  );
+  const [beatLockReason, setBeatLockReason] = useState<
+    "locked" | "damaged" | "wrong-passphrase-or-tampered" | null
+  >(null);
+  const [encryptingBeat, setEncryptingBeat] = useState(false);
+  // Refs for the lock handler + unlock-retry, which run outside the
+  // render that set the state above.
+  const beatPresentRef = useRef(false);
+  const beatPersistedRef = useRef(false);
+  useEffect(() => {
+    beatPersistedRef.current = beatPersisted;
+  }, [beatPersisted]);
+  const beatLockReasonRef = useRef<typeof beatLockReason>(null);
+  const setBeatLock = (
+    reason: "locked" | "damaged" | "wrong-passphrase-or-tampered" | null,
+  ) => {
+    beatLockReasonRef.current = reason;
+    setBeatLockReason(reason);
+  };
   // Generation guard: a slow restore/decode must never overwrite a beat
   // the user imported (or removed) in the meantime, or another document's.
   const beatGenerationRef = useRef(0);
@@ -252,6 +380,10 @@ export function PerformanceStrip({
           if (duration > 0) setBeatDuration(duration);
         },
         onPlayStateChange: setBeatPlaying,
+        onError: (error) => {
+          setBeatPlaying(false);
+          setError(error.message);
+        },
       });
     }
     return beatPlayerRef.current;
@@ -273,6 +405,10 @@ export function PerformanceStrip({
     setBeatDuration(0);
     setPeaks([]);
     setLoopEnabled(false);
+    setLoopStart(0);
+    setLoopEnd(0);
+    setLoopStartText(null);
+    setLoopEndText(null);
     player.clearLoop();
     try {
       const decoded = await decodePeaks(blob, 240);
@@ -284,11 +420,17 @@ export function PerformanceStrip({
       setLoopStart(0);
       setLoopEnd(Math.round(decoded.duration * 10) / 10);
       return { warning: null, durationMs: Math.round(decoded.duration * 1000) };
-    } catch {
+    } catch (decodeError) {
       // Playback may still work via the media element even when
-      // decodeAudioData cannot handle the codec.
+      // decodeAudioData cannot handle the codec. A too-large file
+      // gets its specific reason; if the format itself is
+      // unsupported the player's onError says so separately.
+      const message =
+        decodeError instanceof Error ? decodeError.message : "";
       return {
-        warning: "Waveform unavailable for this file — playback still works.",
+        warning: message.includes("too large")
+          ? message
+          : "Waveform unavailable for this file — playback may still work.",
         durationMs: 0,
       };
     }
@@ -296,21 +438,53 @@ export function PerformanceStrip({
 
   const importBeat = async (file: File) => {
     setError(null);
+    // Private + locked: refuse the import outright (the button is
+    // disabled too; this is the live fail-closed check). Saving would
+    // either persist plaintext or fail — neither is acceptable, and
+    // playing an unsaved beat into a locked document helps no one.
+    if (privateTakes && !privateTakes.passphraseFor(documentId)) {
+      setError(
+        "Unlock this private document to import a beat — it is encrypted with the document's passphrase. Nothing was imported or saved.",
+      );
+      return;
+    }
     const generation = ++beatGenerationRef.current;
     try {
       const { warning: decodeWarning, durationMs } =
         await loadBeatBlob(file, file.name, generation);
       if (beatGenerationRef.current !== generation) return;
+      beatPresentRef.current = true;
+      setBeatLock(null);
       // Persist (replacing any previous beat for this document) so the
-      // beat is restored next session. A save failure never blocks play.
+      // beat is restored next session. A save failure never blocks
+      // play. Private document: encrypted save or nothing (J3).
+      // Private-but-not-wired (recordDisabledReason, no access): play
+      // only — never persist a private song's beat in plaintext.
+      if (!privateTakes && recordDisabledReason) {
+        setBeatPersisted(false);
+        setBeatEncryption(undefined);
+        setError(
+          "This beat will play now but was not saved: encrypted storage is not wired up for this private document, so saving would store it unencrypted.",
+        );
+        return;
+      }
       try {
-        await getBeatStore().save(documentId, file, { name: file.name, durationMs });
+        const saved = await getBeatStore().save(
+          documentId,
+          file,
+          { name: file.name, durationMs },
+          privateTakes,
+        );
         if (beatGenerationRef.current === generation) {
           setBeatPersisted(getBeatStore().persistent);
+          setBeatEncryption(saved.encryption);
         }
         if (decodeWarning) setError(decodeWarning);
       } catch (saveError) {
-        if (beatGenerationRef.current === generation) setBeatPersisted(false);
+        if (beatGenerationRef.current === generation) {
+          setBeatPersisted(false);
+          setBeatEncryption(undefined);
+        }
         setError(
           saveError instanceof Error
             ? saveError.message
@@ -325,6 +499,7 @@ export function PerformanceStrip({
   const removeBeat = async () => {
     const generation = ++beatGenerationRef.current;
     beatPlayerRef.current?.clear();
+    beatPresentRef.current = false;
     setBeatName("");
     setBeatTime(0);
     setBeatDuration(0);
@@ -332,7 +507,10 @@ export function PerformanceStrip({
     setPeaks([]);
     setLoopEnabled(false);
     setBeatPersisted(false);
+    setBeatEncryption(undefined);
+    setBeatLock(null);
     try {
+      // Works while locked, damaged records included.
       await getBeatStore().remove(documentId);
     } catch (error) {
       if (beatGenerationRef.current === generation) {
@@ -343,10 +521,67 @@ export function PerformanceStrip({
     }
   };
 
-  // Restore this document's persisted beat on mount / document change.
+  /** Encrypt a legacy plaintext beat in place (private context only). */
+  const encryptLegacyBeat = async () => {
+    if (!privateTakes) return;
+    setError(null);
+    setEncryptingBeat(true);
+    try {
+      const outcome = await getBeatStore().encryptBeat(documentId, privateTakes);
+      if (outcome.status === "absent") {
+        setError("That beat could not be found in storage.");
+      } else {
+        setBeatEncryption("private");
+        setExportStatus("Encrypted the saved beat.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not encrypt that beat.");
+    } finally {
+      setEncryptingBeat(false);
+    }
+  };
+
+  // Restore this document's persisted beat on mount / document change,
+  // and again after an unlock when the saved beat placeholdered as
+  // locked (unlock-retry effect below). Encrypted beats decrypt only
+  // while the session passphrase is live; locked/damaged/wrong-
+  // passphrase placeholders withhold name, waveform and playback.
+  const restoreBeat = async (generation: number) => {
+    try {
+      const found = await getBeatStore().load(documentId, privateTakes);
+      if (beatGenerationRef.current !== generation) return;
+      if (!found) {
+        beatPresentRef.current = false;
+        setBeatPersisted(false);
+        setBeatEncryption(undefined);
+        setBeatLock(null);
+        return;
+      }
+      beatPresentRef.current = true;
+      setBeatPersisted(getBeatStore().persistent);
+      setBeatEncryption(found.beat.encryption);
+      if (found.beat.locked) {
+        setBeatLock(found.beat.lockReason ?? "locked");
+        return;
+      }
+      setBeatLock(null);
+      const { warning: decodeWarning } =
+        await loadBeatBlob(found.blob, found.beat.name, generation);
+      if (beatGenerationRef.current !== generation) return;
+      if (decodeWarning) setError(decodeWarning);
+    } catch {
+      if (beatGenerationRef.current === generation) {
+        setError("Could not restore the saved beat for this document.");
+      }
+    }
+  };
+  const restoreBeatRef = useRef(restoreBeat);
+  restoreBeatRef.current = restoreBeat;
+
   useEffect(() => {
     const generation = ++beatGenerationRef.current;
     beatPlayerRef.current?.clear();
+    beatPresentRef.current = false;
     setBeatName("");
     setBeatTime(0);
     setBeatDuration(0);
@@ -354,25 +589,9 @@ export function PerformanceStrip({
     setPeaks([]);
     setLoopEnabled(false);
     setBeatPersisted(false);
-    let cancelled = false;
-    void (async () => {
-      try {
-        const found = await getBeatStore().load(documentId);
-        if (cancelled || beatGenerationRef.current !== generation || !found) return;
-        const { warning: decodeWarning } =
-          await loadBeatBlob(found.blob, found.beat.name, generation);
-        if (cancelled || beatGenerationRef.current !== generation) return;
-        setBeatPersisted(getBeatStore().persistent);
-        if (decodeWarning) setError(decodeWarning);
-      } catch {
-        if (!cancelled && beatGenerationRef.current === generation) {
-          setError("Could not restore the saved beat for this document.");
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    setBeatEncryption(undefined);
+    setBeatLock(null);
+    void restoreBeatRef.current(generation);
     // loadBeatBlob reads the current rate; restoring on rate change
     // would reload the beat, so only documentId drives this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -385,10 +604,23 @@ export function PerformanceStrip({
       setLoopEnabled(false);
       return;
     }
-    const range = normalizeLoop(start, end, beatDuration);
+    // Numeric A/B fields must not silently swap endpoints the way a
+    // waveform selection would: B before A is a typing mistake.
+    const range =
+      Number.isFinite(start) && Number.isFinite(end) && end - start >= 0.05
+        ? normalizeLoop(start, end, beatDuration)
+        : null;
     if (!range) {
-      setError("Loop needs an end at least a moment after its start.");
-      setLoopEnabled(false);
+      setError("Loop end (B) must be at least a moment after loop start (A).");
+      const current = player.loop;
+      if (current) {
+        // Keep the previous loop running; revert the fields to it.
+        setLoopStart(current.start);
+        setLoopEnd(current.end);
+        setLoopEnabled(true);
+      } else {
+        setLoopEnabled(false);
+      }
       return;
     }
     player.setLoop(range.start, range.end, true);
@@ -417,25 +649,80 @@ export function PerformanceStrip({
   // --------------------------------------------------------------- recorder
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const [recording, setRecording] = useState(false);
+  const [recordBusy, setRecordBusy] = useState<"starting" | "saving" | null>(null);
+  const [recordStatus, setRecordStatus] = useState<string | null>(null);
   const [recordElapsedMs, setRecordElapsedMs] = useState(0);
   const [recordLevel, setRecordLevel] = useState(0);
   const [takes, setTakes] = useState<VoiceTake[]>([]);
   const [onlyThisSection, setOnlyThisSection] = useState(false);
   const [playingTakeId, setPlayingTakeId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [renamingTakeId, setRenamingTakeId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
   const [exportingTakeId, setExportingTakeId] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // H1 private takes: unlocked mirrors the live session passphrase;
+  // confirmExportId arms the decrypt-export confirm tap; the access
+  // object is read through a ref so callbacks never act on a stale
+  // document's access after a switch.
+  const [privateUnlocked, setPrivateUnlocked] = useState<boolean>(() =>
+    privateTakes ? Boolean(privateTakes.passphraseFor(documentId)) : false,
+  );
+  const [confirmExportId, setConfirmExportId] = useState<string | null>(null);
+  const [encryptingTakeId, setEncryptingTakeId] = useState<string | null>(null);
+  const privateTakesRef = useRef(privateTakes);
+  useEffect(() => {
+    privateTakesRef.current = privateTakes;
+    // Sync with the session on every coordinator render that hands us
+    // access (unlock happens outside the strip).
+    setPrivateUnlocked(
+      privateTakes ? Boolean(privateTakes.passphraseFor(documentId)) : false,
+    );
+  }, [privateTakes, documentId]);
+  const privateLockedReason = privateTakes && !privateUnlocked
+    ? "Recording is off while this private document is locked. Unlock it to record — takes are encrypted with its passphrase."
+    : undefined;
+  const effectiveRecordDisabledReason =
+    recordDisabledReason ?? privateLockedReason;
   const takeAudioRef = useRef<HTMLAudioElement | null>(null);
   const takeUrlRef = useRef<string | null>(null);
+  // Context captured when Record is tapped: if the user switches
+  // document/section mid-take, the take still pins where it started.
+  const recordingContextRef = useRef<{
+    documentId: string;
+    sectionId: string | null;
+    sectionLabel?: string;
+    bpm: number;
+    key?: string;
+    timeSignature: string;
+    /** Encrypted-take access captured at Record tap (H1), if private. */
+    privateTakes?: PrivateTakeAccess;
+  } | null>(null);
+  const documentIdRef = useRef(documentId);
+  useEffect(() => {
+    documentIdRef.current = documentId;
+  }, [documentId]);
 
+  const takesGenerationRef = useRef(0);
   const refreshTakes = useCallback(async () => {
+    const generation = ++takesGenerationRef.current;
     try {
-      const list = await getTakeStore().list({ documentId });
-      setTakes(list);
+      const list = await getTakeStore().list(
+        { documentId },
+        privateTakesRef.current,
+      );
+      // A slow list for a previous document must not overwrite this one.
+      if (takesGenerationRef.current === generation) setTakes(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load takes.");
+      if (takesGenerationRef.current === generation) {
+        setError(err instanceof Error ? err.message : "Could not load takes.");
+      }
     }
   }, [documentId]);
+  const refreshTakesRef = useRef(refreshTakes);
+  useEffect(() => {
+    refreshTakesRef.current = refreshTakes;
+  }, [refreshTakes]);
 
   useEffect(() => {
     void refreshTakes();
@@ -450,40 +737,151 @@ export function PerformanceStrip({
     return () => clearInterval(timer);
   }, [recording]);
 
-  const toggleRecording = async () => {
-    setError(null);
-    if (!recorderRef.current) recorderRef.current = new VoiceRecorder();
-    const recorder = recorderRef.current;
-    if (recording) {
+  /** Save a finished/interrupted take against its captured context. */
+  const saveRecordedTake = useCallback(
+    async (
+      result: { blob: Blob; durationMs: number },
+      note?: string,
+    ): Promise<void> => {
+      const context = recordingContextRef.current;
+      recordingContextRef.current = null;
+      if (!context) return;
+      const existing = await getTakeStore().list(
+        { documentId: context.documentId },
+        context.privateTakes,
+      );
+      const sectionNames = existing
+        .filter((take) => take.sectionId === context.sectionId)
+        .map((take) => take.name);
+      const input = {
+        documentId: context.documentId,
+        sectionId: context.sectionId,
+        name: nextTakeName(sectionNames, context.sectionLabel ?? "Take"),
+        durationMs: result.durationMs,
+        bpm: context.bpm,
+        key: context.key,
+        timeSignature: context.timeSignature,
+      };
+      // Private document: encrypted save or nothing. If the document
+      // locked mid-take this throws LOCKED and the plaintext blob is
+      // dropped with the error shown — never saved unencrypted.
+      context.privateTakes?.touch?.(context.documentId);
+      const saved = context.privateTakes
+        ? await getTakeStore().saveEncrypted(result.blob, input, context.privateTakes)
+        : await getTakeStore().save(result.blob, input);
+      if (note) setRecordStatus(`${note} Saved as ${saved.name}.`);
+      if (documentIdRef.current === context.documentId) {
+        await refreshTakesRef.current();
+      }
+    },
+    [],
+  );
+
+  const getRecorder = useCallback((): VoiceRecorder => {
+    if (!recorderRef.current) {
+      recorderRef.current = new VoiceRecorder({
+        onError: (error) => {
+          // Async recorder failure: never leave the UI "recording".
+          recordingContextRef.current = null;
+          setRecording(false);
+          setRecordBusy(null);
+          setRecordLevel(0);
+          setError(error.message);
+        },
+        onInterrupted: (result) => {
+          setRecording(false);
+          setRecordLevel(0);
+          void saveRecordedTake(
+            result,
+            "Mic was interrupted — partial take kept.",
+          ).catch((err: unknown) => {
+            setError(
+              err instanceof Error ? err.message : "Could not save that take.",
+            );
+          });
+        },
+      });
+    }
+    return recorderRef.current;
+  }, [saveRecordedTake]);
+
+  const stopAndSaveRecording = useCallback(
+    async (note?: string): Promise<void> => {
+      const recorder = recorderRef.current;
+      if (!recorder || recorder.state !== "recording") return;
+      setRecordBusy("saving");
       setRecording(false);
       setRecordLevel(0);
       try {
         const result = await recorder.stop();
-        const sectionTakes = takes.filter(
-          (take) => take.sectionId === activeSectionId,
-        ).length;
-        await getTakeStore().save(result.blob, {
-          documentId,
-          sectionId: activeSectionId,
-          name: `${activeSectionLabel ?? "Take"} ${sectionTakes + 1}`,
-          durationMs: result.durationMs,
-          bpm,
-          key: musicalKey || undefined,
-          timeSignature: timeSignatureText,
-        });
-        await refreshTakes();
+        await saveRecordedTake(result, note);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Recording failed.");
+        // If an interruption already consumed the context, that path
+        // saved (or reported) the take; do not double-report.
+        if (recordingContextRef.current) {
+          recordingContextRef.current = null;
+          setError(err instanceof Error ? err.message : "Recording failed.");
+        }
+      } finally {
+        setRecordBusy(null);
       }
-    } else {
-      try {
-        // Mic permission is requested here and nowhere earlier.
-        await recorder.start();
-        setRecordElapsedMs(0);
-        setRecording(true);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not start recording.");
+    },
+    [saveRecordedTake],
+  );
+
+  // Backgrounding mid-take: Android may cut the mic without notice,
+  // so stop and save what exists instead of losing the whole take.
+  useEffect(() => {
+    if (!recording) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void stopAndSaveRecording("App went to background — take kept.");
       }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [recording, stopAndSaveRecording]);
+
+  const toggleRecording = async () => {
+    if (recordBusy || effectiveRecordDisabledReason) return;
+    setError(null);
+    setRecordStatus(null);
+    const recorder = getRecorder();
+    if (recording) {
+      await stopAndSaveRecording();
+      return;
+    }
+    // Live fail-closed check (state can lag an auto-lock): a private
+    // document records only while its session passphrase is present.
+    if (privateTakes && !privateTakes.passphraseFor(documentId)) {
+      setPrivateUnlocked(false);
+      setError(
+        privateLockedReason ??
+          "Recording is off while this private document is locked. Unlock it to record — takes are encrypted with its passphrase.",
+      );
+      return;
+    }
+    privateTakes?.touch?.(documentId);
+    recordingContextRef.current = {
+      documentId,
+      sectionId: activeSectionId,
+      sectionLabel: activeSectionLabel,
+      bpm,
+      key: musicalKey || undefined,
+      timeSignature: timeSignatureText,
+      privateTakes,
+    };
+    setRecordBusy("starting");
+    try {
+      // Mic permission is requested here and nowhere earlier.
+      await recorder.start();
+      setRecordElapsedMs(0);
+      setRecording(true);
+    } catch (err) {
+      recordingContextRef.current = null;
+      setError(err instanceof Error ? err.message : "Could not start recording.");
+    } finally {
+      setRecordBusy(null);
     }
   };
 
@@ -501,7 +899,9 @@ export function PerformanceStrip({
       return;
     }
     try {
-      const found = await getTakeStore().get(take.id);
+      // Encrypted takes decrypt in memory only while unlocked; a
+      // locked tap surfaces the LOCKED message, never ciphertext.
+      const found = await getTakeStore().get(take.id, privateTakesRef.current);
       if (!found) {
         setError("That take could not be found in storage.");
         await refreshTakes();
@@ -512,6 +912,10 @@ export function PerformanceStrip({
       takeUrlRef.current = url;
       const audio = new Audio(url);
       audio.onended = stopTakePlayback;
+      audio.onerror = () => {
+        stopTakePlayback();
+        setError("That take could not be played — its audio may be corrupt.");
+      };
       takeAudioRef.current = audio;
       setPlayingTakeId(take.id);
       await audio.play();
@@ -523,10 +927,20 @@ export function PerformanceStrip({
 
   const exportTakeHandler = async (take: VoiceTake) => {
     setError(null);
+    // Decrypted export is an explicit two-tap action: the file that
+    // leaves VersoPad is readable by anyone, unlike the stored take.
+    if (exportNeedsDecryptConfirm(take) && confirmExportId !== take.id) {
+      setConfirmExportId(take.id);
+      setExportStatus(
+        "Exporting a private take creates an unencrypted audio file anyone can play. Tap Export again to confirm.",
+      );
+      return;
+    }
+    setConfirmExportId(null);
     setExportStatus(null);
     setExportingTakeId(take.id);
     try {
-      const found = await getTakeStore().get(take.id);
+      const found = await getTakeStore().get(take.id, privateTakesRef.current);
       if (!found) {
         setError("That take could not be found in storage.");
         await refreshTakes();
@@ -558,9 +972,116 @@ export function PerformanceStrip({
     }
     setConfirmDeleteId(null);
     if (playingTakeId === take.id) stopTakePlayback();
-    await getTakeStore().delete(take.id);
-    await refreshTakes();
+    try {
+      await getTakeStore().delete(take.id);
+      await refreshTakes();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete that take.");
+    }
   };
+
+  const saveRename = async (take: VoiceTake) => {
+    try {
+      const renamed = await getTakeStore().rename(
+        take.id,
+        renameText,
+        privateTakesRef.current,
+      );
+      setRenamingTakeId(null);
+      if (!renamed) {
+        setError("That take could not be found in storage.");
+      }
+      await refreshTakes();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename that take.");
+    }
+  };
+
+  /** Encrypt a legacy plaintext take in place (private context only). */
+  const encryptLegacyTake = async (take: VoiceTake) => {
+    const access = privateTakesRef.current;
+    if (!access) return;
+    setError(null);
+    setEncryptingTakeId(take.id);
+    try {
+      const outcome = await getTakeStore().encryptTake(take.id, access);
+      if (!outcome) {
+        setError("That take could not be found in storage.");
+      } else if (outcome.converted) {
+        setExportStatus(`Encrypted ${outcome.take.name}.`);
+      }
+      await refreshTakes();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not encrypt that take.");
+    } finally {
+      setEncryptingTakeId(null);
+    }
+  };
+
+  // Unlock after a locked placeholder: restore (decrypt) the saved
+  // beat now that the session passphrase is live again.
+  useEffect(() => {
+    if (!privateUnlocked || beatLockReasonRef.current !== "locked") return;
+    const generation = ++beatGenerationRef.current;
+    void restoreBeatRef.current(generation);
+  }, [privateUnlocked]);
+
+  // Lock (manual/auto/background): drop cached take keys, stop any
+  // decrypted playback and revoke its URL, and re-list so names fall
+  // back to locked placeholders. The beat gets the same treatment
+  // (J3): playback stops, the player unloads (revoking its object
+  // URL), and name/waveform fall back to the locked placeholder —
+  // decrypted beat audio must not keep playing past a lock. The
+  // stores also refuse every encrypted operation while locked, so a
+  // missed event still fails closed on the next tap.
+  const hasPrivateTakes = Boolean(privateTakes);
+  useEffect(() => {
+    if (!hasPrivateTakes) return;
+    const access = privateTakesRef.current;
+    const unsubscribe = access?.subscribeLock?.((lockedId) => {
+      if (lockedId !== documentId) return;
+      takeKeyVault.lock(documentId);
+      stopTakePlayback();
+      if (beatPresentRef.current) {
+        beatGenerationRef.current += 1;
+        beatPlayerRef.current?.clear();
+        setBeatName("");
+        setBeatTime(0);
+        setBeatDuration(0);
+        setBeatPlaying(false);
+        setPeaks([]);
+        setLoopEnabled(false);
+        // Only a saved beat placeholders as locked; an unsaved
+        // session beat is simply gone, like the decrypted takes.
+        if (beatPersistedRef.current) {
+          setBeatLock("locked");
+        } else {
+          beatPresentRef.current = false;
+          setBeatEncryption(undefined);
+          setBeatLock(null);
+        }
+      }
+      setPrivateUnlocked(false);
+      setConfirmExportId(null);
+      setRenamingTakeId(null);
+      void refreshTakesRef.current();
+    });
+    return () => {
+      unsubscribe?.();
+      // Unmount / document switch: keys do not outlive the strip.
+      takeKeyVault.lock(documentId);
+    };
+  }, [documentId, hasPrivateTakes, stopTakePlayback]);
+
+  // Switching documents stops take playback and clears per-take UI
+  // state that referred to the previous document's takes.
+  useEffect(() => {
+    stopTakePlayback();
+    setConfirmDeleteId(null);
+    setConfirmExportId(null);
+    setRenamingTakeId(null);
+    setExportStatus(null);
+  }, [documentId, stopTakePlayback]);
 
   // ---------------------------------------------------------------- cleanup
   useEffect(() => {
@@ -569,7 +1090,11 @@ export function PerformanceStrip({
       void metronomeRef.current?.dispose();
       beatPlayerRef.current?.dispose();
       recorderRef.current?.cancel();
-      takeAudioRef.current?.pause();
+      if (takeAudioRef.current) {
+        takeAudioRef.current.onended = null;
+        takeAudioRef.current.onerror = null;
+        takeAudioRef.current.pause();
+      }
       if (takeUrlRef.current) URL.revokeObjectURL(takeUrlRef.current);
     };
   }, []);
@@ -584,11 +1109,12 @@ export function PerformanceStrip({
     : takes;
 
   return (
-    <section className="vp-perf" aria-label="Performance">
+    <section className="vp-perf" aria-label={voiceNotes ? "Voice notes" : "Performance"}>
       <style>{STRIP_CSS}</style>
 
       <div className="vp-perf__row">
-        <span className="vp-perf__title">Performance</span>
+        <span className="vp-perf__title">{voiceNotes ? "Voice notes" : "Performance"}</span>
+        {!voiceNotes && (<>
         <span className="vp-perf__group">
           <label className="vp-perf__label" htmlFor="vp-perf-key">Key</label>
           <select
@@ -624,6 +1150,7 @@ export function PerformanceStrip({
             )}
           </select>
         </span>
+        </>)}
       </div>
 
       {error && (
@@ -635,15 +1162,17 @@ export function PerformanceStrip({
         </div>
       )}
 
+      {!voiceNotes && (<>
       {/* Metronome */}
       <div className="vp-perf__row" aria-label="Metronome">
         <button
           type="button"
           className={`vp-perf__btn${metronomeOn ? "" : " vp-perf__btn--primary"}`}
           aria-pressed={metronomeOn}
+          disabled={metronomeBusy}
           onClick={() => void toggleMetronome()}
         >
-          {metronomeOn ? "Stop click" : "Start click"}
+          {metronomeBusy ? "Starting…" : metronomeOn ? "Stop click" : "Start click"}
         </button>
         <button type="button" className="vp-perf__btn" onClick={tapTempo}>
           Tap tempo
@@ -651,23 +1180,36 @@ export function PerformanceStrip({
         <span className="vp-perf__group">
           <button
             type="button" className="vp-perf__btn" aria-label="Decrease BPM"
-            onClick={() => patchMetadata({ bpm: clampBpm(bpm - 1) })}
+            onClick={() => { setBpmText(null); patchMetadata({ bpm: clampBpm(bpm - 1) }); }}
           >−</button>
           <input
             className="vp-perf__num" type="number" aria-label="Beats per minute"
-            min={MIN_BPM} max={MAX_BPM} value={bpm}
-            onChange={(event) => patchMetadata({ bpm: clampBpm(Number(event.target.value)) })}
+            min={MIN_BPM} max={MAX_BPM} value={bpmText ?? String(bpm)}
+            onChange={(event) => {
+              const text = event.target.value;
+              setBpmText(text);
+              const value = Number(text);
+              if (text.trim() && Number.isFinite(value) && value >= MIN_BPM && value <= MAX_BPM) {
+                patchMetadata({ bpm: Math.round(value) });
+              }
+            }}
+            onBlur={() => {
+              if (bpmText !== null && bpmText.trim()) {
+                patchMetadata({ bpm: clampBpm(Number(bpmText)) });
+              }
+              setBpmText(null);
+            }}
           />
           <button
             type="button" className="vp-perf__btn" aria-label="Increase BPM"
-            onClick={() => patchMetadata({ bpm: clampBpm(bpm + 1) })}
+            onClick={() => { setBpmText(null); patchMetadata({ bpm: clampBpm(bpm + 1) }); }}
           >+</button>
           <span className="vp-perf__label">BPM</span>
         </span>
         <input
           className="vp-perf__slider" type="range" aria-label="BPM slider"
           min={40} max={240} value={Math.min(240, Math.max(40, bpm))}
-          onChange={(event) => patchMetadata({ bpm: clampBpm(Number(event.target.value)) })}
+          onChange={(event) => { setBpmText(null); patchMetadata({ bpm: clampBpm(Number(event.target.value)) }); }}
         />
         <span className="vp-perf__beats" aria-label="Accent pattern, tap a beat to toggle its accent">
           {accentPattern.map((accent, index) => (
@@ -738,9 +1280,9 @@ export function PerformanceStrip({
             <option value={4}>4</option>
           </select>
         </span>
-        <span aria-label="Current line" style={{ fontWeight: 600, minWidth: 76 }}>
+        <span aria-label="Current line" aria-live="polite" style={{ fontWeight: 600, minWidth: 110 }}>
           {countingIn && metronomeOn
-            ? "Count-in…"
+            ? `Count-in ${countInBeat}/${timeSignature.numerator}`
             : linePosition && linePosition.lineIndex >= 0
               ? `Line ${linePosition.lineIndex + 1}`
               : "Line —"}
@@ -763,18 +1305,43 @@ export function PerformanceStrip({
         />
         <button
           type="button" className="vp-perf__btn"
+          disabled={Boolean(privateTakes) && !privateUnlocked}
           onClick={() => fileInputRef.current?.click()}
         >
-          {beatName ? "Replace beat" : "Import beat"}
+          {beatName || beatLockReason ? "Replace beat" : "Import beat"}
         </button>
         <span className="vp-perf__muted" style={{ flex: 1, minWidth: 120 }}>
-          {beatName || "No beat loaded"}
+          {beatName ||
+            (beatLockReason === "locked"
+              ? "Private beat saved — unlock this document to play it."
+              : beatLockReason === "damaged"
+                ? "Saved beat is damaged and cannot be unlocked. Remove it or import a replacement."
+                : beatLockReason === "wrong-passphrase-or-tampered"
+                  ? "Saved beat could not be unlocked — wrong passphrase, or it was altered. Remove it or import a replacement."
+                  : privateTakes && !privateUnlocked
+                    ? "No beat loaded. Unlock to import one — it is encrypted with this document's passphrase."
+                    : "No beat loaded")}
           {beatName && beatPersisted ? (
             <>{" "}<span className="vp-perf__badge">Saved for this document</span></>
           ) : null}
+          {beatName && beatEncryption === "private" ? (
+            <>{" "}<span className="vp-perf__badge">Encrypted</span></>
+          ) : null}
+          {beatName && privateTakes && beatEncryption !== "private" ? (
+            <>{" "}<span className="vp-perf__badge">Not encrypted</span></>
+          ) : null}
         </span>
+        {beatName && privateTakes && beatEncryption !== "private" && (
+          <button
+            type="button" className="vp-perf__btn" disabled={encryptingBeat}
+            onClick={() => void encryptLegacyBeat()}
+          >
+            {encryptingBeat ? "Encrypting…" : "Encrypt beat"}
+          </button>
+        )}
         <button
-          type="button" className="vp-perf__btn" disabled={!beatName}
+          type="button" className="vp-perf__btn"
+          disabled={!beatName && !beatLockReason}
           onClick={() => void removeBeat()}
         >
           Remove beat
@@ -822,16 +1389,22 @@ export function PerformanceStrip({
           <label className="vp-perf__label" htmlFor="vp-perf-loop-a">A (s)</label>
           <input
             id="vp-perf-loop-a" className="vp-perf__num vp-perf__num--time"
-            type="number" min={0} step={0.1} value={loopStart}
+            type="number" min={0} step={0.1} value={loopStartText ?? String(loopStart)}
             onChange={(event) => {
-              const value = Number(event.target.value);
-              setLoopStart(value);
-              if (loopEnabled) applyLoop(value, loopEnd, true);
+              const text = event.target.value;
+              setLoopStartText(text);
+              const value = Number(text);
+              if (text.trim() && Number.isFinite(value)) {
+                setLoopStart(value);
+                if (loopEnabled) applyLoop(value, loopEnd, true);
+              }
             }}
+            onBlur={() => setLoopStartText(null)}
           />
           <button type="button" className="vp-perf__btn" disabled={!beatName}
             onClick={() => {
               const value = Math.round(beatTime * 10) / 10;
+              setLoopStartText(null);
               setLoopStart(value);
               if (loopEnabled) applyLoop(value, loopEnd, true);
             }}>
@@ -842,16 +1415,22 @@ export function PerformanceStrip({
           <label className="vp-perf__label" htmlFor="vp-perf-loop-b">B (s)</label>
           <input
             id="vp-perf-loop-b" className="vp-perf__num vp-perf__num--time"
-            type="number" min={0} step={0.1} value={loopEnd}
+            type="number" min={0} step={0.1} value={loopEndText ?? String(loopEnd)}
             onChange={(event) => {
-              const value = Number(event.target.value);
-              setLoopEnd(value);
-              if (loopEnabled) applyLoop(loopStart, value, true);
+              const text = event.target.value;
+              setLoopEndText(text);
+              const value = Number(text);
+              if (text.trim() && Number.isFinite(value)) {
+                setLoopEnd(value);
+                if (loopEnabled) applyLoop(loopStart, value, true);
+              }
             }}
+            onBlur={() => setLoopEndText(null)}
           />
           <button type="button" className="vp-perf__btn" disabled={!beatName}
             onClick={() => {
               const value = Math.round(beatTime * 10) / 10;
+              setLoopEndText(null);
               setLoopEnd(value);
               if (loopEnabled) applyLoop(loopStart, value, true);
             }}>
@@ -874,15 +1453,24 @@ export function PerformanceStrip({
         </span>
       </div>
 
+      </>)}
+
       {/* Recorder + takes */}
       <div className="vp-perf__row" aria-label="Voice recorder">
         <button
           type="button"
           className={`vp-perf__btn vp-perf__btn--record${recording ? " vp-perf__btn--recording" : ""}`}
           aria-pressed={recording}
+          disabled={recordBusy !== null || Boolean(effectiveRecordDisabledReason)}
           onClick={() => void toggleRecording()}
         >
-          {recording ? "Stop & save take" : "● Record take"}
+          {recordBusy === "starting"
+            ? "Starting mic…"
+            : recordBusy === "saving"
+              ? voiceNotes ? "Saving note…" : "Saving take…"
+              : recording
+                ? voiceNotes ? "Stop & save note" : "Stop & save take"
+                : voiceNotes ? "● Record voice note" : "● Record take"}
         </button>
         {recording ? (
           <>
@@ -896,8 +1484,15 @@ export function PerformanceStrip({
           </>
         ) : (
           <span className="vp-perf__muted">
-            Pins to {activeSectionLabel ?? (activeSectionId ? "the active section" : "this document")}
-            {" · "}{bpm} BPM · {timeSignatureText}{musicalKey ? ` · ${musicalKey}` : ""}
+            {effectiveRecordDisabledReason ??
+              (voiceNotes
+                ? `Pins to ${activeSectionLabel ?? (activeSectionId ? "the active section" : "this document")}`
+                : `Pins to ${activeSectionLabel ?? (activeSectionId ? "the active section" : "this document")} · ${bpm} BPM · ${timeSignatureText}${musicalKey ? ` · ${musicalKey}` : ""}`) +
+                (privateTakes
+                  ? voiceNotes
+                    ? " · Takes are encrypted with this document's passphrase"
+                    : " · Takes and beat are encrypted with this document's passphrase"
+                  : "")}
           </span>
         )}
         <button
@@ -908,17 +1503,33 @@ export function PerformanceStrip({
         </button>
       </div>
 
+      {recordStatus && (
+        <p className="vp-perf__muted" style={{ margin: 0 }} aria-live="polite">
+          {recordStatus}
+        </p>
+      )}
+
       {exportStatus && (
         <p className="vp-perf__muted" style={{ margin: 0 }} aria-live="polite">
           {exportStatus}
         </p>
       )}
 
+      {!privateTakes && !recordDisabledReason && takes.length > 0 && (
+        <p className="vp-perf__muted" style={{ margin: 0 }}>
+          Takes are stored unencrypted on this device, like this document.
+        </p>
+      )}
+
       {visibleTakes.length === 0 ? (
         <p className="vp-perf__muted" style={{ margin: 0 }}>
           {onlyThisSection
-            ? "No takes pinned to this section yet."
-            : "No takes yet — record one against this section."}
+            ? voiceNotes
+              ? "No voice notes pinned to this section yet."
+              : "No takes pinned to this section yet."
+            : voiceNotes
+              ? "No voice notes yet — record one against this section."
+              : "No takes yet — record one against this section."}
         </p>
       ) : (
         <ul className="vp-perf__takes">
@@ -935,7 +1546,44 @@ export function PerformanceStrip({
               >
                 {playingTakeId === take.id ? "Stop" : "Play"}
               </button>
-              <span style={{ fontWeight: 600 }}>{take.name}</span>
+              {renamingTakeId === take.id ? (
+                <span className="vp-perf__group">
+                  <input
+                    className="vp-perf__select vp-perf__rename"
+                    aria-label={`New name for ${take.name}`}
+                    value={renameText}
+                    autoFocus
+                    onChange={(event) => setRenameText(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void saveRename(take);
+                      if (event.key === "Escape") setRenamingTakeId(null);
+                    }}
+                  />
+                  <button type="button" className="vp-perf__btn"
+                    onClick={() => void saveRename(take)}>
+                    Save name
+                  </button>
+                  <button type="button" className="vp-perf__btn"
+                    onClick={() => setRenamingTakeId(null)}>
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <span style={{ fontWeight: 600 }}>{take.name}</span>
+                  <button
+                    type="button" className="vp-perf__btn"
+                    aria-label={`Rename ${take.name}`}
+                    disabled={Boolean(take.locked)}
+                    onClick={() => {
+                      setRenamingTakeId(take.id);
+                      setRenameText(take.name);
+                    }}
+                  >
+                    Rename
+                  </button>
+                </>
+              )}
               <span className="vp-perf__muted">{formatDurationMs(take.durationMs)}</span>
               <span className="vp-perf__muted">
                 {new Date(take.createdAt).toLocaleString()}
@@ -953,13 +1601,32 @@ export function PerformanceStrip({
               ) : (
                 <span className="vp-perf__muted">Whole document</span>
               )}
+              {takeStorageLabel(take, Boolean(privateTakes)) && (
+                <span className="vp-perf__badge">
+                  {takeStorageLabel(take, Boolean(privateTakes))}
+                </span>
+              )}
+              {privateTakes && take.encryption !== "private" && (
+                <button
+                  type="button" className="vp-perf__btn"
+                  disabled={!privateUnlocked || encryptingTakeId !== null}
+                  aria-label={`Encrypt ${take.name}`}
+                  onClick={() => void encryptLegacyTake(take)}
+                >
+                  {encryptingTakeId === take.id ? "Encrypting…" : "Encrypt"}
+                </button>
+              )}
               <button
                 type="button" className="vp-perf__btn" style={{ marginLeft: "auto" }}
-                disabled={exportingTakeId === take.id}
+                disabled={exportingTakeId !== null}
                 aria-label={`Export or share ${take.name}`}
                 onClick={() => void exportTakeHandler(take)}
               >
-                {exportingTakeId === take.id ? "Exporting…" : "Export"}
+                {exportingTakeId === take.id
+                  ? "Exporting…"
+                  : confirmExportId === take.id
+                    ? "Export decrypted?"
+                    : "Export"}
               </button>
               <button
                 type="button" className="vp-perf__btn"

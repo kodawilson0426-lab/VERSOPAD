@@ -154,21 +154,36 @@ export interface EntityContinuity {
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Mention pattern for a set of names/aliases: whole-word (Unicode
+ *  letters/digits and hyphens bind), case-insensitive, multi-word names
+ *  match across any run of spaces/tabs, and possessives count
+ *  ("Mary's coat", "Marys' coats" mention Mary; "Maryland" does not). */
+export function mentionPattern(names: readonly string[]): RegExp | null {
+  const clean = [...new Set(names.map((n) => n.replace(/\s+/g, " ").trim())
+    .filter((n) => n.length > 0))];
+  if (clean.length === 0) return null;
+  // Longest first so "Mary Jane" wins over "Mary" in one pass.
+  const alternatives = clean
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.split(" ").map(escapeRegExp).join("[ \\t]+"))
+    .join("|");
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}'’-])(${alternatives})` +
+      `(?!(?:(?![sS]['’](?![\\p{L}\\p{N}]))[\\p{L}\\p{N}-])` +
+      `|['’](?![sS](?![\\p{L}\\p{N}])|(?![\\p{L}\\p{N}])))`,
+    "giu",
+  );
+}
+
 /** Whole-word, case-insensitive mentions of name+aliases per section.
- *  Sections are located in bodyText via startLine/lineCount (contract).
- *  Multi-word names match across single spaces; apostrophes in names ok. */
+ *  Sections are located in bodyText via startLine/lineCount (contract). */
 export function findMentions(
   entity: Pick<BoardEntity, "name" | "aliases">,
   sections: readonly BoardSectionInput[],
   bodyText: string,
 ): EntityMention[] {
-  const names = [entity.name, ...entity.aliases].filter((n) => n.trim().length > 0);
-  if (names.length === 0) return [];
-  // Longest first so "Mary Jane" wins over "Mary" in one pass.
-  const pattern = new RegExp(
-    `(?<![A-Za-z'])(${names.sort((a, b) => b.length - a.length).map(escapeRegExp).join("|")})(?![A-Za-z'])`,
-    "gi",
-  );
+  const pattern = mentionPattern([entity.name, ...entity.aliases]);
+  if (!pattern) return [];
   const lines = bodyText ? bodyText.split("\n") : [];
   const out: EntityMention[] = [];
   for (const section of sections) {
@@ -205,6 +220,240 @@ export function continuityReport(
       orphan: entity.linkedSectionIds.length === 0 && totalMentions === 0,
     };
   });
+}
+
+/* ------------- Continuity: mention consistency (warn only) -------------
+ *
+ * These checks NEVER rewrite text or entities. They surface evidence a
+ * writer may want to fix by hand: two entities claiming the same
+ * name/alias, a capitalized near-spelling of a known name (likely typo
+ * variant), an alias that is never used while the name is (or the
+ * reverse), and a name form whose capitalization drifts from the
+ * entity's own spelling mid-sentence. */
+
+export type ConsistencyCode =
+  | "name-collision"
+  | "spelling-variant"
+  | "alias-unused"
+  | "name-unused"
+  | "case-variant";
+
+export interface ConsistencyIssue {
+  entityId: string;
+  entityName: string;
+  code: ConsistencyCode;
+  severity: "warn" | "info";
+  /** What was found in the text / other entity, when applicable. */
+  found?: string;
+  /** The entity's canonical form it may conflict with. */
+  expected?: string;
+  sectionId?: string;
+  /** 0-based bodyText line of first evidence. */
+  line?: number;
+  occurrences: number;
+  message: string;
+}
+
+const normalizeNameKey = (name: string) =>
+  name.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Bounded edit distance: returns >1 early when it cannot be 1.
+ *  Adjacent transposition counts as 1 (the classic typo). */
+function isEditDistanceOne(a: string, b: string): boolean {
+  if (a === b) return false;
+  const la = [...a], lb = [...b];
+  if (Math.abs(la.length - lb.length) > 1) return false;
+  if (la.length === lb.length) {
+    const diffs = la.map((ch, i) => (ch === lb[i] ? -1 : i)).filter((i) => i >= 0);
+    if (diffs.length === 1) return true;
+    if (diffs.length === 2) {
+      const [i, j] = diffs;
+      return j === i + 1 && la[i] === lb[j] && la[j] === lb[i];
+    }
+    return false;
+  }
+  const [shorter, longer] = la.length < lb.length ? [la, lb] : [lb, la];
+  let i = 0, j = 0, skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) { i++; j++; }
+    else if (!skipped) { skipped = true; j++; }
+    else return false;
+  }
+  return true;
+}
+
+interface SectionLine { sectionId: string; line: number; text: string }
+
+function sectionLines(
+  sections: readonly BoardSectionInput[], bodyText: string,
+): SectionLine[] {
+  const lines = bodyText ? bodyText.split("\n") : [];
+  const out: SectionLine[] = [];
+  for (const section of sections) {
+    const start = Math.max(0, Math.trunc(section.startLine) || 0);
+    const count = Math.max(0, Math.trunc(section.lineCount) || 0);
+    for (let i = 0; i < count && start + i < lines.length; i++) {
+      out.push({ sectionId: section.id, line: start + i, text: lines[start + i] });
+    }
+  }
+  return out;
+}
+
+export function consistencyIssues(
+  entities: readonly BoardEntity[],
+  sections: readonly BoardSectionInput[],
+  bodyText: string,
+): ConsistencyIssue[] {
+  const issues: ConsistencyIssue[] = [];
+  const lines = sectionLines(sections, bodyText);
+
+  // 1. Name/alias collisions across entities: mentions become ambiguous.
+  const claims = new Map<string, { form: string; owners: BoardEntity[] }>();
+  for (const entity of entities) {
+    for (const form of [entity.name, ...entity.aliases]) {
+      const key = normalizeNameKey(form);
+      if (!key) continue;
+      const claim = claims.get(key) ?? { form, owners: [] };
+      if (!claim.owners.some((owner) => owner.id === entity.id)) {
+        claim.owners.push(entity);
+      }
+      claims.set(key, claim);
+    }
+  }
+  for (const claim of claims.values()) {
+    if (claim.owners.length < 2) continue;
+    for (const owner of claim.owners) {
+      const others = claim.owners.filter((o) => o.id !== owner.id)
+        .map((o) => o.name).join(", ");
+      issues.push({
+        entityId: owner.id, entityName: owner.name,
+        code: "name-collision", severity: "warn",
+        found: claim.form, occurrences: 1,
+        message: `"${claim.form}" is claimed by both ${owner.name} and ${others} — mentions cannot tell them apart. Not changed; rename or drop the alias if that is wrong.`,
+      });
+    }
+  }
+
+  // Known capitalized tokens (for spelling-variant exclusion).
+  const knownTokens = new Set<string>();
+  for (const entity of entities) {
+    for (const form of [entity.name, ...entity.aliases]) {
+      for (const token of form.split(/[\s-]+/)) {
+        if (token) knownTokens.add(token.toLowerCase());
+      }
+    }
+  }
+  // Capitalized tokens in the text with first evidence + count.
+  const tokenEvidence = new Map<string, {
+    form: string; sectionId: string; line: number; occurrences: number;
+  }>();
+  const tokenPattern = /(?<![\p{L}\p{N}'’-])(\p{Lu}[\p{Ll}'’]+)(?![\p{L}\p{N}-])/gu;
+  for (const { sectionId, line, text } of lines) {
+    for (const match of text.matchAll(tokenPattern)) {
+      const form = match[1].replace(/['’]s$/i, "");
+      const key = form.toLowerCase();
+      const existing = tokenEvidence.get(key);
+      if (existing) existing.occurrences += 1;
+      else tokenEvidence.set(key, { form, sectionId, line, occurrences: 1 });
+    }
+  }
+
+  for (const entity of entities) {
+    // 2. Spelling variants: capitalized token one edit from a name token.
+    const nameTokens = [...new Set(
+      [entity.name, ...entity.aliases]
+        .flatMap((form) => form.split(/[\s-]+/))
+        .filter((token) => [...token].length >= 4),
+    )];
+    let variantCount = 0;
+    for (const token of nameTokens) {
+      for (const evidence of tokenEvidence.values()) {
+        if (variantCount >= 5) break;
+        const foundKey = evidence.form.toLowerCase();
+        if (knownTokens.has(foundKey)) continue;
+        if (!isEditDistanceOne(foundKey, token.toLowerCase())) continue;
+        variantCount += 1;
+        issues.push({
+          entityId: entity.id, entityName: entity.name,
+          code: "spelling-variant", severity: "warn",
+          found: evidence.form, expected: token,
+          sectionId: evidence.sectionId, line: evidence.line,
+          occurrences: evidence.occurrences,
+          message: `"${evidence.form}" looks like a spelling variant of ${entity.name} ("${token}") — check it; nothing was changed.`,
+        });
+      }
+    }
+
+    // 3/4. Name vs alias usage, counted in one pass (longest form wins,
+    // so "Mary Jane" does not also count for alias "Mary").
+    const forms = [entity.name, ...entity.aliases];
+    const formCounts = new Map(forms.map((form) => [normalizeNameKey(form), 0]));
+    const formsPattern = mentionPattern(forms);
+    if (formsPattern) {
+      for (const { text } of lines) {
+        for (const match of text.matchAll(formsPattern)) {
+          const key = normalizeNameKey(match[1]);
+          if (formCounts.has(key)) formCounts.set(key, (formCounts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    const nameUses = formCounts.get(normalizeNameKey(entity.name)) ?? 0;
+    const aliasUses = entity.aliases.map((alias) => ({
+      alias, uses: formCounts.get(normalizeNameKey(alias)) ?? 0,
+    }));
+    const anyAliasUsed = aliasUses.some(({ uses }) => uses > 0);
+    if (nameUses > 0) {
+      for (const { alias, uses } of aliasUses) {
+        if (uses === 0) {
+          issues.push({
+            entityId: entity.id, entityName: entity.name,
+            code: "alias-unused", severity: "info",
+            found: alias, expected: entity.name, occurrences: 0,
+            message: `Alias "${alias}" for ${entity.name} is never used in the text.`,
+          });
+        }
+      }
+    } else if (anyAliasUsed) {
+      issues.push({
+        entityId: entity.id, entityName: entity.name,
+        code: "name-unused", severity: "info",
+        expected: entity.name, occurrences: 0,
+        message: `${entity.name} is only ever mentioned by alias, never by that name.`,
+      });
+    }
+
+    // 5. Case drift: the name appears mid-sentence in a different case
+    // form than the entity's spelling (sentence starts are exempt, and
+    // ALL-CAPS screenplay cues are a format, not drift).
+    const pattern = mentionPattern([entity.name]);
+    if (pattern && /[\p{Ll}]/u.test(entity.name)) {
+      let drift: { form: string; sectionId: string; line: number } | null = null;
+      let occurrences = 0;
+      for (const { sectionId, line, text } of lines) {
+        for (const match of text.matchAll(pattern)) {
+          const form = match[1];
+          if (form === entity.name) continue;
+          if (form === form.toUpperCase() && /[\p{L}]/u.test(form)) continue;
+          const before = text.slice(0, match.index).trimEnd();
+          const sentenceStart = before === "" || /[.!?…]["'’”)]?$/.test(before);
+          if (sentenceStart && form === entity.name.toLowerCase()
+              .replace(/^./, (ch) => ch.toUpperCase())) continue;
+          occurrences += 1;
+          drift ??= { form, sectionId, line };
+        }
+      }
+      if (drift) {
+        issues.push({
+          entityId: entity.id, entityName: entity.name,
+          code: "case-variant", severity: "info",
+          found: drift.form, expected: entity.name,
+          sectionId: drift.sectionId, line: drift.line, occurrences,
+          message: `"${drift.form}" differs in capitalization from ${entity.name} — check it; nothing was changed.`,
+        });
+      }
+    }
+  }
+  return issues;
 }
 
 /** Card decoration: which entities are linked to / mention each card. */

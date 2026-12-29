@@ -1,12 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Pre-Android-12 backup rules (android:fullBackupContent).
-  The secure-store SharedPreferences hold Keystore-encrypted sync
-  credentials/tokens. The Keystore key never leaves the device, so
-  backed-up ciphertext is undecryptable elsewhere — exclude it rather
-  than ship useless secret-shaped data to a backup. Everything else
-  keeps the app's existing backup behavior.
+  Pre-Android-12 backup rules (android:fullBackupContent), lane I3.
+
+  Posture: NOTHING is backed up. The manifest sets
+  android:allowBackup="false", so on Android 11 and lower these rules
+  are not consulted at all; they exist as defense in depth (and as the
+  auditable statement of intent) so that flipping allowBackup back on
+  for some future harmless file cannot silently start shipping user
+  writing. Every domain is excluded wholesale (path=".") rather than
+  naming today's files, so storage added by future lanes fails closed
+  instead of failing open into a plaintext cloud backup.
+
+  What each domain holds today, and why it must not travel:
+  - database: versopad.db (+ -journal/-wal/-shm sidecars) — ordinary
+    documents in plaintext (title, body_json, body_text, metadata),
+    private entries as ciphertext but with plaintext metadata,
+    pronunciation overrides and saved words.
+  - root: app_webview/ — WebView localStorage (settings mixed with
+    snapshots containing body text, board entities, inbox/clipboard,
+    sync server config) and IndexedDB "versopad-audio" (voice takes
+    and imported beats). LocalStorage keys cannot be included
+    selectively; the LevelDB store is all-or-nothing, so settings
+    cannot be kept without also keeping writing.
+  - sharedpref: versopad-secure-store.xml (Keystore-encrypted sync
+    credentials; the Keystore key never leaves the device, so the
+    ciphertext is undecryptable elsewhere and must not ship as
+    secret-shaped data) and versopad-permissions.xml (mic
+    asked/granted booleans — harmless content, but restoring them to
+    a device where RECORD_AUDIO was never granted would misreport
+    the permission as permanently denied, so they are excluded too;
+    there is no harmless-and-correct inclusion).
+  - file / external: nothing of VersoPad's own today (no filesDir or
+    external-files use in app code); excluded so future use is
+    opt-in-by-rule-change, never accidental.
+  - device_*: device-protected storage equivalents; unused today,
+    excluded for the same fail-closed reason.
+
+  Share exports live in cacheDir/shared/; the cache directory is not
+  a backup domain and Android never includes it in Auto Backup or
+  device transfer, so no rule can or need name it.
+
+  The only backup path is the user's own passphrase-encrypted bundle
+  export / optional encrypted sync. See docs/lanes/I3-backup-posture.md.
 -->
 <full-backup-content>
-    <exclude domain="sharedpref" path="versopad-secure-store.xml" />
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="device_file" path="." />
+    <exclude domain="device_database" path="." />
+    <exclude domain="device_sharedpref" path="." />
 </full-backup-content>

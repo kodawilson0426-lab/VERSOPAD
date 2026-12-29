@@ -1,13 +1,18 @@
 package com.coldakoda.versopad
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.database.sqlite.SQLiteException
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -25,6 +30,9 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Base64
 import java.util.Locale
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONException
@@ -63,6 +71,15 @@ import org.json.JSONObject
  *   getLaunchOAuthUrl -> { url: string|null } (cold-start redirect,
  *                     consumed on read; warm redirects notify the
  *                     "oauthRedirect" listener event with { url })
+ *   secureStoreReset -> { reset: true }  (explicit recovery from an
+ *                     invalidated Keystore key; destructive, UI must
+ *                     confirm first — see SecureStore.reset)
+ *   micPermissionState -> { state, canAskAgain }  (granted |
+ *                     not_asked | denied | permanently_denied, so
+ *                     the recorder UI can distinguish "ask again"
+ *                     from "send the user to Settings")
+ *   openAppSettings -> { opened: boolean }  (system app-settings
+ *                     page; the permanently-denied mic recovery)
  *
  * Rejection codes:
  *   "NOT_FOUND"          unknown document id (load/save)
@@ -124,9 +141,27 @@ class VersoPadNativePlugin : Plugin() {
 
     private val pickInProgress = AtomicBoolean(false)
 
+    /**
+     * Bounds concurrent sync HTTP exchanges. Each request holds its
+     * request/response bodies in memory (up to the 32/64 MiB caps),
+     * so unbounded parallelism is a memory/thread exhaustion risk on
+     * a phone; excess calls reject BUSY instead of queueing bodies.
+     */
+    private val httpPermits = Semaphore(MAX_CONCURRENT_HTTP)
+
     override fun load() {
         store = DocumentStore(context)
         instance = this
+    }
+
+    override fun handleOnDestroy() {
+        // A stale plugin instance must not swallow OAuth redirects:
+        // hasListeners() can stay true on a dead bridge, so clear
+        // the static reference and let later redirects be held for
+        // getLaunchOAuthUrl instead of notified into the void.
+        if (instance === this) instance = null
+        pickInProgress.set(false)
+        super.handleOnDestroy()
     }
 
     // -- Documents (M0 semantics + v3 docType/metadata) -------------------
@@ -501,59 +536,163 @@ class VersoPadNativePlugin : Plugin() {
         mimeType: String,
         bytes: ByteArray,
     ) {
-        val uri = try {
-            writeShareFile(filename, bytes)
-        } catch (e: IOException) {
-            call.resolve(JSObject().apply { put("shared", false) })
-            return
+        // Writing up to MAX_SHARE_FILE_BYTES must not block the
+        // bridge thread (document autosave queues behind it).
+        val worker = Thread({
+            val uri = try {
+                writeShareFile(filename, bytes)
+            } catch (e: IOException) {
+                call.resolve(JSObject().apply { put("shared", false) })
+                return@Thread
+            } catch (e: RuntimeException) {
+                call.resolve(JSObject().apply { put("shared", false) })
+                return@Thread
+            }
+
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, filename)
+                putExtra(Intent.EXTRA_SUBJECT, filename)
+                clipData = ClipData.newRawUri(filename, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, filename).apply {
+                // ClipData + grant on the chooser itself as well as
+                // the send intent: some OEM choosers only propagate
+                // the URI grant to the chosen target from the
+                // chooser's clip data.
+                clipData = ClipData.newRawUri(filename, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val activity = activity
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                call.resolve(JSObject().apply { put("shared", false) })
+                return@Thread
+            }
+            activity.runOnUiThread {
+                // Re-check on the UI thread: the activity may have
+                // finished while the file was being written.
+                val shared = if (activity.isFinishing || activity.isDestroyed) {
+                    false
+                } else {
+                    try {
+                        activity.startActivity(chooser)
+                        true
+                    } catch (e: RuntimeException) {
+                        false // ActivityNotFoundException, SecurityException, ...
+                    }
+                }
+                call.resolve(JSObject().apply { put("shared", shared) })
+            }
+        }, "versopad-share-write")
+        try {
+            worker.start()
         } catch (e: RuntimeException) {
             call.resolve(JSObject().apply { put("shared", false) })
-            return
-        }
-
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, filename)
-            putExtra(Intent.EXTRA_SUBJECT, filename)
-            clipData = ClipData.newRawUri(filename, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(sendIntent, filename).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        val activity = activity
-        if (activity == null || activity.isFinishing) {
-            call.resolve(JSObject().apply { put("shared", false) })
-            return
-        }
-        activity.runOnUiThread {
-            val shared = try {
-                activity.startActivity(chooser)
-                true
-            } catch (e: RuntimeException) {
-                false // ActivityNotFoundException, SecurityException, ...
-            }
-            call.resolve(JSObject().apply { put("shared", shared) })
         }
     }
 
     private fun writeShareFile(filename: String, bytes: ByteArray): Uri {
-        val dir = File(context.cacheDir, SHARE_DIR)
-        if (!dir.exists() && !dir.mkdirs()) {
+        val shareRoot = File(context.cacheDir, SHARE_DIR)
+        if (!shareRoot.exists() && !shareRoot.mkdirs()) {
             throw IOException("Could not create share directory")
         }
+        pruneStaleShareFiles(shareRoot)
+        // One directory per share: re-sharing the same filename must
+        // never truncate a file a previous share target is still
+        // reading, and a failed write leaves no partial file behind
+        // under a name a later share would reuse.
+        val dir = File(
+            shareRoot,
+            "${System.currentTimeMillis()}-${UUID.randomUUID()}",
+        )
+        if (!dir.mkdirs()) throw IOException("Could not create share directory")
         // filename is validated to contain no path separators; verify the
         // canonical parent anyway so a share can never escape the cache dir.
-        val file = File(dir, filename)
+        val file = File(dir, shareFileNameOnDisk(filename))
         if (file.canonicalFile.parentFile != dir.canonicalFile) {
             throw IOException("Invalid share filename")
         }
-        FileOutputStream(file).use { out -> out.write(bytes) }
+        try {
+            FileOutputStream(file).use { out -> out.write(bytes) }
+        } catch (e: IOException) {
+            file.delete()
+            dir.delete()
+            throw e
+        }
         // Authority matches the FileProvider declared in AndroidManifest.xml
         // (${applicationId}.fileprovider, cache-path "." covers cacheDir).
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    /**
+     * Best-effort removal of share files older than a day (including
+     * flat files written by older builds). Without this, every
+     * export — up to 64 MiB — would accumulate in cache forever.
+     * A share target still reading after 24h is not a real case;
+     * failures here never block the current share.
+     */
+    private fun pruneStaleShareFiles(shareRoot: File) {
+        try {
+            val cutoff = System.currentTimeMillis() - SHARE_RETENTION_MS
+            shareRoot.listFiles()?.forEach { child ->
+                if (child.lastModified() in 1 until cutoff) {
+                    if (child.isDirectory) {
+                        child.listFiles()?.forEach { it.delete() }
+                    }
+                    child.delete()
+                }
+            }
+        } catch (e: RuntimeException) {
+            // Pruning is housekeeping only.
+        }
+    }
+
+    /**
+     * Filename as stored on disk. validatedFilename caps characters,
+     * but filesystems cap bytes (255): a 255-character name of
+     * multibyte characters would fail the write outright. Truncate
+     * the stem on a code-point boundary, preserving the extension,
+     * so the share still happens under a near-identical name.
+     */
+    private fun shareFileNameOnDisk(filename: String): String {
+        if (filename.toByteArray(Charsets.UTF_8).size <= MAX_FILENAME_BYTES) {
+            return filename
+        }
+        val dot = filename.lastIndexOf('.')
+        val rawExtension = if (dot > 0) filename.substring(dot) else ""
+        // An absurdly long "extension" is really part of the stem;
+        // preserving it would defeat the byte cap.
+        val extension = if (rawExtension.toByteArray(Charsets.UTF_8).size <= 32) {
+            rawExtension
+        } else {
+            ""
+        }
+        val stem = if (extension.isNotEmpty()) {
+            filename.substring(0, dot)
+        } else {
+            filename
+        }
+        val budget = MAX_FILENAME_BYTES -
+            extension.toByteArray(Charsets.UTF_8).size
+        val truncated = StringBuilder()
+        var used = 0
+        var index = 0
+        while (index < stem.length) {
+            val codePoint = stem.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            val byteCount = String(Character.toChars(codePoint))
+                .toByteArray(Charsets.UTF_8).size
+            if (used + byteCount > budget) break
+            truncated.appendCodePoint(codePoint)
+            used += byteCount
+            index += charCount
+        }
+        val safeStem = truncated.toString().trimEnd('.', ' ')
+            .ifEmpty { "versopad-export" }
+        return safeStem + extension
     }
 
     // -- Pick a text file ---------------------------------------------------
@@ -601,7 +740,11 @@ class VersoPadNativePlugin : Plugin() {
             return
         }
         // Read off the UI thread: up to MAX_PICK_BYTES of I/O + decoding.
-        Thread({ readPickedFile(call, uri) }, "versopad-pick-read").start()
+        try {
+            Thread({ readPickedFile(call, uri) }, "versopad-pick-read").start()
+        } catch (e: RuntimeException) {
+            call.reject("Picked file could not be read", CODE_READ_ERROR)
+        }
     }
 
     private fun readPickedFile(call: PluginCall, uri: Uri) {
@@ -685,6 +828,10 @@ class VersoPadNativePlugin : Plugin() {
         val name = (displayName ?: uri.lastPathSegment ?: "picked-file.txt")
             .substringAfterLast('/')
             .substringAfterLast('\\')
+            // A provider-supplied display name is untrusted text:
+            // strip control and bidi-override characters so it
+            // cannot spoof its own extension in the UI.
+            .filter { it.code >= 0x20 && it.code != 0x7F && it !in BIDI_CONTROLS }
             .trim()
             .take(MAX_FILENAME_LENGTH)
             .ifEmpty { "picked-file.txt" }
@@ -753,6 +900,100 @@ class VersoPadNativePlugin : Plugin() {
     }
 
     /**
+     * Explicit recovery from an invalidated Keystore key or damaged
+     * store. Destructive: every saved secret is removed and must be
+     * re-entered. The UI must confirm with the user first; this is
+     * never called automatically.
+     */
+    @PluginMethod
+    fun secureStoreReset(call: PluginCall) = guard(call) {
+        try {
+            secureStore.reset()
+        } catch (e: SecureStore.SecureStoreException) {
+            call.reject(e.message ?: "Secure store failure", CODE_SECURE_STORE_ERROR)
+            return@guard
+        }
+        call.resolve(JSObject().apply { put("reset", true) })
+    }
+
+    /**
+     * Microphone permission state for the recorder UI:
+     * granted / not_asked / denied (can ask again) /
+     * permanently_denied (only Settings can re-enable it). Android
+     * cannot distinguish not_asked from permanently_denied by
+     * itself, so this combines the live permission + rationale
+     * flags with MainActivity's asked/last-granted bookkeeping.
+     */
+    @PluginMethod
+    fun micPermissionState(call: PluginCall) = guard(call) {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val prefs = context.getSharedPreferences(
+            MainActivity.MIC_PREFS, Context.MODE_PRIVATE,
+        )
+        val asked = prefs.getBoolean(MainActivity.MIC_PREF_ASKED, false)
+        val lastGranted = prefs.getBoolean(
+            MainActivity.MIC_PREF_LAST_GRANTED, false,
+        )
+        val currentActivity = activity
+        val canAskAgain = !granted && currentActivity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                currentActivity, Manifest.permission.RECORD_AUDIO,
+            )
+        val state = when {
+            granted -> "granted"
+            // Granted before, now revoked (Settings): Android will
+            // show the prompt again, so this is not permanent.
+            !asked || lastGranted -> "not_asked"
+            canAskAgain -> "denied"
+            else -> "permanently_denied"
+        }
+        call.resolve(
+            JSObject().apply {
+                put("state", state)
+                put("canAskAgain", state == "not_asked" || state == "denied")
+            },
+        )
+    }
+
+    /**
+     * Opens VersoPad's system app-settings page — the recovery path
+     * when the mic permission is permanently denied. Resolves
+     * {opened:false} instead of rejecting when no settings activity
+     * can be shown, mirroring share semantics.
+     */
+    @PluginMethod
+    fun openAppSettings(call: PluginCall) = guard(call) {
+        val currentActivity = activity
+        if (currentActivity == null ||
+            currentActivity.isFinishing || currentActivity.isDestroyed
+        ) {
+            call.resolve(JSObject().apply { put("opened", false) })
+            return@guard
+        }
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        )
+        currentActivity.runOnUiThread {
+            val opened = if (currentActivity.isFinishing ||
+                currentActivity.isDestroyed
+            ) {
+                false
+            } else {
+                try {
+                    currentActivity.startActivity(intent)
+                    true
+                } catch (e: RuntimeException) {
+                    false
+                }
+            }
+            call.resolve(JSObject().apply { put("opened", opened) })
+        }
+    }
+
+    /**
      * One sync HTTP request. Validation runs on the bridge thread;
      * the network exchange runs on a worker thread so a slow server
      * never blocks document autosave behind it. Rejection messages
@@ -761,7 +1002,15 @@ class VersoPadNativePlugin : Plugin() {
     @PluginMethod
     fun httpRequest(call: PluginCall) = guard(call) {
         val request = validatedHttpRequest(call)
-        Thread({
+        if (!httpPermits.tryAcquire()) {
+            call.reject(
+                "Too many sync requests are already running; " +
+                    "wait for one to finish and try again.",
+                CODE_BUSY,
+            )
+            return@guard
+        }
+        val worker = Thread({
             try {
                 val response = HttpBridge.execute(request)
                 val headers = JSObject()
@@ -784,8 +1033,20 @@ class VersoPadNativePlugin : Plugin() {
                         "and connection.",
                     CODE_NETWORK_ERROR,
                 )
+            } finally {
+                httpPermits.release()
             }
-        }, "versopad-http").start()
+        }, "versopad-http")
+        try {
+            worker.start()
+        } catch (e: RuntimeException) {
+            httpPermits.release()
+            call.reject(
+                "Network request failed. Check the server address " +
+                    "and connection.",
+                CODE_NETWORK_ERROR,
+            )
+        }
     }
 
     // -- OAuth connect (D1): external browser + redirect capture ----------
@@ -801,7 +1062,12 @@ class VersoPadNativePlugin : Plugin() {
     @PluginMethod
     fun openExternalUrl(call: PluginCall) = guard(call) {
         val raw = requiredString(call, "url")
-        if (raw.isEmpty() || raw.length > MAX_HTTP_URL_LENGTH) {
+        // Uri.parse is lenient about spaces/controls/backslashes
+        // that a browser would interpret differently; refuse them
+        // so the URL opened is exactly the URL validated.
+        if (raw.isEmpty() || raw.length > MAX_HTTP_URL_LENGTH ||
+            raw.any { it <= ' ' || it.code == 0x7F || it == '\\' }
+        ) {
             throw InvalidArgument("url must be a non-empty https URL")
         }
         val uri = Uri.parse(raw)
@@ -813,7 +1079,9 @@ class VersoPadNativePlugin : Plugin() {
             )
         }
         val currentActivity = activity
-        if (currentActivity == null) {
+        if (currentActivity == null ||
+            currentActivity.isFinishing || currentActivity.isDestroyed
+        ) {
             call.reject(
                 "No browser is available to open sign-in.",
                 CODE_EXTERNAL_URL_UNAVAILABLE,
@@ -821,12 +1089,21 @@ class VersoPadNativePlugin : Plugin() {
             return@guard
         }
         currentActivity.runOnUiThread {
+            if (currentActivity.isFinishing || currentActivity.isDestroyed) {
+                call.reject(
+                    "No browser is available to open sign-in.",
+                    CODE_EXTERNAL_URL_UNAVAILABLE,
+                )
+                return@runOnUiThread
+            }
             try {
                 currentActivity.startActivity(
                     Intent(Intent.ACTION_VIEW, uri),
                 )
                 call.resolve(JSObject().apply { put("opened", true) })
-            } catch (e: ActivityNotFoundException) {
+            } catch (e: RuntimeException) {
+                // ActivityNotFoundException (no browser),
+                // SecurityException (blocked intent), ...
                 call.reject(
                     "No browser is available to open sign-in.",
                     CODE_EXTERNAL_URL_UNAVAILABLE,
@@ -856,7 +1133,14 @@ class VersoPadNativePlugin : Plugin() {
 
     private class InvalidArgument(message: String) : Exception(message)
 
-    /** Runs [block], mapping validation/storage failures to rejections. */
+    /**
+     * Runs [block], mapping validation/storage failures to
+     * rejections. The RuntimeException catch-all is deliberate
+     * device hardening: an unexpected native failure (corrupt row,
+     * provider quirk, uninitialized store) must reject the call so
+     * JS can show an error, never crash the app mid-writing. The
+     * message stays generic — exception text can embed user data.
+     */
     private fun guard(call: PluginCall, block: () -> Unit) {
         try {
             block()
@@ -866,6 +1150,8 @@ class VersoPadNativePlugin : Plugin() {
             call.reject(e.message ?: "Invalid argument", CODE_INVALID_ARGUMENT)
         } catch (e: SQLiteException) {
             call.reject("Storage failure: ${e.message}", CODE_STORAGE_ERROR)
+        } catch (e: RuntimeException) {
+            call.reject("Native operation failed", CODE_NATIVE_ERROR)
         }
     }
 
@@ -1328,7 +1614,10 @@ class VersoPadNativePlugin : Plugin() {
             filename.length > MAX_FILENAME_LENGTH ||
             filename == "." ||
             filename == ".." ||
-            filename.any { it == '/' || it == '\\' || it.code < 0x20 || it.code == 0x7F }
+            filename.any {
+                it == '/' || it == '\\' || it.code < 0x20 ||
+                    it.code == 0x7F || it in BIDI_CONTROLS
+            }
         ) {
             throw InvalidArgument(
                 "filename must be a plain file name of at most " +
@@ -1635,6 +1924,17 @@ class VersoPadNativePlugin : Plugin() {
         // must not OOM the app. Real cmudict.tsv is a few MB.
         const val MAX_DICTIONARY_BYTES = 256L * 1024 * 1024
         const val SHARE_DIR = "shared"
+        const val SHARE_RETENTION_MS = 24L * 60 * 60 * 1000
+        const val MAX_FILENAME_BYTES = 240
+        const val MAX_CONCURRENT_HTTP = 8
+        const val MAX_DELIVERED_OAUTH_HASHES = 16
+
+        /** Bidi/format controls that can spoof a displayed filename. */
+        val BIDI_CONTROLS: Set<Char> = setOf(
+            '\u200E', '\u200F', '\u202A', '\u202B', '\u202C',
+            '\u202D', '\u202E', '\u2066', '\u2067', '\u2068',
+            '\u2069', '\uFEFF',
+        )
 
         /**
          * Body of a freshly created document: an empty ProseMirror doc with
@@ -1675,22 +1975,54 @@ class VersoPadNativePlugin : Plugin() {
         private var pendingOAuthUrl: String? = null
 
         /**
+         * Hashes of redirect URLs already delivered in this process,
+         * newest last. Activity recreation (font-scale change,
+         * don't-keep-activities) replays the original VIEW intent
+         * through onCreate, and authorization codes are single-use:
+         * delivering the same URL twice would make JS retry a spent
+         * code. Only hashes are kept, never the code itself.
+         */
+        private val deliveredOAuthHashes = LinkedHashSet<String>()
+
+        /**
          * Entry point for MainActivity deep links. Anything that is not
          * exactly com.coldakoda.versopad://oauth/google|dropbox (no
          * credentials, port, or fragment) is dropped silently. Warm
          * start (JS listener registered): notify the bridge event.
-         * Otherwise hold for getLaunchOAuthUrl (cold start).
+         * Otherwise hold for getLaunchOAuthUrl (cold start). Exact
+         * duplicates within the process are delivered only once.
          */
         @JvmStatic
         fun handleOAuthRedirectUrl(raw: String?) {
             if (raw == null || !isValidOAuthRedirectUrl(raw)) return
+            val hash = MessageDigest.getInstance("SHA-256")
+                .digest(raw.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            synchronized(pendingOAuthLock) {
+                if (!deliveredOAuthHashes.add(hash)) return
+                while (deliveredOAuthHashes.size > MAX_DELIVERED_OAUTH_HASHES) {
+                    deliveredOAuthHashes.remove(deliveredOAuthHashes.first())
+                }
+            }
             val plugin = instance
-            if (plugin != null && plugin.hasListeners(OAUTH_REDIRECT_EVENT)) {
-                plugin.notifyListeners(
-                    OAUTH_REDIRECT_EVENT,
-                    JSObject().apply { put("url", raw) },
-                )
-                return
+            val pluginActivity = plugin?.activity
+            if (plugin != null &&
+                pluginActivity != null &&
+                !pluginActivity.isFinishing &&
+                !pluginActivity.isDestroyed &&
+                plugin.hasListeners(OAUTH_REDIRECT_EVENT)
+            ) {
+                try {
+                    plugin.notifyListeners(
+                        OAUTH_REDIRECT_EVENT,
+                        JSObject().apply { put("url", raw) },
+                    )
+                    return
+                } catch (e: RuntimeException) {
+                    // Bridge died between the check and the notify:
+                    // fall through and hold the URL instead of
+                    // losing the sign-in return entirely.
+                }
             }
             synchronized(pendingOAuthLock) { pendingOAuthUrl = raw }
         }

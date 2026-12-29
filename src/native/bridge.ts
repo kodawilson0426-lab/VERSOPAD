@@ -129,6 +129,10 @@ interface VersoPadNativePluginV3
     docType?: DocumentType;
     metadata?: DocumentMetadataV3;
   }): Promise<{ document: VersoDocumentV3 }>;
+  /** G1 native hardening additions (additive plugin methods). */
+  secureStoreReset(): Promise<{ reset: boolean }>;
+  micPermissionState(): Promise<{ state: string; canAskAgain: boolean }>;
+  openAppSettings(): Promise<{ opened: boolean }>;
 }
 
 /** Analysis/rhyme schema (contract v2). Storage schema stays 1. */
@@ -298,6 +302,26 @@ export type PickTextFileResult =
 export interface SecureStoreSetResult { persistent: boolean }
 export interface SecureStoreGetResult { value: string | null; persistent: boolean }
 export interface SecureStoreDeleteResult { deleted: boolean; persistent: boolean }
+export interface SecureStoreResetResult { reset: true; persistent: boolean }
+
+/**
+ * Microphone permission state (G1). Native reports exactly the first
+ * four; "unknown" is the honest browser fallback when the
+ * Permissions API cannot answer — it must never be treated as
+ * denied or as granted.
+ */
+export type MicPermissionState =
+  | 'granted'
+  | 'not_asked'
+  | 'denied'
+  | 'permanently_denied'
+  | 'unknown';
+
+export interface MicPermissionResult {
+  state: MicPermissionState;
+  /** True when tapping Record can still show a permission prompt. */
+  canAskAgain: boolean;
+}
 
 export interface HttpRequestOptions {
   url: string;
@@ -770,6 +794,94 @@ export async function secureStoreDelete(options: {
     return { deleted, persistent };
   }
   return { deleted: secureStoreMemory.delete(key), persistent: false };
+}
+
+/**
+ * DESTRUCTIVE recovery (G1): delete every secure-store entry and the
+ * Keystore key itself, for an invalidated/damaged key that can no
+ * longer decrypt anything. Every saved secret (WebDAV credentials,
+ * OAuth tokens) must be re-entered afterwards. The UI MUST confirm
+ * with the user first; this is never called automatically. Browser
+ * fallback clears the in-memory store and reports persistent:false.
+ */
+export async function secureStoreReset(): Promise<SecureStoreResetResult> {
+  if (isNative()) {
+    const result = await NativePlugin.secureStoreReset();
+    if ((result as { reset?: unknown } | null)?.reset !== true) {
+      throw malformed('secureStoreReset result');
+    }
+    return { reset: true, persistent: true };
+  }
+  secureStoreMemory.clear();
+  return { reset: true, persistent: false };
+}
+
+/**
+ * Microphone permission state without prompting (G1): granted /
+ * not_asked / denied (prompt can be shown again) /
+ * permanently_denied (only system Settings can re-enable it — pair
+ * with openAppSettings). Reading state never requests permission;
+ * the prompt still happens only on an explicit Record tap.
+ * Browser fallback asks the Permissions API when available
+ * (granted/denied/prompt); a browser "denied" is reported as
+ * denied, never permanently_denied, because site settings are not
+ * the Android app-settings page. When the API cannot answer, the
+ * state is honestly "unknown".
+ */
+export async function micPermissionState(): Promise<MicPermissionResult> {
+  if (isNative()) {
+    const result = await NativePlugin.micPermissionState();
+    const state = (result as { state?: unknown } | null)?.state;
+    const canAskAgain = (result as { canAskAgain?: unknown } | null)?.canAskAgain;
+    if (
+      state !== 'granted' &&
+      state !== 'not_asked' &&
+      state !== 'denied' &&
+      state !== 'permanently_denied'
+    ) {
+      throw malformed('micPermissionState result');
+    }
+    if (typeof canAskAgain !== 'boolean') {
+      throw malformed('micPermissionState result');
+    }
+    return { state, canAskAgain };
+  }
+  try {
+    const permissions = (
+      globalThis as {
+        navigator?: {
+          permissions?: {
+            query(descriptor: { name: string }): Promise<{ state: string }>;
+          };
+        };
+      }
+    ).navigator?.permissions;
+    if (!permissions) return { state: 'unknown', canAskAgain: true };
+    const status = await permissions.query({ name: 'microphone' });
+    if (status.state === 'granted') return { state: 'granted', canAskAgain: false };
+    if (status.state === 'denied') return { state: 'denied', canAskAgain: false };
+    if (status.state === 'prompt') return { state: 'not_asked', canAskAgain: true };
+    return { state: 'unknown', canAskAgain: true };
+  } catch {
+    return { state: 'unknown', canAskAgain: true };
+  }
+}
+
+/**
+ * Open VersoPad's system app-settings page (G1) — the recovery path
+ * when the mic permission is permanently denied. Resolves
+ * {opened:false} when no settings page can be shown (including the
+ * browser fallback, which has no app-settings page); callers must
+ * say so instead of pretending Settings opened.
+ */
+export async function openAppSettings(): Promise<{ opened: boolean }> {
+  if (isNative()) {
+    const result = await NativePlugin.openAppSettings();
+    const opened = (result as { opened?: unknown } | null)?.opened;
+    if (typeof opened !== 'boolean') throw malformed('openAppSettings result');
+    return { opened };
+  }
+  return { opened: false };
 }
 
 /** Browser-dev secure store: process memory only, by design. */

@@ -22,9 +22,18 @@ export function SaveStatus({ state, lastSavedAt, onRetry }: SaveStatusProps) {
       className={`vp-save-status vp-save-status--${state}`}
       role="status"
       aria-live="polite"
+      aria-label={
+        state === "saved" && lastSavedAt
+          ? `${label} at ${formatClockTime(lastSavedAt)}`
+          : label
+      }
+      style={{ minWidth: 0, maxWidth: "min(52vw, 320px)" }}
     >
       <span className="vp-save-status__dot" aria-hidden={true} />
-      <span className="vp-save-status__text">
+      <span
+        className="vp-save-status__text"
+        style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
+      >
         {label}
         {state === "saved" && lastSavedAt ? (
           <span className="vp-save-status__text--saved-time">
@@ -34,7 +43,12 @@ export function SaveStatus({ state, lastSavedAt, onRetry }: SaveStatusProps) {
         ) : null}
       </span>
       {state === "error" && (
-        <button type="button" className="vp-save-status__retry" onClick={onRetry}>
+        <button
+          type="button"
+          className="vp-save-status__retry"
+          onClick={onRetry}
+          style={{ minHeight: 44, minWidth: 44, flexShrink: 0 }}
+        >
           Retry
         </button>
       )}

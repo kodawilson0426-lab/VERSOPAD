@@ -1,7 +1,14 @@
 import type { CSSProperties } from "react";
 import { docTypeDefaults } from "../board";
-import type { LibraryDocumentSummary } from "../screens/libraryWiring";
-import { isPrivateSummary } from "../screens/libraryWiring";
+import type {
+  LibraryDocumentSummary,
+  LibrarySearchSnippet,
+} from "../screens/libraryWiring";
+import {
+  DOC_TYPE_SPINE,
+  cardEntranceDelayMs,
+  isPrivateSummary,
+} from "../screens/libraryWiring";
 import { TrashIcon } from "../icons";
 import { formatUpdatedAt, pluralize } from "./format";
 
@@ -13,6 +20,13 @@ interface DocumentCardProps {
   onRequestDelete: (id: string) => void;
   onCancelDelete: () => void;
   onConfirmDelete: (id: string) => void;
+  /** Position in the list, for the capped entrance stagger. */
+  index?: number;
+  /**
+   * Search body context (plain documents only — the search index
+   * never produces one for a private entry).
+   */
+  snippet?: LibrarySearchSnippet | null;
 }
 
 export function DocumentCard({
@@ -23,18 +37,26 @@ export function DocumentCard({
   onRequestDelete,
   onCancelDelete,
   onConfirmDelete,
+  index = 0,
+  snippet = null,
 }: DocumentCardProps) {
   const title = doc.title.trim();
   const displayTitle = title || "Untitled";
-  const typeLabel = docTypeDefaults(doc.docType).label;
+  const defaults = docTypeDefaults(doc.docType);
+  const typeLabel = defaults.label;
   const isPrivate = isPrivateSummary(doc);
   // Folder/tags only ever come from stored metadata; a private
   // document's real folder/tags are inside its ciphertext and are
   // never shown here.
   const folder = isPrivate ? undefined : doc.metadata.folder;
   const tags = isPrivate ? [] : (doc.metadata.tags ?? []);
+  const cardStyle = {
+    "--vp-g6-spine": DOC_TYPE_SPINE[doc.docType],
+    animationDelay: `${cardEntranceDelayMs(index)}ms`,
+  } as CSSProperties;
   return (
-    <li className="vp-doc-card">
+    <li className="vp-doc-card vp-g6-card" style={cardStyle}>
+      <span className="vp-g6-spine" aria-hidden={true} />
       <div className="vp-doc-card__row">
         <button
           type="button"
@@ -52,6 +74,9 @@ export function DocumentCard({
             {displayTitle}
           </span>
           <span className="vp-doc-card__meta">
+            <span className="vp-g6-type-mark" aria-hidden={true}>
+              {defaults.iconText}
+            </span>
             <span>{typeLabel}</span>
             {isPrivate && (
               <>
@@ -83,6 +108,18 @@ export function DocumentCard({
               </>
             )}
           </span>
+          {snippet && !isPrivate && (
+            <span className="vp-g6-snippet">
+              {snippet.text.slice(0, snippet.highlightStart)}
+              <mark>
+                {snippet.text.slice(
+                  snippet.highlightStart,
+                  snippet.highlightEnd,
+                )}
+              </mark>
+              {snippet.text.slice(snippet.highlightEnd)}
+            </span>
+          )}
         </button>
         <button
           type="button"

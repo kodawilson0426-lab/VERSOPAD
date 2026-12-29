@@ -49,7 +49,9 @@ export function takeFileName(
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/\.+$/, "");
+    .replace(/^\.+/, "")
+    .replace(/\.+$/, "")
+    .trim();
   // Drop a trailing extension we are about to re-add (or a wrong audio
   // one) so names never end up "take.webm.webm" / "take.wav.webm".
   const known = new Set(Object.values(MIME_EXTENSIONS));
@@ -57,9 +59,12 @@ export function takeFileName(
   if (dot > 0 && known.has(base.slice(dot + 1).toLowerCase())) {
     base = base.slice(0, dot).trim();
   }
+  if (known.has(base.toLowerCase())) base = ""; // name was just ".webm"
   if (!base) base = "VersoPad take";
   const room = MAX_FILE_NAME - extension.length - 1;
-  if (base.length > room) base = base.slice(0, room).trimEnd();
+  if ([...base].length > room) {
+    base = [...base].slice(0, room).join("").trimEnd();
+  }
   return `${base}.${extension}`;
 }
 
@@ -71,7 +76,7 @@ export interface ExportableAudio {
 
 /** Blob + file name for a take, ready for share/download/native code. */
 export function buildTakeExport(take: VoiceTake, blob: Blob): ExportableAudio {
-  const mimeType = blob.type || take.mimeType;
+  const mimeType = blob.type || take.mimeType || "audio/webm";
   return { blob, fileName: takeFileName(take.name, mimeType), mimeType };
 }
 
@@ -125,10 +130,13 @@ export function browserExportEnv(): TakeExportEnv {
       anchor.download = fileName;
       anchor.style.display = "none";
       document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      // Give the browser a beat to start the download before revoking.
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      try {
+        anchor.click();
+      } finally {
+        anchor.remove();
+        // Give the browser a beat to start the download before revoking.
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
     };
   }
   return env;
@@ -146,15 +154,25 @@ export async function exportTake(
   env: TakeExportEnv = browserExportEnv(),
   options: { preferShare?: boolean } = {},
 ): Promise<TakeExportResult> {
+  if (!blob || blob.size === 0) {
+    throw new Error("That take is empty, so there is nothing to export.");
+  }
   const audio = buildTakeExport(take, blob);
   const file = toExportFile(audio);
-  const canShare =
-    options.preferShare !== false &&
-    typeof env.share === "function" &&
-    (env.canShareFiles ? env.canShareFiles(file) : file instanceof File);
+  let canShare = false;
+  try {
+    canShare =
+      options.preferShare !== false &&
+      typeof env.share === "function" &&
+      (env.canShareFiles ? env.canShareFiles(file) : file instanceof File);
+  } catch {
+    // Some WebViews throw from canShare instead of returning false;
+    // that must fall through to download, not fail the export.
+    canShare = false;
+  }
   if (canShare && env.share) {
     try {
-      await env.share({ title: take.name, files: [file] });
+      await env.share({ title: take.name || audio.fileName, files: [file] });
       return { method: "share", fileName: audio.fileName };
     } catch (error) {
       if (isAbortError(error)) {

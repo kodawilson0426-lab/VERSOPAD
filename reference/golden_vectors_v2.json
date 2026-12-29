@@ -2188,6 +2188,179 @@
         ],
         "dictionaryLoaded": true
       }
+    },
+    {
+      "name": "search-slant-shared-tail-strength",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat",
+        "overrides": {
+          "zattat": "Z AE1 T AH0 T"
+        }
+      },
+      "expected": {
+        "results": [
+          {
+            "word": "bat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "flat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "hat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "zattat",
+            "syllables": 2,
+            "stress": "10",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "cast",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "last",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          }
+        ],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-assonance-shared-tail-strength",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "cat",
+        "strictness": 0.4,
+        "overrides": {
+          "zatta": "Z AE1 T AH0"
+        }
+      },
+      "expected": {
+        "results": [
+          {
+            "word": "bat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "flat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "hat",
+            "syllables": 1,
+            "stress": "1",
+            "score": 1,
+            "kind": "perfect"
+          },
+          {
+            "word": "cast",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "last",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.75,
+            "kind": "slant"
+          },
+          {
+            "word": "zatta",
+            "syllables": 2,
+            "stress": "10",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "cab",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "can",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "cap",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          },
+          {
+            "word": "tag",
+            "syllables": 1,
+            "stress": "1",
+            "score": 0.55,
+            "kind": "assonance"
+          }
+        ],
+        "dictionaryLoaded": true
+      }
+    },
+    {
+      "name": "search-multisyllabic-before-perfect",
+      "kind": "rhymeSearch",
+      "input": {
+        "word": "present",
+        "overrides": {
+          "asent": "AH0 S EH1 N T",
+          "zpresent": "AH0 K EH1 Z AH0 N T"
+        }
+      },
+      "expected": {
+        "results": [
+          {
+            "word": "zpresent",
+            "syllables": 3,
+            "stress": "010",
+            "score": 1,
+            "kind": "multisyllabic"
+          },
+          {
+            "word": "asent",
+            "syllables": 2,
+            "stress": "01",
+            "score": 1,
+            "kind": "perfect"
+          }
+        ],
+        "dictionaryLoaded": true
+      }
     }
   ]
 }

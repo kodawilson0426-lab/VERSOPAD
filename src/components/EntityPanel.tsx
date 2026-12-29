@@ -35,7 +35,7 @@
  * Styling: inline styles over design tokens, same as BoardView. No assets.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { DocumentType } from "../contract";
 import type { BoardSectionInput } from "../board/board";
@@ -47,10 +47,12 @@ import {
 import type { BoardEntity, EntityKind } from "../board/entities";
 import {
   continuityWarnings, danglingLinkWarnings, draftFromEntity,
+  entityConsistencyWarnings,
   emptyEntityDraft, formatListInput, isEntityDraftDirty, orderedEntityKinds,
   validateEntityDraft,
 } from "../board/panels";
 import type { ContinuityWarning, EntityDraft, EntityDraftValue } from "../board/panels";
+import { useDialogFocusTrap } from "../creative/panelUi";
 
 export interface EntityPanelProps {
   entities: readonly BoardEntity[];
@@ -65,6 +67,9 @@ export interface EntityPanelProps {
   onSelectSection?: (sectionId: string) => void;
   isPrivateDocument?: boolean;
   readOnly?: boolean;
+  /** Sheet-host contract (J2): supply only when hosted in a modal
+   *  sheet; enables the focus trap + Escape-to-close. Omit inline. */
+  onRequestClose?: () => void;
 }
 
 const c = {
@@ -76,7 +81,8 @@ const c = {
   accent: "var(--vp-color-accent, #e8b34b)",
   accentSoft: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
   danger: "var(--vp-color-danger, #f0716b)",
-  warnSoft: "var(--vp-color-warn-soft, rgba(240,113,107,0.12))",
+  warn: "var(--vp-color-warn, #f0a35e)",
+  warnSoft: "var(--vp-color-warn-soft, rgba(240,163,94,0.14))",
 };
 
 const styles: Record<string, CSSProperties> = {
@@ -90,22 +96,22 @@ const styles: Record<string, CSSProperties> = {
   },
   searchRow: { display: "flex", gap: 6 },
   input: {
-    flex: 1, minHeight: 40, borderRadius: 10, border: `1px solid ${c.border}`,
+    flex: 1, minHeight: 44, borderRadius: 10, border: `1px solid ${c.border}`,
     background: c.surface, color: c.text, padding: "8px 12px",
-    fontSize: "0.92rem", minWidth: 0, width: "100%", boxSizing: "border-box",
+    fontSize: "1rem", minWidth: 0, width: "100%", boxSizing: "border-box",
   },
   textarea: {
     width: "100%", boxSizing: "border-box", minHeight: 96, borderRadius: 10,
     border: `1px solid ${c.border}`, background: c.surface, color: c.text,
-    padding: "8px 12px", fontSize: "0.92rem", lineHeight: 1.5, resize: "vertical",
+    padding: "8px 12px", fontSize: "1rem", lineHeight: 1.5, resize: "vertical",
   },
   select: {
-    minHeight: 40, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.raised, color: c.text, padding: "6px 8px", fontSize: "0.88rem",
+    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.raised, color: c.text, padding: "6px 8px", fontSize: "1rem", maxWidth: "100%",
   },
   chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
   chip: {
-    minHeight: 34, borderRadius: 999, border: `1px solid ${c.border}`,
+    minHeight: 44, borderRadius: 999, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, padding: "4px 12px",
     fontSize: "0.82rem", cursor: "pointer",
   },
@@ -117,7 +123,7 @@ const styles: Record<string, CSSProperties> = {
   row: {
     width: "100%", textAlign: "left", background: c.surface,
     border: `1px solid ${c.border}`, borderRadius: "var(--vp-radius-md, 12px)",
-    padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4,
+    padding: "10px 12px 10px 16px", display: "flex", flexDirection: "column", gap: 4,
     marginBottom: 8, cursor: "pointer", color: c.text, boxSizing: "border-box",
   },
   rowHead: { display: "flex", alignItems: "baseline", gap: 7, minWidth: 0 },
@@ -128,7 +134,7 @@ const styles: Record<string, CSSProperties> = {
   },
   name: { fontWeight: 600, fontSize: "0.95rem", overflowWrap: "anywhere", flex: 1, minWidth: 0 },
   warnBadge: {
-    fontSize: "0.68rem", background: c.warnSoft, color: c.danger,
+    fontSize: "0.68rem", background: c.warnSoft, color: c.warn,
     borderRadius: 999, padding: "1px 7px", flexShrink: 0,
   },
   meta: { fontSize: "0.78rem", color: c.muted, display: "flex", gap: 8, flexWrap: "wrap" },
@@ -140,7 +146,7 @@ const styles: Record<string, CSSProperties> = {
   fieldLabel: { fontSize: "0.78rem", color: c.muted, display: "block", marginBottom: 4 },
   actionRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
   actionBtn: {
-    minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
+    minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, padding: "4px 14px",
     fontSize: "0.85rem", cursor: "pointer",
   },
@@ -153,7 +159,7 @@ const styles: Record<string, CSSProperties> = {
   },
   warningInfo: { background: c.raised },
   linkRow: {
-    display: "flex", alignItems: "center", gap: 8, minHeight: 40,
+    display: "flex", alignItems: "center", gap: 8, minHeight: 44, flexWrap: "wrap",
     fontSize: "0.9rem",
   },
   checkbox: { width: 20, height: 20, accentColor: c.accent, flexShrink: 0 },
@@ -164,8 +170,26 @@ const styles: Record<string, CSSProperties> = {
 export function EntityPanel(props: EntityPanelProps) {
   const {
     entities, sections, bodyText, docType, onCreate, onUpdate, onDelete,
-    onSelectSection, isPrivateDocument, readOnly,
+    onSelectSection, isPrivateDocument, readOnly, onRequestClose,
   } = props;
+  // J2 sheet-host focus trap: this panel is not itself a modal (it
+  // renders inside a host sheet or inline in a page), so the trap is
+  // opt-in via onRequestClose. When the host supplies it, Tab cycles
+  // inside the enclosing aria-modal sheet (header/tabs included) or
+  // this root, Escape requests close of exactly that layer, and focus
+  // restores to the invoker. Without it: no trap, no behavior change
+  // (trapping an inline panel would strand keyboard users).
+  const sheetTrapRef = useRef<HTMLElement | null>(null);
+  useDialogFocusTrap({
+    active: onRequestClose !== undefined,
+    containerRef: sheetTrapRef,
+    onEscape: () => onRequestClose?.(),
+  });
+  const trapRootRef = (el: HTMLElement | null) => {
+    sheetTrapRef.current =
+      el?.closest<HTMLElement>('[aria-modal="true"]') ?? el;
+  };
+
   const canEdit = !readOnly;
   const kinds = useMemo(() => orderedEntityKinds(docType), [docType]);
 
@@ -192,10 +216,13 @@ export function EntityPanel(props: EntityPanelProps) {
     [entities, sections, bodyText],
   );
   const warnings = useMemo<ContinuityWarning[]>(
-    () => (report
-      ? continuityWarnings(report, sectionLabel)
+    () => (report && sections && bodyText !== undefined
+      ? [
+          ...continuityWarnings(report, sectionLabel),
+          ...entityConsistencyWarnings(entities, sections, bodyText),
+        ]
       : sections ? danglingLinkWarnings(entities, sections.map((s) => s.id)) : []),
-    [report, sections, entities, sectionLabel],
+    [report, sections, entities, sectionLabel, bodyText],
   );
   const warningsByEntity = useMemo(() => {
     const map = new Map<string, ContinuityWarning[]>();
@@ -244,7 +271,7 @@ export function EntityPanel(props: EntityPanelProps) {
   };
 
   return (
-    <div style={styles.root}>
+    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in" style={styles.root}>
       <div style={styles.header}>
         <span style={styles.title}>Entities</span>
         <span style={styles.muted}>
@@ -320,19 +347,21 @@ export function EntityPanel(props: EntityPanelProps) {
         </div>
       ) : visible.length === 0 ? (
         <div style={styles.empty}>No entities match this search or filter.</div>
-      ) : groups.map((group) => (
+      ) : groups.map((group, groupIndex) => (
         <div key={group.kind}>
           <div style={styles.groupLabel}>{`${group.label}s · ${group.entities.length}`}</div>
-          {group.entities.map((entity) => {
+          {group.entities.map((entity, entityIndex) => {
             const entityWarnings = warningsByEntity.get(entity.id) ?? [];
             const warnOnly = entityWarnings.filter((w) => w.severity === "warn").length;
             const mentions = totalMentions.get(entity.id);
             return (
-              <button key={entity.id} type="button" style={{
+              <button key={entity.id} type="button"
+                className="vp-identity-card vp-anim-card-in" style={{
                 ...styles.row,
                 outline: selectedId === entity.id ? `2px solid ${c.accent}` : "none",
                 outlineOffset: -2,
-              }} aria-pressed={selectedId === entity.id}
+                "--vp-i": groupIndex + entityIndex,
+              } as CSSProperties} aria-pressed={selectedId === entity.id}
                 aria-label={`Edit ${entity.name}`}
                 onClick={() => select(selectedId === entity.id ? null : entity.id)}>
                 <span style={styles.rowHead}>
@@ -423,7 +452,7 @@ function EntityEditor(props: EntityEditorProps) {
   };
 
   return (
-    <div style={styles.editor} aria-label={`Edit ${entity.name}`}>
+    <div className="vp-anim-panel-in" style={styles.editor} aria-label={`Edit ${entity.name}`}>
       <div style={styles.header}>
         <span style={styles.kindIcon} aria-hidden>{ENTITY_KIND_ICONS[entity.kind]}</span>
         <span style={{ ...styles.title, flex: 1 }}>{entity.name}</span>

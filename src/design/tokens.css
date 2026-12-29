@@ -7,10 +7,51 @@
  *
  * Token names --vp-color-*, --vp-font-body and --vp-editor-* are also
  * consumed by src/editor/editor.css (lane 4); keep those names stable.
+ *
+ * Themes (lane G8): src/settings.ts sets data-vp-theme on <html> to the
+ * resolved theme — "graphite" (the :root default below), "paper", or
+ * "contrast" (high-contrast black/white/amber). With no attribute set
+ * (first paint, before settings apply) prefers-color-scheme still
+ * decides, exactly as before settings existed. The paper palette is
+ * therefore declared twice — explicit attribute + media fallback — and
+ * tests/settings.test.ts asserts the two copies stay identical.
+ * Contrast ratios for every text token on bg/surface/raised are
+ * computed and asserted >= 4.5:1 in that same test.
  */
+
+/* Safe-area insets as readable lengths (H4). Registered as <length>
+   so getComputedStyle resolves env() to px for readSafeAreaInsets()
+   in src/responsive.ts; unregistered custom properties would return
+   the raw env() token stream. CSS below still uses env() inline in
+   places — same values, these vars are the JS-readable source. */
+@property --vp-safe-top {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --vp-safe-right {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --vp-safe-bottom {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --vp-safe-left {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
 
 :root {
   color-scheme: dark;
+
+  --vp-safe-top: env(safe-area-inset-top, 0px);
+  --vp-safe-right: env(safe-area-inset-right, 0px);
+  --vp-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --vp-safe-left: env(safe-area-inset-left, 0px);
 
   /* Color — dark graphite (default) */
   --vp-color-bg: #101114;
@@ -28,6 +69,12 @@
   --vp-color-accent-soft: rgba(232, 179, 75, 0.14);
   --vp-color-danger: #f0716b;
   --vp-color-danger-soft: rgba(240, 113, 107, 0.13);
+  /* Warn (J2): caution, distinct from danger; EntityPanel referenced
+     --vp-color-warn-soft before it existed (G13-L2), so the fallback
+     always won. Warn text on warn-soft over surface >= 4.5:1 in
+     every theme (asserted in tests/cross-surface.test.ts). */
+  --vp-color-warn: #f0a35e;
+  --vp-color-warn-soft: rgba(240, 163, 94, 0.14);
   --vp-color-success: #7bc47f;
   --vp-color-shadow: rgba(0, 0, 0, 0.45);
 
@@ -41,6 +88,13 @@
   --vp-section-outro: #b49ae0;
   --vp-section-adlibs: #e89a5b;
   --vp-section-notes: #9ba1b1;
+  /* Novel/screenplay/poem kinds (J2): editor.css + StructureRail
+     referenced these before they existed; chip text >= 4.5:1. */
+  --vp-section-chapter: #c98f6d;
+  --vp-section-scene: #5fc4c9;
+  --vp-section-stanza: #a4c86b;
+  --vp-section-act: #9d8fe8;
+  --vp-section-part: #e87fa8;
 
   /* Rhyme-family palette (group id mod 8), derived around the amber. */
   --vp-rhyme-0: #e8b34b;
@@ -63,36 +117,189 @@
   --vp-editor-line-height: 1.75;
   --vp-editor-max-width: 42rem;
 
-  --vp-text-xs: 0.75rem;
-  --vp-text-sm: 0.875rem;
-  --vp-text-base: 1rem;
-  --vp-text-lg: 1.25rem;
-  --vp-text-xl: 1.625rem;
+  /* Fluid type (G10): rem bounds keep Android font-scale in charge;
+     the vw term only nudges size between compact phones and tablets.
+     Never replace these with px — large font scale must grow text. */
+  --vp-text-xs: clamp(0.75rem, 0.72rem + 0.15vw, 0.8125rem);
+  --vp-text-sm: clamp(0.875rem, 0.85rem + 0.18vw, 0.9375rem);
+  --vp-text-base: clamp(1rem, 0.97rem + 0.22vw, 1.0625rem);
+  --vp-text-lg: clamp(1.1875rem, 1.12rem + 0.45vw, 1.375rem);
+  --vp-text-xl: clamp(1.5rem, 1.36rem + 0.8vw, 1.875rem);
 
-  /* Shape + spacing */
+  /* Shape + spacing. Spacing is rem-based so it breathes with the
+     system font scale instead of squeezing enlarged text. */
   --vp-radius-sm: 8px;
   --vp-radius-md: 12px;
   --vp-radius-lg: 16px;
+  --vp-radius-xl: 20px;
   --vp-radius-full: 999px;
-  --vp-space-1: 4px;
-  --vp-space-2: 8px;
-  --vp-space-3: 12px;
-  --vp-space-4: 16px;
-  --vp-space-5: 24px;
-  --vp-space-6: 32px;
-  --vp-touch-target: 44px;
-  --vp-content-max-width: 760px;
+  --vp-space-1: 0.25rem;
+  --vp-space-2: 0.5rem;
+  --vp-space-3: 0.75rem;
+  --vp-space-4: 1rem;
+  --vp-space-5: 1.5rem;
+  --vp-space-6: 2rem;
+  --vp-touch-target: max(44px, 2.75rem);
 
-  /* Motion */
-  --vp-motion-fast: 140ms ease;
-  --vp-motion-med: 220ms ease;
+  /* Responsive system (G10) — see docs/lanes/G10-motion-look.md.
+     Breakpoints (CSS px == Android dp in the WebView):
+       compact   width < 600        phones, foldable cover screens
+       medium    600 <= width < 840 foldable open, small tablets,
+                                    landscape phones
+       expanded  width >= 840       tablets, desktop-class windows
+     Height rules are separate: short landscape phones key off
+     max-height, never width alone. CSS variables cannot be used in
+     media queries, so the numbers live in global.css media queries;
+     these tokens carry the sizes that change across breakpoints. */
+  /* Caps (H4, src/responsive.ts is the contract): content and panel
+     shell share one progression (SHELL_CAPS 760/820/920); the sheet
+     cap shifts by PRESENTATION below (SHEET_CAPS bottom 760 /
+     centered 560 / side 420), not by width class. */
+  --vp-content-max-width: 760px;
+  --vp-sheet-max-width: 760px;
+  --vp-panel-max-width: 760px;
+  --vp-gutter: clamp(0.75rem, 4vw, 1.5rem);
+  --vp-sheet-max-height: calc(var(--app-height, 100dvh) * 0.88);
+  --vp-card-min-width: 10rem;
+
+  /* Depth (G10): layered graphite, one warm light source. Shadow
+     tokens are static paint; motion animates transform/opacity only. */
+  --vp-shadow-card:
+    0 1px 2px var(--vp-color-shadow), 0 8px 22px -12px var(--vp-color-shadow);
+  --vp-shadow-lift:
+    0 2px 4px var(--vp-color-shadow), 0 18px 38px -14px var(--vp-color-shadow);
+  --vp-shadow-sheet: 0 -18px 48px -12px var(--vp-color-shadow);
+  --vp-shadow-pop: 0 14px 36px -10px var(--vp-color-shadow);
+
+  /* Motion (G10). Durations/easings are separate tokens so utilities
+     can compose them; --vp-motion-fast/med stay as shorthands for the
+     many existing `transition: x var(--vp-motion-fast)` call sites.
+     Reduced motion zeroes every duration + the stagger step (below),
+     and global.css additionally gates keyframe utilities behind
+     (prefers-reduced-motion: no-preference) + not-reduced attribute. */
+  --vp-duration-instant: 80ms;
+  --vp-duration-fast: 140ms;
+  --vp-duration-med: 220ms;
+  --vp-duration-slow: 340ms;
+  --vp-duration-sheet: 380ms;
+  --vp-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --vp-ease-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --vp-ease-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+  /* Sheet settle: a restrained spring — slight overshoot, no bounce. */
+  --vp-ease-sheet: cubic-bezier(0.32, 1.12, 0.38, 1);
+  --vp-ease-pop: cubic-bezier(0.34, 1.4, 0.4, 1);
+  --vp-stagger-step: 28ms;
+  --vp-motion-fast: var(--vp-duration-fast) var(--vp-ease-standard);
+  --vp-motion-med: var(--vp-duration-med) var(--vp-ease-standard);
+  --vp-motion-sheet: var(--vp-duration-sheet) var(--vp-ease-sheet);
 
   /* Set at runtime by App.tsx from visualViewport (keyboard-aware). */
   --app-height: 100dvh;
 }
 
+/* Paper, explicitly chosen in Settings (G8). Keep identical to the
+   prefers-color-scheme fallback below; a test enforces it. */
+:root[data-vp-theme="paper"] {
+  color-scheme: light;
+
+  --vp-color-bg: #ece8df;
+  --vp-color-surface: #fbf9f4;
+  --vp-color-surface-raised: #ffffff;
+  --vp-color-surface-overlay: #ffffff;
+  --vp-color-border: #d9d2c2;
+  --vp-color-border-strong: #bfb59c;
+  --vp-color-text: #1d1f26;
+  --vp-color-muted: #5c6070;
+  --vp-color-faint: #5f6577; /* D2: was #8a8fa0 (2.64:1 on bg) */
+  --vp-color-accent: #855c0c; /* D2: was #96690e (3.97:1 on bg) */
+  --vp-color-accent-strong: #7d570a;
+  --vp-color-on-accent: #fffaf0;
+  --vp-color-accent-soft: rgba(150, 105, 14, 0.12);
+  --vp-color-danger: #b3261e;
+  --vp-color-danger-soft: rgba(179, 38, 30, 0.09);
+  --vp-color-warn: #9a5410;
+  --vp-color-warn-soft: rgba(154, 84, 16, 0.12);
+  --vp-color-success: #27692b; /* D2: was #2e7d32 (4.19:1 on bg) */
+  --vp-color-shadow: rgba(60, 50, 20, 0.18);
+
+  --vp-section-verse: #96690e;
+  --vp-section-hook: #b3261e;
+  --vp-section-chorus: #a83a6b;
+  --vp-section-bridge: #2563a8;
+  --vp-section-intro: #2e7d32;
+  --vp-section-outro: #6a4fa3;
+  --vp-section-adlibs: #b05a14;
+  --vp-section-notes: #5c6070;
+  --vp-section-chapter: #7a4a2b;
+  --vp-section-scene: #0f6b73;
+  --vp-section-stanza: #4c7016;
+  --vp-section-act: #4b3a9e;
+  --vp-section-part: #a81c5c;
+
+  --vp-rhyme-0: #96690e;
+  --vp-rhyme-1: #2563a8;
+  --vp-rhyme-2: #a83a6b;
+  --vp-rhyme-3: #2e7d32;
+  --vp-rhyme-4: #6a4fa3;
+  --vp-rhyme-5: #b05a14;
+  --vp-rhyme-6: #14756c;
+  --vp-rhyme-7: #b3261e;
+}
+
+/* High contrast (G8): true black, white text, bright amber kept as the
+   identity accent. Every text token is >= 9:1 on bg/surface/raised;
+   borders are >= 6:1 so structure never relies on a faint hairline. */
+:root[data-vp-theme="contrast"] {
+  color-scheme: dark;
+
+  --vp-color-bg: #000000;
+  --vp-color-surface: #0b0b0b;
+  --vp-color-surface-raised: #161616;
+  --vp-color-surface-overlay: #1f1f1f;
+  --vp-color-border: #8a8a8a;
+  --vp-color-border-strong: #c4c4c4;
+  --vp-color-text: #ffffff;
+  --vp-color-muted: #e6e6e6;
+  --vp-color-faint: #c9c9c9;
+  --vp-color-accent: #ffd23f;
+  --vp-color-accent-strong: #ffe066;
+  --vp-color-on-accent: #000000;
+  --vp-color-accent-soft: rgba(255, 210, 63, 0.22);
+  --vp-color-danger: #ff9d94;
+  --vp-color-danger-soft: rgba(255, 157, 148, 0.2);
+  --vp-color-warn: #ffc46b;
+  --vp-color-warn-soft: rgba(255, 196, 107, 0.2);
+  --vp-color-success: #8dff9a;
+  --vp-color-shadow: rgba(0, 0, 0, 0.9);
+
+  --vp-section-verse: #ffd23f;
+  --vp-section-hook: #ff9d94;
+  --vp-section-chorus: #ffb3d1;
+  --vp-section-bridge: #9fd0ff;
+  --vp-section-intro: #8dff9a;
+  --vp-section-outro: #d3b8ff;
+  --vp-section-adlibs: #ffc48f;
+  --vp-section-notes: #e6e6e6;
+  --vp-section-chapter: #e0aa7e;
+  --vp-section-scene: #8fe8ee;
+  --vp-section-stanza: #c6f28f;
+  --vp-section-act: #c0b3ff;
+  --vp-section-part: #ffa8c8;
+
+  --vp-rhyme-0: #ffd23f;
+  --vp-rhyme-1: #9fd0ff;
+  --vp-rhyme-2: #ffb3d1;
+  --vp-rhyme-3: #8dff9a;
+  --vp-rhyme-4: #d3b8ff;
+  --vp-rhyme-5: #ffc48f;
+  --vp-rhyme-6: #8ff2e4;
+  --vp-rhyme-7: #ff9d94;
+}
+
+/* Pre-settings first paint / no-JS: OS light still means paper, unless
+   an explicit graphite/contrast choice is already on <html>. */
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-vp-theme="graphite"]):not([data-vp-theme="contrast"]) {
     color-scheme: light;
 
     --vp-color-bg: #ece8df;
@@ -110,6 +317,8 @@
     --vp-color-accent-soft: rgba(150, 105, 14, 0.12);
     --vp-color-danger: #b3261e;
     --vp-color-danger-soft: rgba(179, 38, 30, 0.09);
+    --vp-color-warn: #9a5410;
+    --vp-color-warn-soft: rgba(154, 84, 16, 0.12);
     --vp-color-success: #27692b; /* D2: was #2e7d32 (4.19:1 on bg) */
     --vp-color-shadow: rgba(60, 50, 20, 0.18);
 
@@ -121,6 +330,11 @@
     --vp-section-outro: #6a4fa3;
     --vp-section-adlibs: #b05a14;
     --vp-section-notes: #5c6070;
+    --vp-section-chapter: #7a4a2b;
+    --vp-section-scene: #0f6b73;
+    --vp-section-stanza: #4c7016;
+    --vp-section-act: #4b3a9e;
+    --vp-section-part: #a81c5c;
 
     --vp-rhyme-0: #96690e;
     --vp-rhyme-1: #2563a8;
@@ -133,9 +347,75 @@
   }
 }
 
+/* Breakpoint token shifts (G10). Layout structure changes live in
+   global.css media queries at the same widths; keep them in sync:
+   compact <600, medium 600-839, expanded >=840. */
+@media (min-width: 600px) {
+  :root {
+    --vp-content-max-width: 820px;
+    --vp-panel-max-width: 820px;
+    --vp-card-min-width: 11rem;
+  }
+}
+
+@media (min-width: 840px) {
+  :root {
+    --vp-content-max-width: 920px;
+    --vp-panel-max-width: 920px;
+    /* --vp-card-min-width stays 11rem (H4): a 12rem step here made
+       auto-fill card grids dip 4->3 columns crossing 840px. */
+  }
+}
+
+/* Sheet cap by presentation (H4; media queries mirror
+   MEDIA_QUERIES.centeredDialog / sideSheet in src/responsive.ts).
+   Bottom sheet (compact portrait) keeps the 760px base above. */
+@media (orientation: portrait) and (min-width: 600px) {
+  :root {
+    --vp-sheet-max-width: 560px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 600px),
+  (orientation: landscape) and (min-width: 560px) and (max-height: 500px) {
+  :root {
+    --vp-sheet-max-width: 420px;
+  }
+}
+
+/* Short landscape phones (e.g. 915x412, 640x360): height is the scarce
+   axis even though width reads "medium". Sheets may use nearly the
+   full visible height; their scroll region does the rest. */
+@media (max-height: 500px) {
+  :root {
+    --vp-sheet-max-height: calc(var(--app-height, 100dvh) * 0.96);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --vp-duration-instant: 0ms;
+    --vp-duration-fast: 0ms;
+    --vp-duration-med: 0ms;
+    --vp-duration-slow: 0ms;
+    --vp-duration-sheet: 0ms;
+    --vp-stagger-step: 0ms;
     --vp-motion-fast: 0ms;
     --vp-motion-med: 0ms;
+    --vp-motion-sheet: 0ms;
   }
+}
+
+/* In-app reduced-motion toggle (G8): same token kill-switch, driven by
+   the effective value settings.ts computes (OS or toggle). */
+:root[data-vp-motion="reduced"] {
+  --vp-duration-instant: 0ms;
+  --vp-duration-fast: 0ms;
+  --vp-duration-med: 0ms;
+  --vp-duration-slow: 0ms;
+  --vp-duration-sheet: 0ms;
+  --vp-stagger-step: 0ms;
+  --vp-motion-fast: 0ms;
+  --vp-motion-med: 0ms;
+  --vp-motion-sheet: 0ms;
 }

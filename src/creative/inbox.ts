@@ -5,7 +5,7 @@
 // so it leaves the inbox without being deleted. Universal across
 // document types; persisted in localStorage.
 
-import type { DocumentType } from "../contract";
+import type { DocumentType, SectionKind } from "../contract";
 import {
   CreativeError,
   creativeKey,
@@ -30,6 +30,12 @@ export interface Idea {
   convertedAt?: number;
   /** Set by the coordinator after it creates the document. */
   convertedDocumentId?: string;
+  /** How the idea left the inbox: a new document or a section added
+   * to an existing document. Absent on pre-K3 records (= document). */
+  convertedTo?: "document" | "section";
+  /** Section kind/label used, when convertedTo is "section". */
+  convertedSectionKind?: SectionKind;
+  convertedSectionLabel?: string;
 }
 
 export interface IdeaDocumentPayload {
@@ -38,6 +44,42 @@ export interface IdeaDocumentPayload {
   bodyText: string;
   suggestedDocType: DocumentType;
   tags: string[];
+}
+
+/**
+ * Payload for adding an idea as a new section of an EXISTING
+ * document (the coordinator inserts it through the editor/section
+ * path; this module never edits documents). `label` is a suggestion
+ * derived from the idea — the coordinator may renumber it to match
+ * the document's existing sections (e.g. "Verse 3").
+ */
+export interface IdeaSectionPayload {
+  ideaId: string;
+  kind: SectionKind;
+  label: string;
+  bodyText: string;
+  tags: string[];
+}
+
+export const SECTION_KINDS: readonly SectionKind[] = [
+  "verse", "hook", "chorus", "bridge", "intro", "outro", "adlibs",
+  "notes", "chapter", "scene", "stanza", "act", "part",
+];
+
+export function isSectionKind(value: unknown): value is SectionKind {
+  return typeof value === "string" && (SECTION_KINDS as readonly string[]).includes(value);
+}
+
+const MAX_SECTION_LABEL_CHARS = 60;
+
+/** Suggested section label: derived title, capped for the spine rail. */
+export function deriveSectionLabel(text: string): string {
+  const title = deriveIdeaTitle(text);
+  if (title.length <= MAX_SECTION_LABEL_CHARS) return title;
+  const cut = title.slice(0, MAX_SECTION_LABEL_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  const base = lastSpace > MAX_SECTION_LABEL_CHARS / 2 ? cut.slice(0, lastSpace) : cut;
+  return `${base.trimEnd()}…`;
 }
 
 export const MAX_IDEAS = 500;
@@ -82,6 +124,16 @@ export interface InboxStore {
     options?: { docType?: DocumentType; title?: string },
   ): IdeaDocumentPayload;
   markConverted(ideaId: string, documentId: string): Idea;
+  /**
+   * Build the section payload and mark the idea converted (same
+   * contract as convertToDocument: if inserting the section fails,
+   * the coordinator reopens the idea). Throws VALIDATION for an
+   * unknown section kind — never silently substitutes one.
+   */
+  convertToSection(
+    ideaId: string,
+    options?: { kind?: SectionKind; label?: string },
+  ): IdeaSectionPayload;
 }
 
 export function createInboxStore(options: StoreOptions = {}): InboxStore {
@@ -172,6 +224,9 @@ export function createInboxStore(options: StoreOptions = {}): InboxStore {
         idea.status = "inbox";
         delete idea.convertedAt;
         delete idea.convertedDocumentId;
+        delete idea.convertedTo;
+        delete idea.convertedSectionKind;
+        delete idea.convertedSectionLabel;
       });
     },
 
@@ -192,6 +247,9 @@ export function createInboxStore(options: StoreOptions = {}): InboxStore {
           : deriveIdeaTitle(idea.text);
       idea.status = "converted";
       idea.convertedAt = now();
+      idea.convertedTo = "document";
+      delete idea.convertedSectionKind;
+      delete idea.convertedSectionLabel;
       save(ideas);
       return {
         ideaId: idea.id,
@@ -206,8 +264,36 @@ export function createInboxStore(options: StoreOptions = {}): InboxStore {
       return mutate(ideaId, (idea) => {
         idea.status = "converted";
         idea.convertedDocumentId = requireNonEmpty(documentId, "documentId");
+        if (idea.convertedTo === undefined) idea.convertedTo = "document";
         if (idea.convertedAt === undefined) idea.convertedAt = now();
       });
+    },
+
+    convertToSection(ideaId, sectionOptions = {}) {
+      const kind = sectionOptions.kind ?? "notes";
+      if (!isSectionKind(kind)) {
+        throw new CreativeError("VALIDATION", `Unknown section kind: ${String(kind)}.`);
+      }
+      const ideas = load();
+      const idea = find(ideas, ideaId);
+      const label =
+        sectionOptions.label !== undefined && sectionOptions.label.trim().length > 0
+          ? sectionOptions.label.trim().slice(0, MAX_SECTION_LABEL_CHARS)
+          : deriveSectionLabel(idea.text);
+      idea.status = "converted";
+      idea.convertedAt = now();
+      idea.convertedTo = "section";
+      idea.convertedSectionKind = kind;
+      idea.convertedSectionLabel = label;
+      delete idea.convertedDocumentId;
+      save(ideas);
+      return {
+        ideaId: idea.id,
+        kind,
+        label,
+        bodyText: idea.text,
+        tags: [...idea.tags],
+      };
     },
   };
 }

@@ -27,6 +27,15 @@
  * loop reading the plaintext must not keep a document unlocked
  * forever. Timers are the platform setTimeout, so the coordinator can
  * also just call lockAll() on app background; both compose.
+ *
+ * Expiry is also enforced lazily on every access (lane G3): WebView
+ * timers are throttled or suspended while the app is backgrounded, so
+ * a deadline can pass without the timer firing. An entry past its
+ * deadline is locked on next touch of the session API — get(),
+ * isUnlocked(), prepareSave()'s passphrase lookup, even touch()
+ * itself (activity after the deadline must not revive an entry that
+ * should already have locked) — instead of handing out plaintext
+ * until the timer eventually runs.
  */
 
 import type { DocumentMetadata, DocumentType } from "../contract";
@@ -178,19 +187,23 @@ export class PrivateDocumentSession {
   }
 
   get size(): number {
+    this.#expireAllDue();
     return this.#entries.size;
   }
 
   isUnlocked(id: string): boolean {
+    this.#expireIfDue(id);
     return this.#entries.has(id);
   }
 
   unlockedIds(): string[] {
+    this.#expireAllDue();
     return [...this.#entries.keys()];
   }
 
   /** Ms until auto-lock for `id`; null if locked or auto-lock off. */
   remainingMs(id: string): number | null {
+    this.#expireIfDue(id);
     const entry = this.#entries.get(id);
     if (!entry || entry.deadline === null) return null;
     return Math.max(0, entry.deadline - Date.now());
@@ -213,6 +226,30 @@ export class PrivateDocumentSession {
     };
   }
 
+  /**
+   * Sanctioned live passphrase access for encrypted-take operations
+   * (lane I2, per the H1 contract): returns the passphrase held for
+   * `id` only while that document is unlocked and inside its
+   * auto-lock window, otherwise undefined. Lazy expiry is enforced
+   * here exactly as on every other access — an entry past its
+   * deadline is locked (listeners fire) and undefined is returned,
+   * so callers fail closed even when a backgrounded WebView never
+   * ran the auto-lock timer.
+   *
+   * This is a passive read: it does not count as activity and never
+   * extends the deadline (call touch() for genuine user activity).
+   * The caller must pull the passphrase live on every operation and
+   * must never store, log, render, or persist the returned value —
+   * it exists only so the audio layer can derive a key in memory
+   * while the document is unlocked. Locking drops the session's
+   * reference; copies a caller wrongly retained are outside this
+   * module's control, which is why retaining one is forbidden.
+   */
+  passphraseFor(id: string): string | undefined {
+    this.#expireIfDue(id);
+    return this.#entries.get(id)?.passphrase;
+  }
+
   // -- unlock / adopt / read / update ------------------------------------
 
   /**
@@ -228,6 +265,7 @@ export class PrivateDocumentSession {
     passphrase: string,
   ): Promise<PrivatePlaintext> {
     requireId(stored?.id);
+    this.#expireIfDue(stored.id);
     if (!isPrivateDocument(stored)) {
       throw new JournalCryptoError(
         "INVALID_METADATA",
@@ -269,6 +307,7 @@ export class PrivateDocumentSession {
    */
   adopt(id: string, plaintext: PrivatePlaintext, passphrase: string): void {
     requireId(id);
+    this.#expireIfDue(id);
     if (typeof passphrase !== "string" || passphrase.length === 0) {
       throw new JournalCryptoError("INVALID_INPUT", "Enter a passphrase.");
     }
@@ -283,6 +322,7 @@ export class PrivateDocumentSession {
     id: string,
     options: { touch?: boolean } = {},
   ): PrivatePlaintext | undefined {
+    this.#expireIfDue(id);
     const entry = this.#entries.get(id);
     if (!entry) return undefined;
     if (options.touch) this.touch(id);
@@ -295,6 +335,7 @@ export class PrivateDocumentSession {
    * editor must never silently edit a locked private document.
    */
   update(id: string, patch: Partial<PrivatePlaintext>): PrivatePlaintext {
+    this.#expireIfDue(id);
     const entry = this.#entries.get(id);
     if (!entry) {
       throw new PrivateSessionError(
@@ -310,6 +351,8 @@ export class PrivateDocumentSession {
 
   /** Count activity on `id`, resetting its auto-lock deadline. */
   touch(id: string): boolean {
+    // Activity after the deadline does not revive the entry.
+    this.#expireIfDue(id);
     const entry = this.#entries.get(id);
     if (!entry) return false;
     entry.lastActivityAt = Date.now();
@@ -337,10 +380,26 @@ export class PrivateDocumentSession {
     return count;
   }
 
-  /** Change the auto-lock timeout; re-arms every unlocked document. */
+  /**
+   * Change the auto-lock timeout; re-arms every unlocked document
+   * from its last activity (not from now), so shortening the timeout
+   * can lock an idle entry immediately instead of granting it a
+   * fresh full window.
+   */
   setAutoLockMs(autoLockMs: number | null): void {
+    const wasDisabled = this.#autoLockMs === null;
     this.#autoLockMs = validateAutoLockMs(autoLockMs);
-    for (const [id, entry] of this.#entries) this.#armTimer(id, entry);
+    for (const [id, entry] of this.#entries) {
+      // Enabling auto-lock starts the idle clock now (the entry was
+      // legitimately unlocked with no deadline); changing an active
+      // timeout re-anchors at last activity, so shortening it can
+      // lock an already-idle entry immediately.
+      if (wasDisabled && this.#autoLockMs !== null) {
+        entry.lastActivityAt = Date.now();
+      }
+      this.#armTimer(id, entry);
+    }
+    this.#expireAllDue();
   }
 
   /** Lock everything and drop listeners. The session stays usable. */
@@ -357,13 +416,14 @@ export class PrivateDocumentSession {
   // -- internals used by the coordinator helpers below ---------------------
   // (Underscore = module-internal contract, not coordinator API.)
 
-  /** @internal Passphrase held for `id`, if unlocked. */
+  /** @internal Module-internal alias of passphraseFor(). */
   _passphraseFor(id: string): string | undefined {
-    return this.#entries.get(id)?.passphrase;
+    return this.passphraseFor(id);
   }
 
   /** @internal Swap the held passphrase after a successful change. */
   _replacePassphrase(id: string, passphrase: string): void {
+    this.#expireIfDue(id);
     const entry = this.#entries.get(id);
     if (!entry) return;
     entry.passphrase = passphrase;
@@ -386,6 +446,22 @@ export class PrivateDocumentSession {
     this.#armTimer(id, entry);
   }
 
+  /**
+   * Lock `id` if its auto-lock deadline has passed, whatever the
+   * timer did. Returns true when an entry was expired. Lock listeners
+   * fire synchronously, exactly as for a timer-driven auto-lock.
+   */
+  #expireIfDue(id: string): boolean {
+    const entry = this.#entries.get(id);
+    if (!entry || entry.deadline === null) return false;
+    if (Date.now() < entry.deadline) return false;
+    return this.#lockEntry(id, "auto");
+  }
+
+  #expireAllDue(): void {
+    for (const id of [...this.#entries.keys()]) this.#expireIfDue(id);
+  }
+
   #armTimer(id: string, entry: SessionEntry): void {
     if (entry.timer !== null) clearTimeout(entry.timer);
     entry.timer = null;
@@ -393,11 +469,14 @@ export class PrivateDocumentSession {
       entry.deadline = null;
       return;
     }
-    entry.deadline = Date.now() + this.#autoLockMs;
+    // Deadline is anchored at last activity; touch()/unlock update
+    // lastActivityAt first, so this is now+timeout for fresh activity
+    // and the honest remaining window after setAutoLockMs.
+    entry.deadline = entry.lastActivityAt + this.#autoLockMs;
     entry.timer = setTimeout(() => {
       // Identity check: a stale timer must never lock a newer entry.
       if (this.#entries.get(id) === entry) this.#lockEntry(id, "auto");
-    }, this.#autoLockMs);
+    }, Math.max(0, entry.deadline - Date.now()));
     // Node: an idle auto-lock timer must not keep a process alive.
     (entry.timer as { unref?: () => void }).unref?.();
   }

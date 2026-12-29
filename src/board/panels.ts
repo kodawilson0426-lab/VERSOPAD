@@ -13,10 +13,11 @@ import type {
   BinderDocument, BinderGroup, BinderGroupBy, BinderSort, NamedCount,
   NormalizedBinderDoc,
 } from "./binder";
-import { ENTITY_KINDS } from "./entities";
+import { ENTITY_KINDS, consistencyIssues } from "./entities";
 import type {
   BoardEntity, CreateEntityInput, EntityContinuity, EntityKind,
 } from "./entities";
+import type { BoardSectionInput } from "./board";
 import { summarizeGoals } from "./goals";
 import type { BinderGoalSummary } from "./goals";
 
@@ -322,7 +323,9 @@ export function orderedEntityKinds(
 
 export type ContinuityWarningCode =
   | "mentioned-not-linked" | "linked-not-mentioned"
-  | "dangling-link" | "orphan";
+  | "dangling-link" | "orphan"
+  | "name-collision" | "spelling-variant" | "alias-unused"
+  | "name-unused" | "case-variant";
 
 export interface ContinuityWarning {
   entityId: string;
@@ -371,6 +374,26 @@ export function continuityWarnings(
     }
   }
   return out;
+}
+
+/**
+ * Mention-consistency warnings (collisions, spelling variants, unused
+ * aliases, case drift) as display warnings. Evidence only — these never
+ * rewrite text or entities; the writer decides.
+ */
+export function entityConsistencyWarnings(
+  entities: readonly BoardEntity[],
+  sections: readonly BoardSectionInput[],
+  bodyText: string,
+): ContinuityWarning[] {
+  return consistencyIssues(entities, sections, bodyText).map((issue) => ({
+    entityId: issue.entityId,
+    entityName: issue.entityName,
+    code: issue.code,
+    severity: issue.severity,
+    sectionId: issue.sectionId,
+    message: issue.message,
+  }));
 }
 
 /** Dangling-link warnings only — for when sections are known but
@@ -438,30 +461,105 @@ export interface CardRect {
   left: number; top: number; right: number; bottom: number;
 }
 
-/** Drop target for a touch point: the card under the finger, else the
- *  nearest card centre (finger in a grid gap still targets sensibly).
- *  Null only when there are no other cards. */
+/** How far outside a card (px) a drop still counts as aiming at it.
+ *  Beyond this the finger is outside the board: the drop cancels. */
+export const DROP_OUTSIDE_TOLERANCE_PX = 28;
+
+const isUsableRect = (rect: CardRect): boolean =>
+  typeof rect.id === "string" && rect.id.length > 0 &&
+  [rect.left, rect.top, rect.right, rect.bottom].every(Number.isFinite) &&
+  rect.right >= rect.left && rect.bottom >= rect.top;
+
+/**
+ * Drop target for a touch point: the card under the finger, else the
+ * nearest card within DROP_OUTSIDE_TOLERANCE_PX of its rect (finger in
+ * a grid gap still targets sensibly). Dropping farther out returns
+ * null — outside means cancel, never "nearest card wins". Dropping on
+ * the dragged card itself returns its id (caller treats as no-op).
+ * Malformed/duplicate rects are ignored (first rect per id wins).
+ */
 export function dropTargetId(
   rects: readonly CardRect[], point: PressPoint, draggedId: string,
+  outsideTolerancePx: number = DROP_OUTSIDE_TOLERANCE_PX,
 ): string | null {
-  const self = rects.find((r) => r.id === draggedId);
-  if (self && point.x >= self.left && point.x <= self.right &&
-      point.y >= self.top && point.y <= self.bottom) {
-    return draggedId; // dropped back on itself: caller treats as no-op
-  }
-  const others = rects.filter((r) => r.id !== draggedId);
-  if (others.length === 0) return null;
-  const containing = others.find((r) =>
-    point.x >= r.left && point.x <= r.right &&
-    point.y >= r.top && point.y <= r.bottom);
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  const seen = new Set<string>();
+  const usable = rects.filter((rect) => {
+    if (!isUsableRect(rect) || seen.has(rect.id)) return false;
+    seen.add(rect.id);
+    return true;
+  });
+  const contains = (rect: CardRect) =>
+    point.x >= rect.left && point.x <= rect.right &&
+    point.y >= rect.top && point.y <= rect.bottom;
+  const self = usable.find((rect) => rect.id === draggedId);
+  if (self && contains(self)) return draggedId;
+  const others = usable.filter((rect) => rect.id !== draggedId);
+  const containing = others.find(contains);
   if (containing) return containing.id;
+  const tolerance = Math.max(0, outsideTolerancePx);
   let best: CardRect | null = null;
   let bestDistance = Infinity;
   for (const rect of others) {
-    const cx = (rect.left + rect.right) / 2;
-    const cy = (rect.top + rect.bottom) / 2;
-    const distance = Math.hypot(point.x - cx, point.y - cy);
-    if (distance < bestDistance) { bestDistance = distance; best = rect; }
+    // Distance from the point to the rect (0 when inside, handled above).
+    const dx = Math.max(rect.left - point.x, 0, point.x - rect.right);
+    const dy = Math.max(rect.top - point.y, 0, point.y - rect.bottom);
+    const distance = Math.hypot(dx, dy);
+    if (distance <= tolerance && distance < bestDistance) {
+      bestDistance = distance;
+      best = rect;
+    }
   }
   return best?.id ?? null;
+}
+
+/**
+ * Resolve a finished drag to the new id order, or null when nothing
+ * should be emitted: cancelled/outside drop (target null), drop on
+ * itself, a stale drag whose card or target no longer exists, or a
+ * result identical to the current order. The returned order is always
+ * an exact permutation of `ids`, so persisting it can never drop or
+ * duplicate a section.
+ */
+export function resolveDragDrop(
+  ids: readonly string[],
+  draggedId: string | null | undefined,
+  targetId: string | null | undefined,
+): string[] | null {
+  if (!draggedId || !targetId || draggedId === targetId) return null;
+  const from = ids.indexOf(draggedId);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0) return null;
+  const next = [...ids];
+  next.splice(from, 1);
+  next.splice(to, 0, draggedId);
+  return next.some((id, index) => id !== ids[index]) ? next : null;
+}
+
+/** Edge auto-scroll while touch-dragging: px to scroll per move event
+ *  when the finger is near the viewport top/bottom, else 0. Without
+ *  this, cards below the fold are unreachable in one drag. */
+export function dragAutoScrollDelta(
+  clientY: number, viewportHeight: number, edgePx: number = 72,
+): number {
+  if (!Number.isFinite(clientY) || !Number.isFinite(viewportHeight) ||
+      viewportHeight <= 0) return 0;
+  const edge = Math.max(0, Math.min(edgePx, viewportHeight / 3));
+  if (edge === 0) return 0;
+  if (clientY < edge) return -Math.ceil(((edge - clientY) / edge) * 16);
+  if (clientY > viewportHeight - edge) {
+    return Math.ceil(((clientY - (viewportHeight - edge)) / edge) * 16);
+  }
+  return 0;
+}
+
+/** A touch drop is followed by a synthetic click that must not also
+ *  select the card — but only briefly. An unbounded suppress flag eats
+ *  the next genuine tap when no click ever fires (pointer capture on
+ *  the grip), so suppression expires. */
+export const DROP_CLICK_SUPPRESS_MS = 400;
+export function isDropClickSuppressed(
+  suppressUntilMs: number, nowMs: number,
+): boolean {
+  return Number.isFinite(suppressUntilMs) && nowMs <= suppressUntilMs;
 }

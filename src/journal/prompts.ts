@@ -66,16 +66,188 @@ export function promptsByCategory(
   return REFLECTION_PROMPTS.filter((p) => p.category === category);
 }
 
-/** Deterministic prompt for a date key (YYYY-MM-DD): same all day. */
-export function promptForDate(dateKey: string): ReflectionPrompt {
-  // FNV-1a over the date string — stable across runs/devices, no state.
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < dateKey.length; i++) {
-    hash ^= dateKey.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+// ---------------------------------------------------------------------------
+// rotation: a full cycle with no repeats, deterministic, stateless
+// ---------------------------------------------------------------------------
+//
+// The old FNV-hash pick could repeat the same prompt on consecutive
+// days and clump categories. Instead, time is divided into cycles of
+// REFLECTION_PROMPTS.length days; each cycle is a seeded permutation
+// of the whole list (shuffled within category, then round-robin
+// across categories so no category clumps). A boundary repair then
+// swaps any of the cycle's first REPEAT_FREE_WINDOW-1 prompts that
+// appeared in the previous cycle's last REPEAT_FREE_WINDOW-1 days
+// into the cycle's middle (the last segment is never touched, so
+// the lookback is one step). Guarantees: every aligned cycle shows
+// each prompt exactly once, and no prompt repeats within any
+// REPEAT_FREE_WINDOW consecutive days, boundary included. Same on
+// every device, no stored state, and nothing about the writer (no
+// tags, no mood) feeds it.
+
+const PROMPT_CATEGORIES: readonly PromptCategory[] = [
+  "today",
+  "gratitude",
+  "craft",
+  "hard-days",
+  "future",
+  "memory",
+];
+
+/** Days since 1970-01-01 for a YYYY-MM-DD key (UTC calendar math). */
+function epochDay(dateKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) throw new RangeError(`Invalid date key: ${dateKey}`);
+  const [, y, m, d] = match.map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    throw new RangeError(`Invalid date key: ${dateKey}`);
   }
-  const index = (hash >>> 0) % REFLECTION_PROMPTS.length;
-  return REFLECTION_PROMPTS[index];
+  return Math.round(ms / 86_400_000);
+}
+
+/** mulberry32: tiny deterministic PRNG, seeded per cycle. */
+function cycleRng(cycle: number): () => number {
+  let state = (Math.imul(cycle, 0x9e3779b1) ^ 0x811c9dc5) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+function shuffled<T>(items: readonly T[], rng: () => number): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * The permutation for one cycle, before the boundary swap. Category
+ * order and within-category order are seeded by the cycle; prompts
+ * are then dealt round-robin across categories, so the same
+ * category never appears twice in a row while another category
+ * still has prompts left.
+ */
+function cyclePermutation(cycle: number): ReflectionPrompt[] {
+  const rng = cycleRng(cycle);
+  const queues = shuffled(PROMPT_CATEGORIES, rng).map((category) =>
+    shuffled(promptsByCategory(category), rng),
+  );
+  const out: ReflectionPrompt[] = [];
+  let remaining = REFLECTION_PROMPTS.length;
+  while (remaining > 0) {
+    for (const queue of queues) {
+      const next = queue.shift();
+      if (next) {
+        out.push(next);
+        remaining--;
+      }
+    }
+  }
+  return out;
+}
+
+/** No prompt repeats within this many consecutive days. */
+export const PROMPT_REPEAT_FREE_WINDOW = 12;
+
+function cycleOrder(cycle: number): ReflectionPrompt[] {
+  const order = cyclePermutation(cycle);
+  const n = order.length;
+  const k = PROMPT_REPEAT_FREE_WINDOW - 1; // 11 for the current list
+  if (n < 3 * k) return order; // list too small for the repair geometry
+  const prevTail = new Set(
+    cyclePermutation(cycle - 1).slice(n - k).map((p) => p.id),
+  );
+  // Swap forbidden prompts out of the first k positions into the
+  // middle segment [k, n-k). Feasible whenever 3k <= n: the middle
+  // always holds at least as many allowed prompts as the head holds
+  // forbidden ones. Partner choice avoids creating a same-category
+  // adjacency in the head when an alternative exists.
+  for (let i = 0; i < k; i++) {
+    if (!prevTail.has(order[i].id)) continue;
+    let partner = -1;
+    for (let j = k; j < n - k; j++) {
+      if (prevTail.has(order[j].id)) continue;
+      if (partner === -1) partner = j;
+      const prevCat = i > 0 ? order[i - 1].category : null;
+      const nextCat = i + 1 < k ? order[i + 1].category : null;
+      if (order[j].category !== prevCat && order[j].category !== nextCat) {
+        partner = j;
+        break;
+      }
+    }
+    if (partner === -1) break; // cannot happen per the counting above
+    [order[i], order[partner]] = [order[partner], order[i]];
+  }
+  return order;
+}
+
+/**
+ * Deterministic prompt for a date key (YYYY-MM-DD): same all day,
+ * never repeats within an aligned cycle, and never repeats within
+ * any PROMPT_REPEAT_FREE_WINDOW consecutive days.
+ */
+export function promptForDate(dateKey: string): ReflectionPrompt {
+  const day = epochDay(dateKey);
+  const n = REFLECTION_PROMPTS.length;
+  const cycle = Math.floor(day / n);
+  const index = day - cycle * n;
+  return cycleOrder(cycle)[index];
+}
+
+/**
+ * The current cycle's prompts in order, starting at `dateKey`'s
+ * prompt and wrapping within the cycle — every prompt exactly once.
+ * Powers "another prompt": browsing it cannot repeat until the
+ * whole list has been shown.
+ */
+export function promptCycleForDate(dateKey: string): ReflectionPrompt[] {
+  const day = epochDay(dateKey);
+  const n = REFLECTION_PROMPTS.length;
+  const cycle = Math.floor(day / n);
+  const index = day - cycle * n;
+  const order = cycleOrder(cycle);
+  return [...order.slice(index), ...order.slice(0, index)];
+}
+
+/**
+ * Prompts for `count` consecutive days starting at `startDateKey`
+ * (count clamped 0..366). The first PROMPT_REPEAT_FREE_WINDOW
+ * entries are guaranteed distinct; an aligned full cycle contains
+ * every prompt exactly once.
+ */
+export function promptRotation(
+  startDateKey: string,
+  count: number,
+): ReflectionPrompt[] {
+  const start = epochDay(startDateKey);
+  const clamped = Number.isFinite(count)
+    ? Math.min(366, Math.max(0, Math.trunc(count)))
+    : 0;
+  const n = REFLECTION_PROMPTS.length;
+  const out: ReflectionPrompt[] = [];
+  let cachedCycle: number | null = null;
+  let cachedOrder: ReflectionPrompt[] = [];
+  for (let i = 0; i < clamped; i++) {
+    const day = start + i;
+    const cycle = Math.floor(day / n);
+    if (cycle !== cachedCycle) {
+      cachedCycle = cycle;
+      cachedOrder = cycleOrder(cycle);
+    }
+    out.push(cachedOrder[day - cycle * n]);
+  }
+  return out;
 }
 
 /** Random prompt; rng injectable for tests. */

@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { rankCommands, type CommandLike } from "../creative/fuzzy";
+import { useDialogFocusTrap } from "../creative/panelUi";
 
 export interface PaletteCommand extends CommandLike {
   /** Right-aligned hint, e.g. a shortcut or current value. */
@@ -30,13 +31,18 @@ const overlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "center",
-  padding: "10vh 16px 16px",
+  // G11: keyboard-aware (--app-height from visualViewport) + safe areas;
+  // small top inset so landscape/keyboard heights keep results visible.
+  padding:
+    "max(env(safe-area-inset-top, 0px), min(10dvh, 56px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
   boxSizing: "border-box",
 };
 
 const panelStyle: CSSProperties = {
   width: "min(560px, 100%)",
-  maxHeight: "70vh",
+  marginInline: "auto",
+  maxHeight: "min(calc(var(--app-height, 100dvh) - 32px), 70dvh)",
+  minHeight: 0,
   display: "flex",
   flexDirection: "column",
   background: "var(--vp-color-surface-raised, #1f2129)",
@@ -52,6 +58,8 @@ const inputStyle: CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
   padding: "14px 16px",
+  minHeight: 52,
+  flexShrink: 0,
   fontSize: "var(--vp-text-base, 1rem)",
   background: "transparent",
   color: "inherit",
@@ -63,8 +71,11 @@ const inputStyle: CSSProperties = {
 function rowStyle(active: boolean, disabled: boolean): CSSProperties {
   return {
     display: "flex",
-    alignItems: "baseline",
-    gap: "10px",
+    alignItems: "center",
+    flexWrap: "wrap",
+    minHeight: 44,
+    boxSizing: "border-box",
+    gap: "4px 10px",
     padding: "10px 16px",
     cursor: disabled ? "default" : "pointer",
     opacity: disabled ? 0.45 : 1,
@@ -108,19 +119,27 @@ export function CommandPalette({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // J2: modal dialog — Tab cycles inside, Escape closes exactly this
+  // layer (capture-consumed by the hook), focus restores to the
+  // invoker on close. Initial focus stays the search input, as before.
+  useDialogFocusTrap({
+    active: open,
+    containerRef: panelRef,
+    onEscape: onClose,
+    initialFocusRef: inputRef,
+  });
 
   const results = useMemo(
     () => rankCommands(commands, query, maxResults),
     [commands, query, maxResults],
   );
 
-  // Fresh query + focus every time the palette opens.
+  // Fresh query every time the palette opens (focus: trap hook above).
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
   }, [open ]);
 
   // Keep the active row valid as results shrink, skipping disabled rows
@@ -191,10 +210,7 @@ export function CommandPalette({
         event.preventDefault();
         runActive();
         break;
-      case "Escape":
-        event.preventDefault();
-        onClose();
-        break;
+      // Escape is owned by useDialogFocusTrap (one layer per press).
     }
   };
 
@@ -209,7 +225,15 @@ export function CommandPalette({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div style={panelStyle} role="dialog" aria-modal="true" aria-label="Command palette">
+      <style>{`@keyframes vp-g11-palette-in{from{transform:translateY(10px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-g11-palette{animation:none!important}}html[data-vp-motion="reduced"] .vp-g11-palette{animation:none!important}`}</style>
+      <div
+        ref={panelRef}
+        className="vp-g11-palette"
+        style={{ ...panelStyle, animation: "vp-g11-palette-in var(--vp-motion-med, 220ms ease)" }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+      >
         <input
           ref={inputRef}
           style={inputStyle}
@@ -235,7 +259,13 @@ export function CommandPalette({
           id="vp-palette-list"
           role="listbox"
           aria-label="Commands"
-          style={{ overflowY: "auto", padding: "6px 0" }}
+          style={{
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+            WebkitOverflowScrolling: "touch",
+            minHeight: 0,
+            padding: "6px 0",
+          }}
         >
           {results.length === 0 ? (
             <div
@@ -269,16 +299,24 @@ export function CommandPalette({
                     onClose();
                   }}
                 >
-                  <span style={{ flex: 1, fontSize: "var(--vp-text-base, 1rem)" }}>
+                  <span
+                    style={{
+                      flex: "1 1 160px",
+                      minWidth: 0,
+                      overflowWrap: "anywhere",
+                      fontSize: "var(--vp-text-base, 1rem)",
+                    }}
+                  >
                     <HighlightedTitle title={command.title} indices={result.titleIndices} />
                   </span>
                   {command.category ? (
                     <span
                       style={{
                         fontSize: "var(--vp-text-xs, 0.75rem)",
-                        color: "var(--vp-color-faint, #6d7284)",
+                        color: "var(--vp-color-faint, #868da3)",
                         textTransform: "uppercase",
                         letterSpacing: "0.06em",
+                        overflowWrap: "anywhere",
                       }}
                     >
                       {command.category}
@@ -304,9 +342,11 @@ export function CommandPalette({
             padding: "8px 16px",
             borderTop: "1px solid var(--vp-color-border, #2b2e38)",
             fontSize: "var(--vp-text-xs, 0.75rem)",
-            color: "var(--vp-color-faint, #6d7284)",
+            color: "var(--vp-color-faint, #868da3)",
             display: "flex",
-            gap: "14px",
+            flexWrap: "wrap",
+            flexShrink: 0,
+            gap: "4px 14px",
           }}
         >
           <span>↑↓ navigate</span>

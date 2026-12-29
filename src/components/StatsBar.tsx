@@ -11,6 +11,9 @@ interface StatsBarProps {
 
 /**
  * Bottom stats bar: words / lines / syllables / rhyme groups, with an
+ * (counts are deliberately not aria-live: they change per keystroke
+ * and would spam TalkBack; they read as plain text on demand, while
+ * the analysis error is role="alert")
  * expandable per-line readout (syllables, stress, rhyme family color).
  * Syllables are labeled "estimated" whenever the dictionary did not
  * cover the text (contract honesty rule).
@@ -22,9 +25,14 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
     (!analysis.dictionaryLoaded || analysis.lines.some((l) => l.estimated));
 
   return (
-    <div className="vp-stats">
+    <div className="vp-stats" role="region" aria-label="Writing statistics">
       {linesOpen && analysis && (
-        <div className="vp-lines" id="vp-lines-panel">
+        <div
+          className="vp-lines"
+          id="vp-lines-panel"
+          role="region"
+          aria-label="Per-line syllables"
+        >
           <p className="vp-lines__heading">
               {anyEstimated ? "Estimated syllables" : "Syllables"} per line
               {analysis.rhymeGroupCount > 0 &&
@@ -52,7 +60,9 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
                     <span className="vp-lines__rhyme-dot vp-lines__rhyme-dot--none" aria-hidden={true} />
                   )}
                   {line.text.trim() ? (
-                    <span className="vp-lines__text">{line.text}</span>
+                    <span className="vp-lines__text" title={line.text}>
+                      {line.text}
+                    </span>
                   ) : (
                     <span className="vp-lines__text vp-lines__text--empty">
                       empty line
@@ -61,6 +71,7 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
                   {line.stress && (
                     <span
                       className="vp-lines__stress"
+                      role="img"
                       aria-label={`Stress pattern ${line.stress.split("").join(" ")}`}
                     >
                       {line.stress}
@@ -71,6 +82,7 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
                   </span>
                   <span
                     className="vp-lines__syllables"
+                    role="img"
                     aria-label={`${line.syllables} ${line.estimated ? "estimated " : ""}${pluralize(line.syllables, "syllable")}`}
                   >
                     {line.syllables} syl{line.estimated ? " ~" : ""}
@@ -81,6 +93,8 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
           )}
         </div>
       )}
+      {/* Wrap/cap/centering live in global.css .vp-stats__bar (IC);
+          no inline copy — phone-fit tripwire pins the global rules. */}
       <div className="vp-stats__bar">
         {analysisError ? (
           <span className="vp-stats__error" role="alert">
@@ -96,19 +110,28 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
         ) : analysis ? (
           <>
             <span className="vp-stats__item">
-              <span className="vp-stats__value">
+              <span
+                key={analysis.wordCount}
+                className="vp-stats__value vp-stats-tick"
+              >
                 {analysis.wordCount.toLocaleString()}
               </span>
               {pluralize(analysis.wordCount, "word")}
             </span>
             <span className="vp-stats__item">
-              <span className="vp-stats__value">
+              <span
+                key={analysis.lineCount}
+                className="vp-stats__value vp-stats-tick"
+              >
                 {analysis.lineCount.toLocaleString()}
               </span>
               {pluralize(analysis.lineCount, "line")}
             </span>
             <span className="vp-stats__item">
-              <span className="vp-stats__value">
+              <span
+                key={analysis.totalSyllables}
+                className="vp-stats__value vp-stats-tick"
+              >
                 {analysis.totalSyllables.toLocaleString()}
               </span>
               {anyEstimated ? "est. " : ""}
@@ -116,7 +139,12 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
             </span>
             {analysis.rhymeGroupCount > 0 && (
               <span className="vp-stats__item">
-                <span className="vp-stats__value">{analysis.rhymeGroupCount}</span>
+                <span
+                  key={analysis.rhymeGroupCount}
+                  className="vp-stats__value vp-stats-tick"
+                >
+                  {analysis.rhymeGroupCount}
+                </span>
                 rhyme {pluralize(analysis.rhymeGroupCount, "family", "families")}
               </span>
             )}
@@ -135,6 +163,7 @@ export function StatsBar({ analysis, analysisError, onRetryAnalysis }: StatsBarP
           <LinesIcon />
           Lines
           <span
+            aria-hidden={true}
             className={
               linesOpen
                 ? "vp-stats__chevron vp-stats__chevron--open"

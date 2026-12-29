@@ -21,12 +21,14 @@ import {
   collectTags,
   entriesOnDate,
   entryTags,
+  isLockedEntry,
   journalStats,
   searchEntries,
   todayKey,
+  writingStats,
   type JournalEntry,
 } from "../journal/journal";
-import { promptForDate } from "../journal/prompts";
+import { promptCycleForDate } from "../journal/prompts";
 
 export interface JournalHomeProps {
   entries: JournalEntry[];
@@ -68,8 +70,11 @@ const styles: Record<string, CSSProperties> = {
     display: "flex",
     flexDirection: "column",
     gap: "var(--vp-space-4, 16px)",
-    padding: "var(--vp-space-4, 16px)",
+    padding:
+      "var(--vp-space-4, 16px) max(var(--vp-space-4, 16px), env(safe-area-inset-right, 0px)) calc(var(--vp-space-5, 24px) + env(safe-area-inset-bottom, 0px)) max(var(--vp-space-4, 16px), env(safe-area-inset-left, 0px))",
     maxWidth: "var(--vp-content-max-width, 760px)",
+    minWidth: 0,
+    overflowWrap: "anywhere",
     margin: "0 auto",
     boxSizing: "border-box",
     width: "100%",
@@ -81,7 +86,11 @@ const styles: Record<string, CSSProperties> = {
     gap: "var(--vp-space-3, 12px)",
     flexWrap: "wrap",
   },
-  title: { fontSize: "var(--vp-text-xl, 1.625rem)", margin: 0 },
+  title: {
+    fontSize: "var(--vp-text-xl, 1.625rem)",
+    margin: 0,
+    overflowWrap: "anywhere",
+  },
   muted: { color: "var(--vp-color-muted, #9ba1b1)", fontSize: "var(--vp-text-sm, 0.875rem)" },
   card: {
     background: "var(--vp-color-surface, #17181d)",
@@ -123,7 +132,9 @@ const styles: Record<string, CSSProperties> = {
   },
   grid: {
     display: "grid",
-    gridTemplateColumns: "repeat(7, 1fr)",
+    // minmax(0,1fr): cells shrink on 320px instead of forcing overflow;
+    // height stays 44px (cellStyle), width is ~36px at 320 — see lane note.
+    gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
     gap: "4px",
   },
   weekday: {
@@ -165,11 +176,17 @@ function cellStyle(
     gap: "2px",
     fontSize: "var(--vp-text-sm, 0.875rem)",
     padding: "2px 0",
+    minWidth: 0,
+    boxSizing: "border-box",
+    transition:
+      "background var(--vp-motion-fast, 140ms ease), border-color var(--vp-motion-fast, 140ms ease)",
   };
 }
 
 function preview(entry: JournalEntry): string {
-  if (entry.locked) return "Locked — unlock to read.";
+  // isLockedEntry, not entry.locked: a private entry whose locked
+  // flag is missing/stale must still never show title/body/tags.
+  if (isLockedEntry(entry)) return "Locked — unlock to read.";
   const text = (entry.bodyText ?? "").replace(/\s+/g, " ").trim();
   return text.length > 120 ? `${text.slice(0, 120)}…` : text;
 }
@@ -195,6 +212,7 @@ export function JournalHome({
   const [passphrase, setPassphrase] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockBusy, setUnlockBusy] = useState(false);
+  const [promptOffset, setPromptOffset] = useState(0);
 
   const stats = useMemo(() => journalStats(entries, { today }), [entries, today]);
   const grid = useMemo(
@@ -202,7 +220,15 @@ export function JournalHome({
     [viewYear, viewMonth, entries, today],
   );
   const tags = useMemo(() => collectTags(entries), [entries]);
-  const prompt = useMemo(() => promptForDate(today), [today]);
+  // Full rotation cycle: "Another prompt" walks it without repeats
+  // until every prompt has been shown once.
+  const promptCycle = useMemo(() => promptCycleForDate(today), [today]);
+  const prompt = promptCycle[promptOffset % promptCycle.length];
+  const writing = useMemo(
+    () => writingStats(entries, { days: 14, today }),
+    [entries, today],
+  );
+  const maxDayWords = Math.max(1, ...writing.days.map((d) => d.words));
 
   const searching = query.trim().length > 0;
   const visible: { entry: JournalEntry; snippet?: string }[] = useMemo(() => {
@@ -259,7 +285,7 @@ export function JournalHome({
           </div>
         </div>
         <div style={styles.chipRow}>
-          {onLockAll && entries.some((e) => e.private && !e.locked) && (
+          {onLockAll && entries.some((e) => e.private && !isLockedEntry(e)) && (
             <button type="button" style={styles.button} onClick={onLockAll}>
               Lock private entries
             </button>
@@ -276,20 +302,87 @@ export function JournalHome({
 
       <div style={styles.card}>
         <div style={{ ...styles.muted, marginBottom: "6px" }}>
-          Prompt for today
+          {promptOffset === 0 ? "Prompt for today" : "Another prompt"} ·{" "}
+          {prompt.category.replace("-", " ")}
         </div>
         <p style={{ margin: "0 0 12px", fontFamily: "var(--vp-font-body, Georgia, serif)" }}>
           {prompt.text}
         </p>
-        {onUsePrompt && (
+        <div style={styles.chipRow}>
+          {onUsePrompt && (
+            <button
+              type="button"
+              style={styles.button}
+              onClick={() => onUsePrompt(prompt.text, today)}
+            >
+              Write from this prompt
+            </button>
+          )}
           <button
             type="button"
             style={styles.button}
-            onClick={() => onUsePrompt(prompt.text, today)}
+            aria-label="Show another prompt (no repeats until every prompt has shown)"
+            onClick={() => setPromptOffset((o) => o + 1)}
           >
-            Write from this prompt
+            Another prompt
           </button>
-        )}
+        </div>
+      </div>
+
+      <div style={styles.card} aria-label="Writing over the last 14 days">
+        <div style={{ ...styles.muted, marginBottom: "6px" }}>
+          Last 14 days · {writing.totalWords.toLocaleString()} words
+          {writing.averageWordsPerWritingDay > 0
+            ? ` · ~${writing.averageWordsPerWritingDay.toLocaleString()} per writing day`
+            : ""}
+          {writing.bestDay
+            ? ` · best ${writing.bestDay.words.toLocaleString()} on ${writing.bestDay.dateKey.slice(5)}`
+            : ""}
+        </div>
+        <div
+          role="img"
+          aria-label={`Words per day, last 14 days. ${writing.label}`}
+          style={{
+            display: "flex",
+            alignItems: "flex-end",
+            gap: "3px",
+            height: "64px",
+            minWidth: 0,
+          }}
+        >
+          {writing.days.map((day) => (
+            <div
+              key={day.dateKey}
+              title={`${day.dateKey}: ${day.words} words, ${day.entries} ${
+                day.entries === 1 ? "entry" : "entries"
+              }${day.privateEntries > 0 ? ` (${day.privateEntries} private, words not counted)` : ""}`}
+              style={{
+                flex: "1 1 0",
+                minWidth: 0,
+                height: `${Math.max(day.words > 0 ? 8 : 3, Math.round((day.words / maxDayWords) * 100))}%`,
+                borderRadius: "3px 3px 0 0",
+                background:
+                  day.dateKey === today
+                    ? "var(--vp-color-accent, #e8b34b)"
+                    : day.entries > 0
+                      ? "var(--vp-color-accent-soft, rgba(232,179,75,0.35))"
+                      : "var(--vp-color-border, #2b2e38)",
+              }}
+            />
+          ))}
+        </div>
+        <div
+          style={{
+            ...styles.muted,
+            display: "flex",
+            justifyContent: "space-between",
+            marginTop: "6px",
+          }}
+        >
+          <span>{writing.days[0]?.dateKey.slice(5)}</span>
+          <span>today</span>
+        </div>
+        <div style={{ ...styles.muted, marginTop: "6px" }}>{writing.label}</div>
       </div>
 
       <div style={styles.card}>
@@ -313,6 +406,22 @@ export function JournalHome({
           >
             ›
           </button>
+          {(selectedDate !== today ||
+            viewYear !== Number(today.slice(0, 4)) ||
+            viewMonth !== Number(today.slice(5, 7))) && (
+            <button
+              type="button"
+              style={styles.button}
+              onClick={() => {
+                setViewYear(Number(today.slice(0, 4)));
+                setViewMonth(Number(today.slice(5, 7)));
+                setSelectedDate(today);
+                setQuery("");
+              }}
+            >
+              Today
+            </button>
+          )}
         </div>
         <div style={{ ...styles.grid, marginTop: "12px" }} role="grid" aria-label="Journal calendar">
           {WEEKDAYS.map((d) => (
@@ -330,6 +439,12 @@ export function JournalHome({
               onClick={() => {
                 setSelectedDate(cell.dateKey);
                 setQuery("");
+                if (!cell.inMonth) {
+                  // Tapping a leading/trailing day moves the view to
+                  // that month so the selection stays visible.
+                  setViewYear(Number(cell.dateKey.slice(0, 4)));
+                  setViewMonth(Number(cell.dateKey.slice(5, 7)));
+                }
               }}
             >
               <span>{cell.day}</span>
@@ -366,7 +481,9 @@ export function JournalHome({
               type="button"
               style={{
                 ...styles.button,
-                minHeight: "36px",
+                minHeight: "44px",
+                minWidth: "44px",
+                overflowWrap: "anywhere",
                 ...(activeTag === tag
                   ? {
                       background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
@@ -410,7 +527,9 @@ export function JournalHome({
         {visible.map(({ entry, snippet }) => (
           <article key={entry.id} style={styles.card}>
             <div style={styles.headerRow}>
-              <strong>{entry.locked ? "Private entry" : entry.title || "Untitled"}</strong>
+              <strong style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {isLockedEntry(entry) ? "Private entry" : entry.title || "Untitled"}
+              </strong>
               <span style={styles.muted}>
                 {new Date(entry.createdAt).toLocaleTimeString([], {
                   hour: "numeric",
@@ -418,15 +537,15 @@ export function JournalHome({
                 })}
               </span>
             </div>
-            <p style={{ ...styles.muted, margin: "8px 0" }}>
+            <p style={{ ...styles.muted, margin: "8px 0", overflowWrap: "anywhere" }}>
               {snippet || preview(entry)}
             </p>
-            {!entry.locked && entryTags(entry).length > 0 && (
+            {!isLockedEntry(entry) && entryTags(entry).length > 0 && (
               <div style={{ ...styles.muted, marginBottom: "8px" }}>
                 {entryTags(entry).map((t) => `#${t}`).join(" ")}
               </div>
             )}
-            {entry.locked ? (
+            {isLockedEntry(entry) ? (
               unlockingId === entry.id ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   <input

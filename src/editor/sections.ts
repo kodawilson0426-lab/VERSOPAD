@@ -297,13 +297,24 @@ export function normalizeDocObject(doc: unknown): DocJson | null {
 
   // Auto labels for sections that lack one (incl. the M0 migration wrap,
   // which lands on "Verse 1" when no other label collides).
-  const labels = raw
-    .map((s) => s.label)
-    .filter((l): l is string => l !== null);
+  // One shared taken-set: nextAutoSectionLabel per section would rebuild
+  // it every time, making a many-section unlabeled document O(s^2).
+  const takenLabels = new Set<string>();
+  for (const section of raw) {
+    if (section.label !== null) {
+      takenLabels.add(section.label.trim().toLowerCase());
+    }
+  }
   for (const section of raw) {
     if (section.label === null) {
-      section.label = nextAutoSectionLabel(section.kind, labels);
-      labels.push(section.label);
+      for (let n = 1; ; n++) {
+        const candidate = autoSectionLabel(section.kind, n);
+        if (!takenLabels.has(candidate.toLowerCase())) {
+          section.label = candidate;
+          takenLabels.add(candidate.toLowerCase());
+          break;
+        }
+      }
     }
   }
 
@@ -319,6 +330,76 @@ export function normalizeDocObject(doc: unknown): DocJson | null {
       content: section.blocks,
     })),
   };
+}
+
+/**
+ * True when `doc` is already in exact normalized v2 form — the shape
+ * ProseMirror's toJSON() produces for a live editor document — so
+ * normalizeDocObject would return an equivalent copy and read-only
+ * consumers (text extraction, section indexing, the per-keystroke
+ * onChange path) can skip the deep sanitize/copy of a large document.
+ * The check is deliberately strict: anything normalization would
+ * repair (missing/duplicate ids, untrimmed or over-long labels,
+ * unknown kinds/wrappers/inline nodes, bad heading levels, empty
+ * text nodes, malformed marks) returns false and the caller falls
+ * back to the full defensive normalize. Never mutates the input.
+ */
+export function isNormalizedDocObject(doc: unknown): doc is DocJson {
+  if (!isRecord(doc) || doc.type !== "doc" || !Array.isArray(doc.content)) {
+    return false;
+  }
+  if (doc.content.length === 0) return false;
+  const seenIds = new Set<string>();
+  for (const section of doc.content) {
+    if (!isRecord(section) || section.type !== "section") return false;
+    if (!isRecord(section.attrs)) return false;
+    const { id, kind, label } = section.attrs;
+    if (typeof id !== "string" || id.trim().length === 0) return false;
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    if (!isSectionKind(kind)) return false;
+    if (
+      typeof label !== "string" ||
+      label.length === 0 ||
+      label.length > MAX_LABEL_LENGTH ||
+      label !== label.trim()
+    ) {
+      return false;
+    }
+    if (!Array.isArray(section.content) || section.content.length === 0) {
+      return false;
+    }
+    for (const block of section.content) {
+      if (!isRecord(block)) return false;
+      if (block.type === "heading") {
+        const level = isRecord(block.attrs) ? block.attrs.level : undefined;
+        if (level !== 1 && level !== 2 && level !== 3) return false;
+      } else if (block.type !== "paragraph") {
+        return false;
+      }
+      if (block.content === undefined) continue;
+      if (!Array.isArray(block.content)) return false;
+      for (const inline of block.content) {
+        if (!isRecord(inline)) return false;
+        if (inline.type === "hard_break") continue;
+        if (inline.type !== "text") return false;
+        if (typeof inline.text !== "string" || inline.text.length === 0) {
+          return false;
+        }
+        if (inline.marks !== undefined) {
+          if (!Array.isArray(inline.marks)) return false;
+          const seenMarks = new Set<unknown>();
+          for (const mark of inline.marks) {
+            if (!isRecord(mark)) return false;
+            if (mark.type !== "strong" && mark.type !== "em") return false;
+            if (seenMarks.has(mark.type)) return false;
+            seenMarks.add(mark.type);
+          }
+        }
+      }
+    }
+  }
+  return true;
 }
 
 /** Normalized empty v2 doc: one Verse 1 section, one empty paragraph. */
@@ -371,6 +452,7 @@ export function sectionsFromNormalized(doc: DocJson): SectionInfo[] {
  * least one section and ids match docFromJson's migration.
  */
 export function sectionsFromDocObject(doc: unknown): SectionInfo[] {
+  if (isNormalizedDocObject(doc)) return sectionsFromNormalized(doc);
   return sectionsFromNormalized(normalizeDocObject(doc) ?? emptyDocObject());
 }
 

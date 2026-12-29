@@ -1,16 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Android 12+ data extraction rules (android:dataExtractionRules).
-  Same exclusion as backup_rules.xml, for both cloud backup and
-  device-to-device transfer: secure-store ciphertext must not travel
-  (its Keystore key cannot), so credentials are re-entered on a new
-  device instead of arriving as undecryptable blobs.
+  Android 12+ data extraction rules (android:dataExtractionRules),
+  lane I3. Same exclude-everything posture as backup_rules.xml, for
+  BOTH extraction paths:
+
+  - cloud-backup: android:allowBackup="false" already disables
+    cloud Auto Backup; excluding every domain here too means the
+    rules alone still ship nothing if the manifest flag is ever
+    revisited.
+  - device-transfer: on Android 12+, allowBackup="false" does NOT
+    stop user-initiated device-to-device transfer (cable/nearby
+    migration) — this section is the only opt-out, so it is load-
+    bearing, not redundant. VersoPad documents, WebView storage
+    (localStorage writing-adjacent data + IndexedDB voice takes),
+    and the secure store must not migrate in plaintext (or, for the
+    secure store, as undecryptable Keystore ciphertext) just
+    because the user set up a new phone.
+
+  Every domain is excluded wholesale (path=".") so storage added by
+  future lanes fails closed. Per-domain contents and the reason no
+  inclusion (not even settings or mic-permission booleans) is
+  harmless-and-correct are documented in backup_rules.xml; share
+  exports in cacheDir/shared/ are never extracted (cache is not a
+  backup domain). The only migration path is the user's own
+  passphrase-encrypted bundle export / optional encrypted sync,
+  imported on the new device. See docs/lanes/I3-backup-posture.md.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="versopad-secure-store.xml" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="versopad-secure-store.xml" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </device-transfer>
 </data-extraction-rules>

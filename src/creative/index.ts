@@ -20,10 +20,17 @@ export {
 export {
   diffLines,
   diffSummary,
+  diffWords,
+  pairedLineWordDiffs,
+  tokenizeWords,
+  type ChangedLinePair,
   type DiffOp,
   type DiffOpType,
   type DiffSummary,
   type LineDiff,
+  type PairedLineDiffs,
+  type WordDiff,
+  type WordDiffOp,
 } from "./diff";
 
 export {
@@ -56,10 +63,14 @@ export {
 export {
   createInboxStore,
   deriveIdeaTitle,
+  deriveSectionLabel,
+  isSectionKind,
+  SECTION_KINDS,
   MAX_IDEAS,
   MAX_IDEA_CHARS,
   type Idea,
   type IdeaDocumentPayload,
+  type IdeaSectionPayload,
   type IdeaStatus,
   type InboxStore,
 } from "./inbox";

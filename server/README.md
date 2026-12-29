@@ -34,7 +34,12 @@ SQLite + auth + file storage + realtime + admin UI. The binary is
 Pin an exact release and verify its checksum against the official
 release page when you deploy; record the version you pinned in your
 own deployment notes. This package deliberately does not hardcode a
-version number that would silently go stale.
+version number that would silently go stale. (Data point, not a
+pin: this schema + the VersoPad client were verified end-to-end
+against PocketBase **0.40.6** on 2026-12-28 — schema import,
+sign-in, encrypted upload/download round-trip, keep-both conflict,
+wrong-passphrase rejection, and owner-only isolation including
+protected-file downloads. See `docs/lanes/G7-cloud-verify.md`.)
 
 ## Option A — plain binary (simplest)
 
@@ -53,13 +58,21 @@ version number that would silently go stale.
    `bundles` collection by hand from `schema.md`, which is the
    authoritative spec if the import shape differs in your PocketBase
    version. Verify the API rules match `schema.md` exactly after
-   import — owner-only on every operation.
+   import — owner-only on every operation — **and that the
+   `ciphertext` file field is Protected**. With Protected off,
+   anyone who learns a bundle's file URL can download the
+   ciphertext without signing in (still encrypted, but needless
+   exposure); the client already downloads via PocketBase file
+   tokens, so Protected on is fully supported.
 5. Create user accounts in the admin UI (recommended for a personal/
-   family instance) or enable sign-up deliberately. For a personal
-   instance, disable public registration: set the `users` collection
-   create rule to locked (admin-only) in the admin UI.
-6. Point the future VersoPad PocketBase adapter at your HTTPS URL
-   (client design: `client-adapter.md`; no client code ships yet).
+   family instance). **Public registration is open by default** in
+   PocketBase (the `users` create rule starts empty = anyone may
+   sign up — verified on 0.40.6), so for a personal instance set
+   the `users` collection create rule to locked (admin-only) in
+   the admin UI before exposing the server.
+6. Point VersoPad's PocketBase sync (Sync panel) at your HTTPS URL
+   and sign in with the account from step 5. Client contract:
+   `client-adapter.md`.
 
 ## Option B — Docker Compose
 
@@ -124,10 +137,13 @@ file written against a different PocketBase API version.
       itself bound to localhost.
 - [ ] Strong, unique superuser password in a password manager;
       admin UI not publicly reachable if you can avoid it.
-- [ ] Public registration off unless you intend to run a public
-      instance (then: rate-limit auth at the proxy, set bundle size
-      limits, and think about abuse/storage costs first).
-- [ ] `bundles` API rules verified owner-only (`schema.md`).
+- [ ] Public registration off (it is ON by default) unless you
+      intend to run a public instance (then: rate-limit auth at
+      the proxy, set bundle size limits, and think about
+      abuse/storage costs first).
+- [ ] `bundles` API rules verified owner-only **and** `ciphertext`
+      file field Protected, tested with a second account and
+      unauthenticated (`schema.md`).
 - [ ] `pb_data/` backups running and a restore tested once.
 - [ ] Server clock roughly correct (bundle `createdAt` ordering and
       TLS both care).

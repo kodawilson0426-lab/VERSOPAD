@@ -18,6 +18,7 @@ import {
   initialClickState,
   normalizeAccentPattern,
   normalizeSubdivision,
+  normalizeTimeSignature,
   type ClickSchedulerState,
   type ScheduledClick,
   type Subdivision,
@@ -51,9 +52,15 @@ export interface MetronomeOptions {
 
 const ACCENT_FREQUENCY = 1760;
 const BEAT_FREQUENCY = 1174.66; // D6 — bright but not piercing
-const COUNT_IN_FREQUENCY = 987.77; // B5 — count-in sounds distinct from "go"
+const COUNT_IN_FREQUENCY = 1567.98; // G6 — count-in distinct from accent/beat/subdivision
 const SUBDIVISION_FREQUENCY = 880; // A5, quieter tick inside the beat
 const CLICK_SECONDS = 0.045;
+
+function clampVolume(volume: number | null | undefined): number {
+  return typeof volume === "number" && Number.isFinite(volume)
+    ? Math.min(1, Math.max(0, volume))
+    : 0.8;
+}
 
 function defaultContextFactory(): AudioContext {
   const scope = globalThis as {
@@ -90,22 +97,35 @@ export class Metronome {
     nextBeatTime: 0,
   };
   private running = false;
+  /** In-flight start(), so concurrent starts share one run/timer. */
+  private starting: Promise<void> | null = null;
+  /** Bumped by stop()/dispose() to invalidate a pending start(). */
+  private generation = 0;
 
   constructor(options: MetronomeOptions = {}) {
     this.bpm = clampBpm(options.bpm);
-    this.timeSignature = options.timeSignature ?? { numerator: 4, denominator: 4 };
+    this.timeSignature = normalizeTimeSignature(options.timeSignature);
     this.accentPattern = normalizeAccentPattern(
       options.accentPattern ?? defaultAccentPattern(this.timeSignature),
       this.timeSignature,
     );
-    this.volume = Math.min(1, Math.max(0, options.volume ?? 0.8));
+    this.volume = clampVolume(options.volume);
     this.subdivision = normalizeSubdivision(options.subdivision);
     this.swing = clampSwing(options.swing);
     this.countIn = options.countIn ?? false;
     this.onBeat = options.onBeat;
     this.contextFactory = options.contextFactory ?? defaultContextFactory;
-    this.lookaheadSeconds = options.lookaheadSeconds ?? 0.12;
-    this.timerMs = options.timerMs ?? 25;
+    // Invalid scheduler timings would busy-loop (setInterval NaN = 0)
+    // or schedule nothing; clamp to sane bounds.
+    this.lookaheadSeconds =
+      typeof options.lookaheadSeconds === "number" &&
+      Number.isFinite(options.lookaheadSeconds)
+        ? Math.min(1, Math.max(0.02, options.lookaheadSeconds))
+        : 0.12;
+    this.timerMs =
+      typeof options.timerMs === "number" && Number.isFinite(options.timerMs)
+        ? Math.min(250, Math.max(5, options.timerMs))
+        : 25;
   }
 
   get isRunning(): boolean {
@@ -146,8 +166,9 @@ export class Metronome {
     this.bpm = clampBpm(bpm);
   }
 
-  setTimeSignature(ts: TimeSignature, accentPattern?: readonly boolean[] | null): void {
-    this.timeSignature = { ...ts };
+  setTimeSignature(input: TimeSignature, accentPattern?: readonly boolean[] | null): void {
+    const ts = normalizeTimeSignature(input);
+    this.timeSignature = ts;
     this.accentPattern = normalizeAccentPattern(
       accentPattern ?? defaultAccentPattern(ts),
       ts,
@@ -174,7 +195,7 @@ export class Metronome {
   }
 
   setVolume(volume: number): void {
-    this.volume = Math.min(1, Math.max(0, volume));
+    this.volume = clampVolume(volume);
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
     }
@@ -189,13 +210,39 @@ export class Metronome {
    */
   async start(countInOverride?: boolean): Promise<void> {
     if (this.running) return;
-    if (!this.ctx) {
+    // Concurrent starts (double-tap while resume() is pending) share
+    // one run — two timers would double-schedule every click.
+    if (this.starting) return this.starting;
+    const generation = this.generation;
+    const run: Promise<void> = this.startInternal(
+      countInOverride,
+      generation,
+    ).finally(() => {
+      if (this.starting === run) this.starting = null;
+    });
+    this.starting = run;
+    return run;
+  }
+
+  private async startInternal(
+    countInOverride: boolean | undefined,
+    generation: number,
+  ): Promise<void> {
+    if (!this.ctx || this.ctx.state === "closed") {
+      // A closed context (dispose race, OS teardown) can never click
+      // again; build a fresh one instead of running silently.
       this.ctx = this.contextFactory();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.volume;
       this.master.connect(this.ctx.destination);
     }
-    if (this.ctx.state === "suspended") await this.ctx.resume();
+    if (this.ctx.state === "suspended" || this.ctx.state === "interrupted") {
+      await this.ctx.resume();
+    }
+    if (generation !== this.generation) return; // stopped/disposed mid-start
+    if (this.ctx.state === "closed") {
+      throw new Error("Audio output is unavailable on this device right now.");
+    }
     const countInBars = (countInOverride ?? this.countIn) ? 1 : 0;
     // Anchor beat 0 one count-in bar after the first click.
     const firstClickTime = this.ctx.currentTime + 0.06;
@@ -214,6 +261,8 @@ export class Metronome {
 
   /** Stop clicking immediately, including already-scheduled clicks. */
   stop(): void {
+    this.generation += 1; // invalidate any pending start()
+    this.starting = null;
     this.running = false;
     if (this.timer !== null) {
       clearInterval(this.timer);
@@ -226,6 +275,12 @@ export class Metronome {
         osc.stop();
       } catch {
         // Already stopped/ended — nothing to do.
+      }
+      try {
+        osc.disconnect();
+      } catch {
+        // onended may never fire for a not-yet-started oscillator;
+        // disconnecting here keeps nodes from piling up.
       }
     }
     this.activeOscillators.clear();
@@ -255,12 +310,23 @@ export class Metronome {
     );
     this.scheduler = state;
     for (const beat of clicks) {
-      this.scheduleClick(beat);
+      try {
+        this.scheduleClick(beat);
+      } catch {
+        // One failed click must not kill the scheduler timer loop.
+        continue;
+      }
       if (this.onBeat) {
         const delayMs = Math.max(0, (beat.time - this.ctx.currentTime) * 1000);
         const timer = setTimeout(() => {
           this.visualTimers = this.visualTimers.filter((t) => t !== timer);
-          if (this.running) this.onBeat?.(beat);
+          if (this.running) {
+            try {
+              this.onBeat?.(beat);
+            } catch {
+              // A display callback must not break the click.
+            }
+          }
         }, delayMs);
         this.visualTimers.push(timer);
       }
@@ -273,12 +339,14 @@ export class Metronome {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
+    // Count-in pitch wins over accent pitch so the count-in downbeat
+    // never sounds like the real "go" downbeat (it is still louder).
     osc.frequency.value = beat.isSubdivision
       ? SUBDIVISION_FREQUENCY
-      : beat.accent
-        ? ACCENT_FREQUENCY
-        : beat.countIn
-          ? COUNT_IN_FREQUENCY
+      : beat.countIn
+        ? COUNT_IN_FREQUENCY
+        : beat.accent
+          ? ACCENT_FREQUENCY
           : BEAT_FREQUENCY;
     const peak = beat.isSubdivision ? 0.28 : beat.accent ? 0.9 : 0.55;
     gain.gain.setValueAtTime(0, beat.time);

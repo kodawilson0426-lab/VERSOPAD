@@ -112,7 +112,13 @@ Compiled by reference/ tooling from CMUdict (license verified +
 recorded in LICENSES.md by lane 1/8). No size limit. Kotlin reads the
 asset once and passes bytes to C++ `setDictionary`; absent/invalid
 dictionary => dictionaryLoaded:false + M0 heuristic fallback, labeled
-estimated. Never crash on bad data.
+estimated. Never crash on bad data. The web layer (FlowView internal
+rhyme, J3) fetches the same dictionary as `/cmudict.tsv` (+
+`/cmudict-LICENSE.txt`): the vite plugin in vite.config.ts emits both
+into dist/ from this canonical Android asset at build time and serves
+them in dev — there is no second committed copy to drift (unlike
+public/wordnet.tsv, whose only copy is the public one), and Capacitor
+sync carries dist/cmudict.tsv into the APK web assets.
 
 ### Analysis v2 (C++ core + Python reference, identical semantics)
 analyzeText({text, strictness?=0.7, overrides?}) where overrides is
@@ -136,7 +142,16 @@ rhymeSearch({word,strictness?=0.7,limit?=50,minSyllables?,maxSyllables?,
 minLength?,maxLength?,overrides?}) ->
 {results:[{word,syllables,stress,score,kind}],dictionaryLoaded}
 score: perfect 1, multisyllabic 1, slant 0.75, assonance 0.55;
-sort score desc, then syllables closeness, then alphabetical.
+sort by kind rank desc (multisyllabic > perfect > slant >
+assonance), then shared-tail strength desc (tail phonemes shared
+with the query — the longer of the run from the tail start and
+the run from the word end, base phonemes, stress ignored, max
+over pronunciation pairs achieving the best kind; kind dominates,
+so a lower-kind pair sharing more tail never outranks a higher
+kind), then syllable closeness to the query's first
+pronunciation, then alphabetical. (J1; subsumes the old
+score-desc sort, which interleaved multisyllabic/perfect by
+spelling.)
 Exclude the query word itself. Unknown query word with no override:
 results [] (honest, no guessing).
 

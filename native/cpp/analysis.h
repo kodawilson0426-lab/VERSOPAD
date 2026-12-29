@@ -274,9 +274,15 @@ struct RhymeSearchResult {
 // never a guess. Candidates exclude the query word itself; kind is
 // the best across pronunciation pairs, gated by strictness;
 // syllable/length filters apply to the candidate's first
-// pronunciation and normalized word length. Sort: score descending,
-// then syllable closeness to the query's first pronunciation, then
-// alphabetical. Deterministic regardless of dictionary file order.
+// pronunciation and normalized word length. Sort (lane J1): kind
+// rank descending (multisyllabic > perfect > slant > assonance;
+// subsumes score descending and splits the perfect/multisyllabic
+// score-1.0 tie), then shared-tail strength descending (tail
+// phonemes shared with the query, longer of the run from the tail
+// start and the run from the word end, max over pairs achieving
+// the best kind), then syllable closeness to the query's first
+// pronunciation, then alphabetical. Deterministic regardless of
+// dictionary file order.
 RhymeSearchResult rhymeSearch(const std::string& word,
                               const RhymeSearchOptions& options);
 

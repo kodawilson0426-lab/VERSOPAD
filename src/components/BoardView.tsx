@@ -23,6 +23,9 @@
  *   onGoalChange? (goalWords|null) => void — renders GoalEditor (presets
  *               per doc type + custom + clear) instead of the static bar.
  *   goalDeadlineMs?/nowMs? Pace line in GoalEditor.
+ *   writingDays?/dailyGoalWords?/sessionGoalWords?/sessionStartWords?
+ *               Daily + session progress and streak lines (only when
+ *               history is supplied; see src/board/goals).
  *   readOnly?   No drag, no move buttons, no goal editing.
  *   entityBadges? Map<sectionId, string[]> of entity names to chip on cards
  *               (build via entitiesByCard in src/board/entities).
@@ -35,14 +38,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent, PointerEvent } from "react";
 import type { DocumentType } from "../contract";
 import {
-  buildBoardCards, docTypeDefaults, moveId, reorderIds, totalWords,
+  buildBoardCards, docTypeDefaults, moveId, totalWords,
 } from "../board/board";
 import type { BoardCard, BoardSectionInput } from "../board/board";
-import { goalPace, goalPresetsFor, goalProgress } from "../board/goals";
 import {
-  LONG_PRESS_MS, dropTargetId, parseGoalInput, pressMovedTooFar,
+  dailyGoalProgress, goalPace, goalPresetsFor, goalProgress,
+  localDateKey, sessionGoalProgress, writingStreak,
+} from "../board/goals";
+import type { WritingDay } from "../board/goals";
+import {
+  DROP_CLICK_SUPPRESS_MS, LONG_PRESS_MS, dragAutoScrollDelta, dropTargetId,
+  isDropClickSuppressed, parseGoalInput, pressMovedTooFar, resolveDragDrop,
 } from "../board/panels";
 import type { CardRect } from "../board/panels";
+import { useDialogFocusTrap } from "../creative/panelUi";
 
 export interface BoardViewProps {
   sections: readonly BoardSectionInput[];
@@ -56,8 +65,18 @@ export interface BoardViewProps {
   onGoalChange?: (goalWords: number | null) => void;
   goalDeadlineMs?: number | null;
   nowMs?: number;
+  /** Daily/session depth (additive): history + goals render only when
+   *  supplied — no invented streaks or progress. */
+  writingDays?: readonly WritingDay[];
+  dailyGoalWords?: number | null;
+  sessionGoalWords?: number | null;
+  /** Word count when the session started (for sessionGoalWords). */
+  sessionStartWords?: number;
   readOnly?: boolean;
   entityBadges?: ReadonlyMap<string, readonly string[]>;
+  /** Sheet-host contract (J2): supply only when hosted in a modal
+   *  sheet; enables the focus trap + Escape-to-close. Omit inline. */
+  onRequestClose?: () => void;
 }
 
 const c = {
@@ -74,8 +93,11 @@ const c = {
 const styles: Record<string, CSSProperties> = {
   root: { display: "flex", flexDirection: "column", gap: 12, color: c.text },
   grid: {
-    display: "grid", gap: 10,
-    gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+    display: "grid", gap: 10, minWidth: 0,
+    // G10: never wider than the container (320px phones, split-screen,
+    // foldable cover); column floor grows via token on larger screens.
+    gridTemplateColumns:
+      "repeat(auto-fill, minmax(min(100%, var(--vp-card-min-width, 10rem)), 1fr))",
   },
   card: {
     position: "relative", background: c.surface, border: `1px solid ${c.border}`,
@@ -106,29 +128,29 @@ const styles: Record<string, CSSProperties> = {
   },
   moveRow: { display: "flex", gap: 6, justifyContent: "flex-end" },
   moveBtn: {
-    minWidth: 40, minHeight: 36, borderRadius: 8, border: `1px solid ${c.border}`,
+    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, fontSize: "1rem", cursor: "pointer",
   },
   goalTrack: { height: 8, borderRadius: 999, background: c.raised, overflow: "hidden" },
-  goalFill: { height: "100%", background: c.accent, borderRadius: 999, transition: "width 200ms" },
+  goalFill: { height: "100%", width: "100%", background: c.accent, borderRadius: 999 },
   goalLabel: { fontSize: "0.78rem", color: c.muted },
   empty: { color: c.muted, fontSize: "0.9rem", padding: "16px 4px" },
   grip: {
-    minWidth: 40, minHeight: 36, borderRadius: 8, border: `1px solid ${c.border}`,
+    minWidth: 44, minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
     background: c.raised, color: c.muted, fontSize: "1rem", cursor: "grab",
     // Only the grip blocks scrolling; the rest of the card scrolls the board.
     touchAction: "none", userSelect: "none", WebkitUserSelect: "none",
   },
   chipRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
   chip: {
-    minHeight: 34, borderRadius: 999, border: `1px solid ${c.border}`,
+    minHeight: 44, borderRadius: 999, border: `1px solid ${c.border}`,
     background: c.raised, color: c.text, padding: "4px 12px",
     fontSize: "0.82rem", cursor: "pointer",
   },
   chipActive: { background: c.accentSoft, borderColor: c.accent, color: c.accent },
   goalInput: {
-    width: 120, minHeight: 38, borderRadius: 8, border: `1px solid ${c.border}`,
-    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "0.88rem",
+    width: "min(120px, 100%)", minHeight: 44, borderRadius: 8, border: `1px solid ${c.border}`,
+    background: c.surface, color: c.text, padding: "6px 10px", fontSize: "1rem", minWidth: 0,
   },
   error: { color: c.danger, fontSize: "0.82rem" },
 };
@@ -143,6 +165,10 @@ export interface GoalEditorProps {
   deadlineMs?: number | null;
   nowMs?: number;
   readOnly?: boolean;
+  writingDays?: readonly WritingDay[];
+  dailyGoalWords?: number | null;
+  sessionGoalWords?: number | null;
+  sessionStartWords?: number;
 }
 
 /** Word-goal editor: per-doc-type preset chips (tap active chip to
@@ -156,6 +182,17 @@ export function GoalEditor(props: GoalEditorProps) {
     ? goalPace(currentWords, goalWords, props.deadlineMs, props.nowMs ?? Date.now())
     : null;
   const presets = goalPresetsFor(docType);
+  const todayKey = localDateKey(props.nowMs ?? Date.now());
+  const daily = props.writingDays
+    ? dailyGoalProgress(props.writingDays, todayKey, props.dailyGoalWords)
+    : null;
+  const streak = props.writingDays && !daily
+    ? writingStreak(props.writingDays, todayKey)
+    : null;
+  const session = props.sessionGoalWords != null &&
+      props.sessionStartWords !== undefined
+    ? sessionGoalProgress(props.sessionStartWords, currentWords, props.sessionGoalWords)
+    : null;
 
   const applyCustom = () => {
     if (custom.trim() === "") {
@@ -174,7 +211,7 @@ export function GoalEditor(props: GoalEditorProps) {
       {progress ? (
         <>
           <div style={styles.goalTrack}>
-            <div style={{ ...styles.goalFill, width: `${progress.percent}%` }} />
+            <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
           </div>
           <div style={styles.goalLabel}>
             {progress.label}
@@ -191,18 +228,27 @@ export function GoalEditor(props: GoalEditorProps) {
           No word goal set · {currentWords.toLocaleString("en-US")} words so far
         </div>
       )}
+      {(daily || streak || session) && (
+        <div style={styles.goalLabel}>
+          {daily && <div>{`${daily.label} · ${daily.streak.label}`}</div>}
+          {streak && streak.activeDays > 0 && (
+            <div>{`${streak.label} · ${streak.wordsLast7Days.toLocaleString("en-US")} words in the last 7 days`}</div>
+          )}
+          {session && <div>{session.label}</div>}
+        </div>
+      )}
       {!readOnly && (
         <>
           <div style={styles.chipRow} role="group" aria-label="Word goal presets">
             {presets.map((preset) => (
-              <button key={preset} type="button" aria-pressed={goalWords === preset}
+              <button key={preset} type="button" className="vp-pressable" aria-pressed={goalWords === preset}
                 style={{ ...styles.chip, ...(goalWords === preset ? styles.chipActive : {}) }}
                 onClick={() => onGoalChange(goalWords === preset ? null : preset)}>
                 {preset.toLocaleString("en-US")}
               </button>
             ))}
             {goalWords != null && (
-              <button type="button" style={styles.chip}
+              <button type="button" className="vp-pressable" style={styles.chip}
                 onClick={() => onGoalChange(null)}>Clear goal</button>
             )}
           </div>
@@ -211,7 +257,7 @@ export function GoalEditor(props: GoalEditorProps) {
               placeholder="Custom words" aria-label="Custom word goal"
               onChange={(e) => setCustom(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") applyCustom(); }} />
-            <button type="button" style={styles.chip} onClick={applyCustom}>
+            <button type="button" className="vp-pressable" style={styles.chip} onClick={applyCustom}>
               Set goal
             </button>
             {error && <span style={styles.error} role="alert">{error}</span>}
@@ -226,7 +272,26 @@ export function BoardView(props: BoardViewProps) {
   const {
     sections, bodyText, docType, onReorder, onSelect,
     selectedId, goalWords, onGoalChange, readOnly, entityBadges,
+    onRequestClose,
   } = props;
+  // J2 sheet-host focus trap: this panel is not itself a modal (it
+  // renders inside a host sheet or inline in a page), so the trap is
+  // opt-in via onRequestClose. When the host supplies it, Tab cycles
+  // inside the enclosing aria-modal sheet (header/tabs included) or
+  // this root, Escape requests close of exactly that layer, and focus
+  // restores to the invoker. Without it: no trap, no behavior change
+  // (trapping an inline panel would strand keyboard users).
+  const sheetTrapRef = useRef<HTMLElement | null>(null);
+  useDialogFocusTrap({
+    active: onRequestClose !== undefined,
+    containerRef: sheetTrapRef,
+    onEscape: () => onRequestClose?.(),
+  });
+  const trapRootRef = (el: HTMLElement | null) => {
+    sheetTrapRef.current =
+      el?.closest<HTMLElement>('[aria-modal="true"]') ?? el;
+  };
+
   const defaults = docTypeDefaults(docType);
   const cards = useMemo(
     () => props.cards ?? buildBoardCards(sections, bodyText),
@@ -249,19 +314,20 @@ export function BoardView(props: BoardViewProps) {
     event.preventDefault();
     const dragged = dragId ?? event.dataTransfer.getData("text/plain");
     setDragId(null); setOverId(null);
-    if (dragged) emit(reorderIds(ids, dragged, targetId));
+    const next = resolveDragDrop(ids, dragged, targetId);
+    if (next) onReorder?.(next);
   };
 
   /* Touch long-press drag (grip handle only). Press-and-hold arms the
    * drag; moving before it arms cancels (that was a scroll attempt);
    * after arming, the drop target follows the finger over card rects.
-   * Release emits the same reorderIds permutation as mouse drag. */
+   * Release emits the same permutation as mouse drag (resolveDragDrop). */
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const pressRef = useRef<{
     id: string; pointerId: number; startX: number; startY: number;
     timer: ReturnType<typeof setTimeout> | null; active: boolean;
   } | null>(null);
-  const suppressClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
 
   const cancelPress = () => {
     if (pressRef.current?.timer) clearTimeout(pressRef.current.timer);
@@ -272,9 +338,27 @@ export function BoardView(props: BoardViewProps) {
   useEffect(() => () => {
     if (pressRef.current?.timer) clearTimeout(pressRef.current.timer);
   }, []);
+  useEffect(() => {
+    // Read-only / single-card / handler removed mid-drag: abandon the
+    // press instead of emitting against a board that changed under it.
+    if (!canMove && pressRef.current) cancelPress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canMove]);
+
+  const cardRects = (): CardRect[] => {
+    const rects: CardRect[] = [];
+    for (const [id, element] of cardRefs.current) {
+      const rect = element.getBoundingClientRect();
+      rects.push({ id, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+    }
+    return rects;
+  };
 
   const onGripPointerDown = (event: PointerEvent, cardId: string) => {
     if (!canMove || event.pointerType === "mouse") return; // mouse: HTML5 drag
+    // One press at a time: a second finger must not steal or leak the
+    // first press's timer/state.
+    if (pressRef.current || !event.isPrimary) return;
     event.preventDefault();
     event.stopPropagation();
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* older WebView */ }
@@ -303,42 +387,63 @@ export function BoardView(props: BoardViewProps) {
       return;
     }
     event.preventDefault();
-    const rects: CardRect[] = [];
-    for (const [id, element] of cardRefs.current) {
-      const rect = element.getBoundingClientRect();
-      rects.push({ id, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
-    }
-    setOverId(dropTargetId(rects, { x: event.clientX, y: event.clientY }, press.id));
+    const scrollDelta = dragAutoScrollDelta(
+      event.clientY, window.innerHeight);
+    if (scrollDelta !== 0) window.scrollBy(0, scrollDelta);
+    setOverId(dropTargetId(
+      cardRects(), { x: event.clientX, y: event.clientY }, press.id));
   };
 
   const onGripPointerEnd = (event: PointerEvent) => {
     const press = pressRef.current;
     if (!press || event.pointerId !== press.pointerId) return;
     const wasActive = press.active;
-    const target = overId;
+    // Recompute the target at the RELEASE point: the last move's
+    // overId can be stale (or absent if the finger never moved after
+    // arming), and releasing outside the board must cancel.
+    const target = wasActive
+      ? dropTargetId(cardRects(), { x: event.clientX, y: event.clientY }, press.id)
+      : null;
     cancelPress();
     if (wasActive) {
-      suppressClickRef.current = true;
-      if (target && target !== press.id) emit(reorderIds(ids, press.id, target));
+      suppressClickUntilRef.current = Date.now() + DROP_CLICK_SUPPRESS_MS;
+      const next = resolveDragDrop(ids, press.id, target);
+      if (next) onReorder?.(next);
+    }
+  };
+
+  /** pointercancel (scroll takeover, OS gesture, call): abandon the
+   *  drag. It must NEVER emit a reorder. */
+  const onGripPointerCancel = (event: PointerEvent) => {
+    const press = pressRef.current;
+    if (!press || event.pointerId !== press.pointerId) return;
+    const wasActive = press.active;
+    cancelPress();
+    if (wasActive) {
+      suppressClickUntilRef.current = Date.now() + DROP_CLICK_SUPPRESS_MS;
     }
   };
 
   if (cards.length === 0) {
-    return <div style={styles.empty}>No sections yet — add a {defaults.defaultKind} to start the board.</div>;
+    return <div ref={trapRootRef} className="vp-anim-panel-in" style={styles.empty}>No sections yet — add a {defaults.defaultKind} to start the board.</div>;
   }
 
   return (
-    <div style={styles.root}>
+    <div ref={trapRootRef} className="vp-panel-shell vp-anim-panel-in" style={styles.root}>
       {onGoalChange && !readOnly ? (
         <GoalEditor
           currentWords={words} goalWords={goalWords} docType={docType}
           onGoalChange={onGoalChange}
           deadlineMs={props.goalDeadlineMs} nowMs={props.nowMs}
+          writingDays={props.writingDays}
+          dailyGoalWords={props.dailyGoalWords}
+          sessionGoalWords={props.sessionGoalWords}
+          sessionStartWords={props.sessionStartWords}
         />
       ) : progress && (
         <div aria-label={`Word goal: ${progress.label}`}>
           <div style={styles.goalTrack}>
-            <div style={{ ...styles.goalFill, width: `${progress.percent}%` }} />
+            <div className="vp-goal-fill" style={{ ...styles.goalFill, transform: `scaleX(${progress.percent / 100})` }} />
           </div>
           <div style={styles.goalLabel}>
             {progress.label}{progress.reached ? " · goal reached" : ` · ${progress.remaining.toLocaleString("en-US")} to go`}
@@ -373,8 +478,14 @@ export function BoardView(props: BoardViewProps) {
               onDragLeave={() => setOverId((o) => (o === card.id ? null : o))}
               onDrop={(e) => onDrop(e, card.id)}
               onDragEnd={() => { setDragId(null); setOverId(null); }}
+              className={[
+                "vp-board-card vp-anim-card-in",
+                touchDragId === card.id ? "vp-board-card--dragging" : "",
+                overId === card.id && activeDragId !== card.id
+                  ? "vp-board-card--drop-target" : "",
+              ].filter(Boolean).join(" ")}
               onClick={() => {
-                if (suppressClickRef.current) { suppressClickRef.current = false; return; }
+                if (isDropClickSuppressed(suppressClickUntilRef.current, Date.now())) return;
                 onSelect?.(card.id);
               }}
               style={{
@@ -382,15 +493,16 @@ export function BoardView(props: BoardViewProps) {
                 opacity: dragId === card.id ? 0.45 : 1,
                 transform: touchDragId === card.id ? "scale(1.03)" : undefined,
                 boxShadow: touchDragId === card.id
-                  ? "0 8px 24px rgba(0,0,0,0.45)" : undefined,
+                  ? "0 8px 24px var(--vp-color-shadow, rgba(0,0,0,0.45))" : undefined,
                 zIndex: touchDragId === card.id ? 2 : undefined,
                 outline: overId === card.id && activeDragId !== card.id
                   ? `2px solid ${c.accent}`
                   : selectedId === card.id ? `2px solid ${c.accent}` : "none",
                 outlineOffset: -2,
-              }}
+                "--vp-i": i,
+              } as CSSProperties}
             >
-              <div style={{ ...styles.spine, background: card.spineColor }} aria-hidden />
+              <div className={selectedId === card.id ? "vp-spine-glow" : undefined} style={{ ...styles.spine, background: card.spineColor }} aria-hidden />
               <div style={styles.head}>
                 <span style={styles.icon} aria-hidden>{card.iconText}</span>
                 <span style={styles.label}>{card.label}</span>
@@ -411,22 +523,22 @@ export function BoardView(props: BoardViewProps) {
               {canMove && (
                 <div style={styles.moveRow}>
                   <button
-                    type="button" style={styles.grip}
+                    type="button" className="vp-pressable" style={styles.grip}
                     aria-label={`Press and hold, then drag to reorder ${card.label}`}
                     onPointerDown={(e) => onGripPointerDown(e, card.id)}
                     onPointerMove={onGripPointerMove}
                     onPointerUp={onGripPointerEnd}
-                    onPointerCancel={onGripPointerEnd}
+                    onPointerCancel={onGripPointerCancel}
                     onContextMenu={(e) => e.preventDefault()}
                     onClick={(e) => e.stopPropagation()}
                   >⠿</button>
                   <button
-                    type="button" style={styles.moveBtn} disabled={i === 0}
+                    type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === 0}
                     aria-label={`Move ${card.label} earlier`}
                     onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, -1)); }}
                   >←</button>
                   <button
-                    type="button" style={styles.moveBtn} disabled={i === cards.length - 1}
+                    type="button" className="vp-pressable" style={styles.moveBtn} disabled={i === cards.length - 1}
                     aria-label={`Move ${card.label} later`}
                     onClick={(e) => { e.stopPropagation(); emit(moveId(ids, card.id, 1)); }}
                   >→</button>

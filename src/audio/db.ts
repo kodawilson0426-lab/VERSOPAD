@@ -24,6 +24,28 @@ export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/**
+ * Await a write request AND its transaction commit. A put/delete
+ * request can succeed while the transaction still aborts afterwards
+ * (quota, browser teardown) — resolving on the request alone would
+ * report a take/beat as saved when it never landed.
+ */
+export async function idbWrite<T>(
+  store: IDBObjectStore,
+  request: IDBRequest<T>,
+): Promise<T> {
+  const tx = store.transaction;
+  const committed = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () =>
+      reject(tx.error ?? new Error("Audio storage write was aborted."));
+    tx.onerror = () =>
+      reject(tx.error ?? new Error("Audio storage write failed."));
+  });
+  const [result] = await Promise.all([idbRequest(request), committed]);
+  return result;
+}
+
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 /**
@@ -58,6 +80,12 @@ export function openAudioDb(): Promise<IDBDatabase> {
           db.close();
           dbPromise = null;
         };
+        // The browser can close the connection itself (storage
+        // pressure, profile teardown); forget the cached handle so
+        // the next operation reopens instead of failing forever.
+        db.onclose = () => {
+          dbPromise = null;
+        };
         resolve(db);
       };
       request.onerror = () =>
@@ -77,5 +105,18 @@ export async function audioObjectStore(
   mode: IDBTransactionMode,
 ): Promise<IDBObjectStore> {
   const db = await openAudioDb();
-  return db.transaction(storeName, mode).objectStore(storeName);
+  try {
+    return db.transaction(storeName, mode).objectStore(storeName);
+  } catch (error) {
+    // Cached handle was closed under us (onclose raced this call):
+    // drop it, reopen once, and retry.
+    const name =
+      typeof error === "object" && error !== null
+        ? String((error as { name?: unknown }).name ?? "")
+        : "";
+    if (name !== "InvalidStateError") throw error;
+    dbPromise = null;
+    const reopened = await openAudioDb();
+    return reopened.transaction(storeName, mode).objectStore(storeName);
+  }
 }

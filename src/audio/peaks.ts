@@ -15,8 +15,26 @@ export interface Peak {
 
 export const MAX_PEAK_BUCKETS = 4096;
 
-function clampSample(value: number): number {
-  if (!Number.isFinite(value)) return 0;
+/**
+ * Samples examined per bucket at most. A long beat decoded to PCM can
+ * hold hundreds of millions of samples; scanning every one on a phone
+ * janks for seconds. Beyond this cap the scan strides deterministically
+ * (visual waveform only — a transient between stride points can be
+ * understated, never invented). Slices at or below the cap are exact.
+ */
+export const MAX_SAMPLES_PER_BUCKET = 8192;
+
+/**
+ * Largest file decodePeaks will hand to decodeAudioData. Playback via
+ * the media element streams and has no such cap; only the waveform
+ * decode (whole file + full PCM in RAM) is bounded, so importing a
+ * huge mix cannot OOM the WebView. ~64 MiB still covers a 3-minute
+ * 24-bit WAV beat.
+ */
+export const MAX_DECODE_BYTES = 64 * 1024 * 1024;
+
+function clampSample(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(-1, value));
 }
 
@@ -49,10 +67,11 @@ export function computePeaks(
     let max = 0;
     let sumSquares = 0;
     let samples = 0;
+    const step = Math.max(1, Math.floor((end - start) / MAX_SAMPLES_PER_BUCKET));
     for (const channel of channels) {
       if (!channel) continue;
       const channelEnd = Math.min(end, channel.length);
-      for (let i = start; i < channelEnd; i++) {
+      for (let i = start; i < channelEnd; i += step) {
         const value = clampSample(channel[i]);
         if (value < min) min = value;
         if (value > max) max = value;
@@ -104,13 +123,15 @@ export function waveformBars(
   width: number,
   height: number,
 ): WaveformBar[] {
-  if (peaks.length === 0 || width <= 0 || height <= 0) return [];
+  if (peaks.length === 0) return [];
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return [];
+  if (width <= 0 || height <= 0) return [];
   const mid = height / 2;
   const slot = width / peaks.length;
   const barWidth = Math.max(1, slot * 0.72);
   return peaks.map((peak, i) => {
-    const top = mid - Math.max(peak.max, 0) * mid;
-    const bottom = mid - Math.min(peak.min, 0) * mid;
+    const top = mid - Math.max(clampSample(peak?.max), 0) * mid;
+    const bottom = mid - Math.min(clampSample(peak?.min), 0) * mid;
     return {
       x: i * slot + (slot - barWidth) / 2,
       yTop: Math.min(top, mid - 0.5),
@@ -173,28 +194,33 @@ export function drawWaveform(
     ctx.fillRect(0, 0, cssWidth, cssHeight);
   }
 
-  if (
-    loopStartRatio !== null &&
-    loopEndRatio !== null &&
-    loopEndRatio > loopStartRatio
-  ) {
+  const ratio = (value: number | null): number | null =>
+    value !== null && Number.isFinite(value)
+      ? Math.min(1, Math.max(0, value))
+      : null;
+  const loopStart = ratio(loopStartRatio);
+  const loopEnd = ratio(loopEndRatio);
+  if (loopStart !== null && loopEnd !== null && loopEnd > loopStart) {
     ctx.fillStyle = loopColor;
     ctx.fillRect(
-      loopStartRatio * cssWidth,
+      loopStart * cssWidth,
       0,
-      (loopEndRatio - loopStartRatio) * cssWidth,
+      (loopEnd - loopStart) * cssWidth,
       cssHeight,
     );
   }
 
   const bars = waveformBars(peaks, cssWidth, cssHeight);
-  const progressX = Math.min(1, Math.max(0, progress)) * cssWidth;
+  const safeProgress = Number.isFinite(progress)
+    ? Math.min(1, Math.max(0, progress))
+    : 0;
+  const progressX = safeProgress * cssWidth;
   for (const bar of bars) {
     ctx.fillStyle = bar.x + bar.width / 2 <= progressX ? playedColor : barColor;
     ctx.fillRect(bar.x, bar.yTop, bar.width, Math.max(1, bar.yBottom - bar.yTop));
   }
 
-  if (progress > 0 && progress < 1) {
+  if (safeProgress > 0 && safeProgress < 1) {
     ctx.fillStyle = playedColor;
     ctx.fillRect(progressX - 0.5, 0, 1, cssHeight);
   }
@@ -217,13 +243,22 @@ export async function decodePeaks(
           .AudioContext ??
         (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       : undefined;
+  const byteLength = data instanceof ArrayBuffer ? data.byteLength : data.size;
+  if (!byteLength) throw new Error("That audio file is empty.");
+  if (byteLength > MAX_DECODE_BYTES) {
+    throw new Error(
+      "That file is too large to draw a waveform for — playback still works.",
+    );
+  }
   if (!Ctor) throw new Error("WebAudio is not available in this environment.");
   const arrayBuffer = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
   const ctx = new Ctor();
   try {
-    // decodeAudioData detaches the buffer; hand it a copy so the caller
-    // can still use the original bytes (e.g. for an object URL).
-    const buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    // decodeAudioData detaches the buffer. Copy only a caller-owned
+    // ArrayBuffer; bytes we just read from a Blob are ours to detach,
+    // and copying them would double peak memory on a large beat.
+    const bytes = data instanceof ArrayBuffer ? arrayBuffer.slice(0) : arrayBuffer;
+    const buffer = await ctx.decodeAudioData(bytes);
     return {
       peaks: peaksFromBuffer(buffer, buckets),
       duration: buffer.duration,

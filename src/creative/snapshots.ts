@@ -29,7 +29,12 @@ import {
   type KeyValueStore,
   type StoreOptions,
 } from "./core";
-import { diffSummary, type DiffSummary } from "./diff";
+import {
+  diffSummary,
+  pairedLineWordDiffs,
+  type DiffSummary,
+  type PairedLineDiffs,
+} from "./diff";
 
 export const MAIN_BRANCH = "main";
 export const DEFAULT_MAX_SNAPSHOTS_PER_DOCUMENT = 50;
@@ -122,6 +127,18 @@ export interface SnapshotStore {
   diffAgainst(documentId: string, snapshotId: string, currentBodyText: string): DiffSummary;
   /** Diff between two snapshots of the same document (a = before, b = after). */
   diffBetween(documentId: string, aId: string, bId: string): DiffSummary;
+  /**
+   * Word-level changed-line pairs of a snapshot against supplied
+   * current text (snapshot = before), for HistoryPanel's inline
+   * word diff. Same plaintext posture as diffAgainst: coordinator
+   * gates private documents.
+   */
+  wordDiffAgainst(
+    documentId: string,
+    snapshotId: string,
+    currentBodyText: string,
+    options?: { maxPairs?: number },
+  ): PairedLineDiffs;
 }
 
 function toSummary(snapshot: Snapshot, headIds: Set<string>): SnapshotSummary {
@@ -353,6 +370,15 @@ export function createSnapshotStore(options: SnapshotStoreOptions = {}): Snapsho
       const a = find(documentId, aId);
       const b = find(documentId, bId);
       return diffSummary(a.bodyText, b.bodyText);
+    },
+
+    wordDiffAgainst(documentId, snapshotId, currentBodyText, wordOptions) {
+      const s = find(documentId, snapshotId);
+      return pairedLineWordDiffs(
+        s.bodyText,
+        requireString(currentBodyText, "currentBodyText"),
+        wordOptions,
+      );
     },
   };
 }

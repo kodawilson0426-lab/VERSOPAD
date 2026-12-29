@@ -35,7 +35,7 @@ path, exactly as with folder/WebDAV sync.
 | `deviceId` | text (max 128) | yes | Client-generated device label/id from inside the bundle flow; an opaque string, never a hardware serial. |
 | `formatVersion` | number (int ≥ 1) | yes | Bundle `formatVersion` from the (unauthenticated) header, so clients can refuse a future format before prompting for a passphrase. |
 | `bundleCreatedAt` | date | yes | Bundle header `createdAt`. Display/conflict context only; never trusted for ordering over `version`. |
-| `ciphertext` | file, single | yes | The exact `.versopad-backup` text bytes. Max size 134217728 (128 MiB, matching the client bundle cap in `src/sync/bundle.ts`). Do not restrict MIME types to a list that rejects `application/vnd.versopad.backup+json`; content is validated client-side by decryption, never server-side. |
+| `ciphertext` | file, single, **protected** | yes | The exact `.versopad-backup` text bytes. Max size 134217728 (128 MiB, matching the client bundle cap in `src/sync/bundle.ts`). Do not restrict MIME types to a list that rejects `application/vnd.versopad.backup+json`; content is validated client-side by decryption, never server-side. **`protected` must be ON**: verified on PocketBase 0.40.6 (lane G7) that with it off, anyone who learns the file URL can download the ciphertext unauthenticated — the owner-only API rules do not cover file downloads. With it on, even the owner's auth header gets 404; the client downloads via a short-lived file token (`POST /api/files/token`, then `GET /api/files/…?token=…`), which PocketBase scopes to the owning account. |
 | `contentHash` | text (max 128) | yes | Hex SHA-256 of the ciphertext file bytes, computed by the client. ETag-equivalent for conflict detection; reveals nothing about plaintext (ciphertext is randomized per encrypt). |
 | `version` | number (int ≥ 1) | yes | Monotonic counter, incremented by the client on each accepted upload (read-modify-write guarded by the conflict check in `client-adapter.md`). |
 | `created` / `updated` | autodate | auto | PocketBase-managed. |
@@ -58,10 +58,13 @@ deleteRule: @request.auth.id != "" && user = @request.auth.id
 No public rule, no `@request.auth.id != ""`-only rule (that would let
 any account read everyone's ciphertext — still encrypted, but
 metadata and offline-guessing surface must stay owner-only). File
-downloads inherit the view rule; do not mark the `ciphertext` file
-field as public/protected-off in a way that bypasses it — verify with
-a second test account that it cannot list, view, or download the
-first account's bundle before going live.
+downloads do **not** inherit the view rule: they are governed by the
+file field's `protected` flag (above). Before going live, verify
+with a second test account **and** with no account at all that
+neither can list, view, or download the first account's bundle —
+including a direct `GET /api/files/bundles/<id>/<filename>` with no
+token and with the second account's file token; both must 404
+(verified exactly this way on PocketBase 0.40.6, lane G7).
 
 ## What is deliberately NOT here
 

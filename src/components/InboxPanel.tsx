@@ -7,7 +7,7 @@
 // document types.
 
 import { useEffect, useMemo, useState } from "react";
-import type { DocumentType } from "../contract";
+import type { DocumentType, SectionKind } from "../contract";
 import { deriveIdeaTitle, type Idea } from "../creative/inbox";
 import {
   filterIdeas,
@@ -50,6 +50,17 @@ export interface InboxPanelProps {
    * only collects the chosen document type and confirms first.
    */
   onConvertIdea?: (idea: Idea, docType: DocumentType) => PanelActionResult;
+  /**
+   * Add the idea as a new section of the document the coordinator
+   * chooses (typically the open one). Coordinator runs
+   * convertToSection + section insert, reopening on failure. Omit
+   * to hide the action (e.g. no document open, or private target).
+   */
+  onConvertIdeaToSection?: (idea: Idea, kind: SectionKind) => PanelActionResult;
+  /** Section kinds offered; default a song/general set. */
+  sectionKindOptions?: readonly { value: SectionKind; label: string }[];
+  /** Kind preselected in the section confirm. Default "notes". */
+  defaultSectionKind?: SectionKind;
   onArchiveIdea?: (idea: Idea) => PanelActionResult;
   /** Move an archived/converted idea back to the inbox. */
   onReopenIdea?: (idea: Idea) => PanelActionResult;
@@ -93,6 +104,19 @@ const DOC_TYPE_OPTIONS: { value: DocumentType; label: string }[] = [
   { value: "journal", label: "Journal" },
 ];
 
+const DEFAULT_SECTION_KIND_OPTIONS: { value: SectionKind; label: string }[] = [
+  { value: "notes", label: "Notes" },
+  { value: "verse", label: "Verse" },
+  { value: "hook", label: "Hook" },
+  { value: "chorus", label: "Chorus" },
+  { value: "bridge", label: "Bridge" },
+  { value: "intro", label: "Intro" },
+  { value: "outro", label: "Outro" },
+  { value: "chapter", label: "Chapter" },
+  { value: "scene", label: "Scene" },
+  { value: "stanza", label: "Stanza" },
+];
+
 const EMPTY_BY_STATUS: Record<IdeaStatusFilter, string> = {
   inbox: "Inbox zero. Capture the next line, scene, or concept before it slips away.",
   converted: "Nothing converted yet. Convert an idea and it becomes a real document.",
@@ -104,6 +128,9 @@ export function InboxPanel({
   ideas,
   onCaptureIdea,
   onConvertIdea,
+  onConvertIdeaToSection,
+  sectionKindOptions = DEFAULT_SECTION_KIND_OPTIONS,
+  defaultSectionKind = "notes",
   onArchiveIdea,
   onReopenIdea,
   onDeleteIdea,
@@ -126,6 +153,8 @@ export function InboxPanel({
   const [visibleCount, setVisibleCount] = useState(pageSize);
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const [convertDocType, setConvertDocType] = useState<DocumentType>(defaultConvertDocType);
+  const [sectioningId, setSectioningId] = useState<string | null>(null);
+  const [sectionKind, setSectionKind] = useState<SectionKind>(defaultSectionKind);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const warning = privateWarningText(privateDocumentWarning, DEFAULT_PRIVATE_WARNING);
@@ -173,6 +202,19 @@ export function InboxPanel({
         setFeedback(`“${deriveIdeaTitle(idea.text)}” is now a document.`);
       },
       "Could not convert that idea. It is still in the inbox.",
+    );
+  };
+
+  const convertToSection = (idea: Idea) => {
+    if (!onConvertIdeaToSection) return;
+    void run(
+      `section:${idea.id}`,
+      () => onConvertIdeaToSection(idea, sectionKind),
+      () => {
+        setSectioningId(null);
+        setFeedback(`“${deriveIdeaTitle(idea.text)}” added as a section.`);
+      },
+      "Could not add that idea as a section. It is still in the inbox.",
     );
   };
 
@@ -333,12 +375,19 @@ export function InboxPanel({
           </p>
           {visible.map((idea) => {
             const converting = convertingId === idea.id;
+            const sectioning = sectioningId === idea.id;
             const confirmingDelete = confirmDeleteId === idea.id;
             const title = deriveIdeaTitle(idea.text);
             return (
               <article key={idea.id} style={panelStyles.card}>
                 <div style={panelStyles.row}>
-                  {idea.status === "converted" ? <Badge tone="accent">Converted</Badge> : null}
+                  {idea.status === "converted" ? (
+                    <Badge tone="accent">
+                      {idea.convertedTo === "section"
+                        ? `Section${idea.convertedSectionKind ? ` · ${idea.convertedSectionKind}` : ""}`
+                        : "Converted"}
+                    </Badge>
+                  ) : null}
                   {idea.status === "archived" ? <Badge>Archived</Badge> : null}
                   <span style={panelStyles.meta} title={formatPanelTimeTitle(idea.createdAt)}>
                     {`captured ${formatPanelTime(idea.createdAt, clock)}`}
@@ -411,6 +460,60 @@ export function InboxPanel({
                       </PanelButton>
                     </div>
                   </div>
+                ) : sectioning && onConvertIdeaToSection ? (
+                  <div
+                    style={panelStyles.confirmBox}
+                    role="group"
+                    aria-label={`Add idea as section: ${title}`}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setSectioningId(null);
+                    }}
+                  >
+                    <p style={{ ...panelStyles.bodyText, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
+                      Add “{title}” as a new section of the open document? The
+                      idea moves to Converted; its full text becomes the section.
+                    </p>
+                    <div style={panelStyles.row}>
+                      <label
+                        htmlFor={`vp-section-kind-${idea.id}`}
+                        style={{ ...panelStyles.label, marginBottom: 0 }}
+                      >
+                        Section kind
+                      </label>
+                      <select
+                        id={`vp-section-kind-${idea.id}`}
+                        style={panelStyles.select}
+                        value={sectionKind}
+                        disabled={anyBusy}
+                        onChange={(event) =>
+                          setSectionKind(event.target.value as SectionKind)
+                        }
+                      >
+                        {sectionKindOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={panelStyles.row}>
+                      <PanelButton
+                        variant="primary"
+                        disabled={anyBusy}
+                        onClick={() => convertToSection(idea)}
+                        ariaLabel={`Add as section: ${title}`}
+                      >
+                        {busy === `section:${idea.id}` ? "Adding section…" : "Add as section"}
+                      </PanelButton>
+                      <PanelButton
+                        variant="ghost"
+                        disabled={anyBusy}
+                        onClick={() => setSectioningId(null)}
+                      >
+                        Not yet
+                      </PanelButton>
+                    </div>
+                  </div>
                 ) : confirmingDelete ? (
                   <div
                     style={panelStyles.confirmBox}
@@ -457,6 +560,20 @@ export function InboxPanel({
                         ariaLabel={`Convert idea to document: ${title}`}
                       >
                         Convert to document…
+                      </PanelButton>
+                    ) : null}
+                    {idea.status === "inbox" && onConvertIdeaToSection ? (
+                      <PanelButton
+                        disabled={anyBusy}
+                        onClick={() => {
+                          setSectioningId(idea.id);
+                          setSectionKind(defaultSectionKind);
+                          setError(null);
+                          setFeedback(null);
+                        }}
+                        ariaLabel={`Add idea as a section: ${title}`}
+                      >
+                        Add as section…
                       </PanelButton>
                     ) : null}
                     {idea.status === "inbox" && onArchiveIdea ? (

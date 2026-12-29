@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <!-- Share exports only: VersoPadNativePlugin.writeShareFile writes
+         cacheDir/shared/<timestamp-uuid>/<filename> and grants that one
+         file per intent. Nothing outside cache/shared/ is ever shared,
+         so no external-path / whole-cache exposure. -->
+    <cache-path name="shared_exports" path="shared/" />
 </paths>

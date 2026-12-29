@@ -17,9 +17,12 @@ export {
   textToDocJson,
   docJsonToText,
   docObjectToText,
+  docObjectToTextAndSections,
+  countTextStats,
   getSections,
   sectionsFromDocObject,
 } from "./text";
+export type { ExtractedDoc, TextStats } from "./text";
 export {
   SECTION_KINDS,
   SECTION_KIND_LABELS,

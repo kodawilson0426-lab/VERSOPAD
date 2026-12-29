@@ -7,7 +7,7 @@
 // `privateDocumentWarning`). Universal across document types.
 
 import { useMemo, useState } from "react";
-import type { DiffSummary } from "../creative/diff";
+import type { DiffSummary, PairedLineDiffs } from "../creative/diff";
 import {
   formatPanelTime,
   formatPanelTimeTitle,
@@ -55,6 +55,13 @@ export interface HistoryPanelProps {
    * snapshot. Shown on the row and in the restore confirm.
    */
   diffSummaries?: ReadonlyMap<string, DiffSummary>;
+  /**
+   * Word-level changed lines per snapshot id, i.e.
+   * store.wordDiffAgainst(documentId, id, currentText). Rendered as
+   * inline removed/added word runs under the snapshot row (first 3
+   * pairs; the rest summarized). Omit to hide — e.g. private docs.
+   */
+  wordDiffs?: ReadonlyMap<string, PairedLineDiffs>;
   /** Current document title; snapshot rows flag a differing stored title. */
   documentTitle?: string;
   /** Branch the writer is currently working on, if the coordinator tracks it. */
@@ -97,6 +104,7 @@ export function HistoryPanel({
   snapshots,
   branches = [],
   diffSummaries,
+  wordDiffs,
   documentTitle,
   activeBranchName,
   preRestoreSnapshot = false,
@@ -380,6 +388,59 @@ export function HistoryPanel({
                       <p style={{ ...panelStyles.bodyText, color: panelColors.muted, fontSize: "var(--vp-text-sm, 0.875rem)" }}>
                         {snapshot.note}
                       </p>
+                    ) : null}
+                    {wordDiffs?.get(snapshot.id)?.pairs.length ? (
+                      <div
+                        aria-label={`Word changes since ${snapshot.label}`}
+                        style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}
+                      >
+                        {wordDiffs.get(snapshot.id)!.pairs.slice(0, 3).map((pair) => (
+                          <p
+                            key={`${pair.aIndex}-${pair.bIndex}`}
+                            style={{
+                              ...panelStyles.bodyText,
+                              fontSize: "var(--vp-text-sm, 0.875rem)",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            <span style={{ color: panelColors.faint }}>
+                              {`L${pair.bIndex + 1}: `}
+                            </span>
+                            {pair.words.ops.map((op, opIndex) =>
+                              op.type === "equal" ? (
+                                <span key={opIndex}>{op.text}</span>
+                              ) : op.type === "remove" ? (
+                                <del
+                                  key={opIndex}
+                                  style={{
+                                    color: panelColors.danger,
+                                    background: panelColors.dangerSoft,
+                                    textDecoration: "line-through",
+                                  }}
+                                >
+                                  {op.text}
+                                </del>
+                              ) : (
+                                <ins
+                                  key={opIndex}
+                                  style={{
+                                    color: panelColors.success,
+                                    textDecoration: "none",
+                                  }}
+                                >
+                                  {op.text}
+                                </ins>
+                              ),
+                            )}
+                          </p>
+                        ))}
+                        {wordDiffs.get(snapshot.id)!.pairs.length > 3 ||
+                        wordDiffs.get(snapshot.id)!.truncatedPairs > 0 ? (
+                          <span style={panelStyles.meta}>
+                            {`+${wordDiffs.get(snapshot.id)!.pairs.length - 3 + wordDiffs.get(snapshot.id)!.truncatedPairs} more changed lines`}
+                          </span>
+                        ) : null}
+                      </div>
                     ) : null}
 
                     {!isPending &&

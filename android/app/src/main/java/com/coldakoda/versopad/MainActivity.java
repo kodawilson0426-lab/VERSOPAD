@@ -1,7 +1,9 @@
 package com.coldakoda.versopad;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -16,6 +18,32 @@ import com.getcapacitor.BridgeWebChromeClient;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQUEST_RECORD_AUDIO = 0x5650; // "VP"
+
+    /**
+     * Mic-permission bookkeeping for a clear denied vs
+     * permanently-denied state (read by the plugin's
+     * micPermissionState). Android alone cannot distinguish
+     * "never asked" from "permanently denied" — both report
+     * shouldShowRequestPermissionRationale=false — so we remember
+     * that we asked, and whether the last known state was granted
+     * (a Settings-side revoke after a grant resets the prompt, so
+     * that case reads as "not asked", not "permanently denied").
+     * Only booleans are stored; no audio or content.
+     */
+    static final String MIC_PREFS = "versopad-permissions";
+    static final String MIC_PREF_ASKED = "mic_asked";
+    static final String MIC_PREF_LAST_GRANTED = "mic_last_granted";
+
+    private SharedPreferences micPrefs() {
+        return getSharedPreferences(MIC_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private void rememberMicState(boolean asked, boolean granted) {
+        micPrefs().edit()
+                .putBoolean(MIC_PREF_ASKED, asked)
+                .putBoolean(MIC_PREF_LAST_GRANTED, granted)
+                .apply();
+    }
 
     /** WebView permission request waiting on the runtime mic prompt. */
     private PermissionRequest pendingMicRequest;
@@ -69,9 +97,15 @@ public class MainActivity extends BridgeActivity {
         }
         PermissionRequest request = pendingMicRequest;
         pendingMicRequest = null;
+        // Empty grantResults = the request was interrupted (e.g. the
+        // permission dialog was dismissed by the system): deny, and
+        // do not record it as a user denial.
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (granted) {
+        if (grantResults.length > 0) {
+            rememberMicState(true, granted);
+        }
+        if (granted && !isFinishing() && !isDestroyed()) {
             request.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
         } else {
             request.deny();
@@ -87,17 +121,20 @@ public class MainActivity extends BridgeActivity {
         super.onDestroy();
     }
 
-    /** True only for the app's own local WebView origin. */
+    /**
+     * True only for the app's own local WebView origin. Capacitor
+     * serves the app from https://localhost (capacitor://localhost
+     * on some configurations); file:// and any other host never get
+     * the microphone, even if RECORD_AUDIO is already granted.
+     */
     private static boolean isLocalAppOrigin(Uri origin) {
-        if (origin == null) {
+        if (origin == null || !"localhost".equals(origin.getHost())) {
             return false;
         }
         String scheme = origin.getScheme();
-        if ("capacitor".equals(scheme) || "file".equals(scheme)) {
-            return true;
-        }
-        return ("https".equals(scheme) || "http".equals(scheme))
-                && "localhost".equals(origin.getHost());
+        return "https".equals(scheme)
+                || "http".equals(scheme)
+                || "capacitor".equals(scheme);
     }
 
     private class MicWebChromeClient extends BridgeWebChromeClient {
@@ -125,18 +162,44 @@ public class MainActivity extends BridgeActivity {
             if (ContextCompat.checkSelfPermission(
                             MainActivity.this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED) {
+                rememberMicState(true, true);
                 request.grant(
                         new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                return;
+            }
+            if (isFinishing() || isDestroyed()) {
+                // Prompting from a dying activity can throw or strand
+                // the WebView request unanswered; deny cleanly so JS
+                // gets NotAllowedError instead of hanging.
+                request.deny();
                 return;
             }
             if (pendingMicRequest != null) {
                 pendingMicRequest.deny();
             }
             pendingMicRequest = request;
-            ActivityCompat.requestPermissions(
-                    MainActivity.this,
-                    new String[] {Manifest.permission.RECORD_AUDIO},
-                    REQUEST_RECORD_AUDIO);
+            try {
+                ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[] {Manifest.permission.RECORD_AUDIO},
+                        REQUEST_RECORD_AUDIO);
+            } catch (RuntimeException e) {
+                pendingMicRequest = null;
+                request.deny();
+            }
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            // The page navigated away or the WebView tore the request
+            // down while the system prompt was up. Drop our reference
+            // so the eventual permission result is not granted into a
+            // dead request, and a later recording attempt starts
+            // clean instead of denying a stale pending request.
+            if (pendingMicRequest == request) {
+                pendingMicRequest = null;
+            }
+            super.onPermissionRequestCanceled(request);
         }
     }
 }

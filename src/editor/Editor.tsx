@@ -50,7 +50,8 @@ import {
   setSectionKindTransaction,
 } from "./operations";
 import { docFromJson, versoSchema } from "./schema";
-import { docObjectToText, sectionsFromDocObject } from "./text";
+import { docObjectToTextAndSections } from "./text";
+import type { TextStats } from "./text";
 import "./editor.css";
 
 export interface VersoEditorProps {
@@ -59,11 +60,14 @@ export interface VersoEditorProps {
     bodyJson: string,
     bodyText: string,
     sections: SectionInfo[],
+    stats: TextStats,
   ) => void;
   /** Per bodyText line; null = no rhyme group. Live-updatable. */
   rhymeGroups?: (number | null)[];
   /** Dim every section except the cursor's. Live-updatable. */
   focusMode?: boolean;
+  /** "paragraph" (Pure Focus) also dims non-cursor paragraphs. */
+  focusGranularity?: "section" | "paragraph";
   /**
    * Fires on mount and when the cursor's section changes. Live: the
    * latest closure is used without recreating the EditorView.
@@ -103,6 +107,16 @@ export interface VersoEditorHandle {
   insertTextAtCursor(text: string): boolean;
   /** Section containing the selection anchor right now, or null. */
   getCursorSectionId(): string | null;
+  /**
+   * Typewriter scrolling: scroll the editor's scroll container so the
+   * cursor line sits at `fraction` of its visible height. No-op when
+   * already within 2px (no jitter) or when there is no scrollable
+   * ancestor. Returns true when a scroll was issued.
+   */
+  scrollCursorToFraction(
+    fraction: number,
+    behavior?: ScrollBehavior,
+  ): boolean;
 }
 
 const insertHardBreak: Command = (state, dispatch) => {
@@ -172,6 +186,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
       onChange,
       rhymeGroups,
       focusMode = false,
+      focusGranularity = "section",
       onCursorSectionChange,
       ariaLabel,
       placeholder = "Write the first bar…",
@@ -203,6 +218,7 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
     const initialDecorationsRef = useRef<DecorationConfig>({
       rhymeGroups,
       focusMode,
+      focusGranularity,
     });
 
     useEffect(() => {
@@ -234,10 +250,14 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
           view.dom.classList.toggle("vp-editor--empty", isEmptyDoc(nextState));
           if (transaction.docChanged) {
             const docJson = nextState.doc.toJSON() as unknown;
+            // One traversal for text+sections+stats (lane G3): this is
+            // the per-keystroke path on large documents.
+            const extracted = docObjectToTextAndSections(docJson);
             onChangeRef.current(
               JSON.stringify(docJson),
-              docObjectToText(docJson),
-              sectionsFromDocObject(docJson),
+              extracted.text,
+              extracted.sections,
+              extracted.stats,
             );
           }
         },
@@ -257,21 +277,33 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
 
     // Live decoration props: meta-only transaction, no doc change, no
     // onChange, no history entry.
-    const decorationPropsRef = useRef({ rhymeGroups, focusMode });
+    const decorationPropsRef = useRef({
+      rhymeGroups,
+      focusMode,
+      focusGranularity,
+    });
     useEffect(() => {
       const prev = decorationPropsRef.current;
-      if (prev.rhymeGroups === rhymeGroups && prev.focusMode === focusMode) {
+      if (
+        prev.rhymeGroups === rhymeGroups &&
+        prev.focusMode === focusMode &&
+        prev.focusGranularity === focusGranularity
+      ) {
         return;
       }
-      decorationPropsRef.current = { rhymeGroups, focusMode };
+      decorationPropsRef.current = { rhymeGroups, focusMode, focusGranularity };
       const view = viewRef.current;
       if (!view) return;
       view.dispatch(
         view.state.tr.setMeta(decorationPluginKey, {
-          config: { rhymeGroups, focusMode } satisfies DecorationConfig,
+          config: {
+            rhymeGroups,
+            focusMode,
+            focusGranularity,
+          } satisfies DecorationConfig,
         }),
       );
-    }, [rhymeGroups, focusMode]);
+    }, [rhymeGroups, focusMode, focusGranularity]);
 
     useImperativeHandle(
       ref,
@@ -359,6 +391,38 @@ export const VersoEditor = forwardRef<VersoEditorHandle, VersoEditorProps>(
         getCursorSectionId() {
           const view = viewRef.current;
           return view ? cursorSectionId(view.state) : null;
+        },
+        scrollCursorToFraction(fraction, behavior = "smooth") {
+          const view = viewRef.current;
+          if (!view) return false;
+          // Nearest scrollable ancestor (the canvas editor pane).
+          let container: HTMLElement | null = view.dom.parentElement;
+          while (container) {
+            const style = window.getComputedStyle(container);
+            if (
+              /(auto|scroll)/.test(style.overflowY) &&
+              container.scrollHeight > container.clientHeight
+            ) {
+              break;
+            }
+            container = container.parentElement;
+          }
+          if (!container) return false;
+          let coords: { top: number };
+          try {
+            coords = view.coordsAtPos(view.state.selection.head);
+          } catch {
+            return false;
+          }
+          const containerRect = container.getBoundingClientRect();
+          const target =
+            container.scrollTop +
+            (coords.top - containerRect.top) -
+            container.clientHeight * fraction;
+          const clamped = Math.max(0, target);
+          if (Math.abs(clamped - container.scrollTop) < 2) return false;
+          container.scrollTo({ top: clamped, behavior });
+          return true;
         },
       }),
       [],

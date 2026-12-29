@@ -168,6 +168,30 @@ class AnalysisV2(unittest.TestCase):
                          [(0, "perfect"), (-1, "none"), (0, "perfect")])
 
 
+class SharedTailStrength(unittest.TestCase):
+    """Lane J1: shared-tail strength mirrors TS sharedTailPhonemes."""
+
+    def shared(self, a, b):
+        return ref.shared_tail_phonemes(
+            ref.parse_pronunciation(a), ref.parse_pronunciation(b))
+
+    def test_known_cases(self):
+        # Identical tails share the whole tail.
+        self.assertEqual(self.shared("N AY1 T", "B R AY1 T"), 2)
+        # shining/grinding: AY N from the start, IH NG from the end.
+        self.assertEqual(
+            self.shared("SH AY1 N IH0 NG", "G R AY1 N D IH0 NG"), 2)
+        # cat/cast share only the stressed vowel from either end.
+        self.assertEqual(self.shared("K AE1 T", "K AE1 S T"), 1)
+        # cat/zattat share AE T from the start (slant, stronger).
+        self.assertEqual(self.shared("K AE1 T", "Z AE1 T AH0 T"), 2)
+        # send/bed share only EH (final D is not in send's tail run
+        # from the start, and N breaks the run from the end).
+        self.assertEqual(self.shared("S EH1 N D", "B EH1 D"), 1)
+        # Stress digits are ignored.
+        self.assertEqual(self.shared("K AE2 T", "B AE0 T"), 2)
+
+
 class RhymeSearch(unittest.TestCase):
     def search(self, word, **kwargs):
         kwargs.setdefault("dictionary", DICTIONARY)
@@ -176,7 +200,7 @@ class RhymeSearch(unittest.TestCase):
     def words(self, result):
         return [r["word"] for r in result["results"]]
 
-    def test_sort_score_then_closeness_then_alpha(self):
+    def test_sort_kind_then_shared_tail_then_closeness_then_alpha(self):
         result = self.search("love")
         self.assertEqual(self.words(result), ["dove", "glove", "above"])
         self.assertTrue(all(r["score"] == 1 for r in result["results"]))
@@ -205,6 +229,33 @@ class RhymeSearch(unittest.TestCase):
         result = self.search("cat", strictness=0.9,
                              overrides={"can": "K AE1 T"})
         self.assertEqual(self.words(result), ["bat", "can", "flat", "hat"])
+
+    def test_stronger_tail_first_within_kind(self):
+        # Lane J1 known cases (also pinned as golden vectors).
+        # Slant: zattat shares AE T (2), cast/last share 1; the
+        # stronger tail wins over syllable closeness and spelling.
+        result = self.search("cat", overrides={"zattat": "Z AE1 T AH0 T"})
+        self.assertEqual(self.words(result),
+                         ["bat", "flat", "hat", "zattat", "cast", "last"])
+        # Assonance: zatta shares AE T (2), dictionary assonances
+        # share AE (1); slant still ranks above all assonance even
+        # though cast/last share less tail than zatta (kind
+        # dominates strength).
+        result = self.search("cat", strictness=0.4,
+                             overrides={"zatta": "Z AE1 T AH0"})
+        self.assertEqual(self.words(result),
+                         ["bat", "flat", "hat", "cast", "last", "zatta",
+                          "cab", "can", "cap", "tag"])
+        # Multisyllabic before perfect at equal score 1, even when
+        # the perfect candidate is alphabetically first and closer
+        # in syllables (present's two pronunciations).
+        result = self.search(
+            "present",
+            overrides={"asent": "AH0 S EH1 N T",
+                       "zpresent": "AH0 K EH1 Z AH0 N T"})
+        self.assertEqual(
+            [(r["word"], r["kind"]) for r in result["results"]],
+            [("zpresent", "multisyllabic"), ("asent", "perfect")])
 
 
 if __name__ == "__main__":

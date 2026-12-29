@@ -1,17 +1,15 @@
 /*
  * VersoPad editor styles (lane 4). Original CSS, no external assets.
  *
- * Consumes design tokens from lane 3 (src/design/**) when present; every
- * var has a fallback so the editor is correct standalone. Tokens consumed:
- *   --vp-color-text      body text
- *   --vp-color-muted     placeholder / bar numbers
- *   --vp-color-accent    caret + selection
- *   --vp-color-border    (reserved)
- *   --vp-color-surface   editor background (transparent if unset)
- *   --vp-font-body       font stack
- *   --vp-editor-font-size
- *   --vp-editor-line-height
- *   --vp-editor-max-width  reading column width
+ * Consumes design tokens from lane 3 (src/design/**); every var has a
+ * fallback matching the graphite default so the editor is correct
+ * standalone (J2: fallbacks were a stale light palette). Tokens consumed:
+ *   --vp-color-text / -muted / -accent / -on-accent / -border(-strong)
+ *   --vp-color-surface(-raised)  editor + Pure Focus HUD backgrounds
+ *   --vp-section-<kind>  section spine + label chip (all 13 kinds)
+ *   --vp-rhyme-0..7      rhyme tint (color-mix) + underline
+ *   --vp-font-body, --vp-editor-font-size/-line-height/-max-width
+ *   --vp-duration-*      motion (zeroed by reduced-motion tokens)
  *
  * M1 sections: spine color per kind + label chip are pure CSS keyed off
  * the section node's data-kind/data-label (schema.ts toDOM). Bar numbers
@@ -22,7 +20,7 @@
 
 .vp-editor {
   background: var(--vp-color-surface, transparent);
-  color: var(--vp-color-text, #1c1a17);
+  color: var(--vp-color-text, #eceef4);
   font-family: var(
     --vp-font-body,
     Georgia,
@@ -31,26 +29,38 @@
     serif
   );
   font-size: var(--vp-editor-font-size, 1.125rem);
-  line-height: var(--vp-editor-line-height, 1.65);
+  line-height: var(--vp-editor-line-height, 1.75);
   -webkit-tap-highlight-color: transparent;
 }
 
 .vp-editor-surface {
   /* ProseMirror adds .ProseMirror to the same element. */
+  --vp-editor-gutter: clamp(40px, 11vw, 54px);
   position: relative;
   max-width: var(--vp-editor-max-width, 42rem);
   margin: 0 auto;
-  padding: 1.5rem 1.25rem 40vh;
+  /* Inline padding respects landscape notch safe areas; the column
+     caps at 42rem and centers on tablets/foldables. */
+  padding-top: 1.5rem;
+  /* Typewriter scroll room below the last line, as a share of the
+     *visible* app height: --app-height shrinks with the keyboard,
+     so the blank room stays proportional instead of 40% of the
+     full screen pushing the last line under the keyboard. */
+  padding-bottom: calc(var(--app-height, 100dvh) * 0.4);
+  padding-left: max(clamp(12px, 4vw, 20px), env(safe-area-inset-left, 0px));
+  padding-right: max(clamp(12px, 4vw, 20px), env(safe-area-inset-right, 0px));
   outline: none;
-  caret-color: var(--vp-color-accent, #b3541e);
+  caret-color: var(--vp-color-accent, #e8b34b);
   overflow-wrap: break-word;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .vp-editor-surface ::selection {
-  background: var(--vp-color-accent, #b3541e);
-  color: var(--vp-color-surface, #fff8f0);
+  background: var(--vp-color-accent, #e8b34b);
+  /* On-accent, not surface: selection text must contrast the accent
+     fill in every theme (paper accent is dark, graphite is light). */
+  color: var(--vp-color-on-accent, #211806);
 }
 
 /* Placeholder: shown only while the doc is a single empty section.
@@ -61,36 +71,38 @@
   float: left;
   height: 0;
   margin-top: 2.1em;
-  margin-left: 3.4rem;
-  color: var(--vp-color-muted, #8a8175);
+  margin-left: var(--vp-editor-gutter, 3.4rem);
+  color: var(--vp-color-muted, #9ba1b1);
   pointer-events: none;
 }
 
 /* ---------- Sections ---------- */
 
 .vp-section {
-  --vp-section-color: #b3541e;
+  --vp-section-color: var(--vp-section-verse, #e8b34b);
   position: relative;
   margin: 0 0 1.6em;
-  /* Left gutter holds the spine + bar numbers. */
-  padding-left: 3.4rem;
+  /* Left gutter holds the spine + bar numbers. Clamped in px (not
+     rem) so large Android font scales do not eat the text column
+     on narrow phones. */
+  padding-left: var(--vp-editor-gutter, 3.4rem);
   border-left: 3px solid var(--vp-section-color);
-  transition: opacity 180ms ease;
+  transition: opacity var(--vp-duration-med, 220ms) var(--vp-ease-standard, ease);
 }
 
-.vp-section[data-kind="verse"] { --vp-section-color: #b3541e; }
-.vp-section[data-kind="hook"] { --vp-section-color: #c2185b; }
-.vp-section[data-kind="chorus"] { --vp-section-color: #7b1fa2; }
-.vp-section[data-kind="bridge"] { --vp-section-color: #1565c0; }
-.vp-section[data-kind="intro"] { --vp-section-color: #2e7d32; }
-.vp-section[data-kind="outro"] { --vp-section-color: #00695c; }
-.vp-section[data-kind="adlibs"] { --vp-section-color: #ef6c00; }
-.vp-section[data-kind="notes"] { --vp-section-color: #616161; }
-.vp-section[data-kind="chapter"] { --vp-section-color: #6d4c41; }
-.vp-section[data-kind="scene"] { --vp-section-color: #00838f; }
-.vp-section[data-kind="stanza"] { --vp-section-color: #558b2f; }
-.vp-section[data-kind="act"] { --vp-section-color: #4527a0; }
-.vp-section[data-kind="part"] { --vp-section-color: #ad1457; }
+.vp-section[data-kind="verse"] { --vp-section-color: var(--vp-section-verse, #e8b34b); }
+.vp-section[data-kind="hook"] { --vp-section-color: var(--vp-section-hook, #f0716b); }
+.vp-section[data-kind="chorus"] { --vp-section-color: var(--vp-section-chorus, #e88bb0); }
+.vp-section[data-kind="bridge"] { --vp-section-color: var(--vp-section-bridge, #7bb8e8); }
+.vp-section[data-kind="intro"] { --vp-section-color: var(--vp-section-intro, #7bc47f); }
+.vp-section[data-kind="outro"] { --vp-section-color: var(--vp-section-outro, #b49ae0); }
+.vp-section[data-kind="adlibs"] { --vp-section-color: var(--vp-section-adlibs, #e89a5b); }
+.vp-section[data-kind="notes"] { --vp-section-color: var(--vp-section-notes, #9ba1b1); }
+.vp-section[data-kind="chapter"] { --vp-section-color: var(--vp-section-chapter, #c98f6d); }
+.vp-section[data-kind="scene"] { --vp-section-color: var(--vp-section-scene, #5fc4c9); }
+.vp-section[data-kind="stanza"] { --vp-section-color: var(--vp-section-stanza, #a4c86b); }
+.vp-section[data-kind="act"] { --vp-section-color: var(--vp-section-act, #9d8fe8); }
+.vp-section[data-kind="part"] { --vp-section-color: var(--vp-section-part, #e87fa8); }
 
 /* Label chip: presentation only (attr), never editable text/bodyText. */
 .vp-section::before {
@@ -107,6 +119,11 @@
   letter-spacing: 0.08em;
   line-height: 1.5;
   text-transform: uppercase;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
   user-select: none;
   pointer-events: none;
 }
@@ -129,10 +146,10 @@
 .vp-editor-surface p.vp-bar-line::before {
   content: attr(data-bar);
   position: absolute;
-  left: -3.1rem;
-  width: 2.2rem;
+  left: calc(-1 * var(--vp-editor-gutter, 3.4rem) + 4px);
+  width: calc(var(--vp-editor-gutter, 3.4rem) - 10px);
   text-align: right;
-  color: var(--vp-color-muted, #8a8175);
+  color: var(--vp-color-muted, #9ba1b1);
   font-family: var(--vp-font-ui, system-ui, sans-serif);
   font-size: 0.72em;
   line-height: inherit;
@@ -168,11 +185,257 @@
   -webkit-box-decoration-break: clone;
 }
 
-.vp-rhyme--0 { background: rgba(255, 193, 7, 0.38); box-shadow: inset 0 -2px 0 #f9a825; }
-.vp-rhyme--1 { background: rgba(76, 175, 80, 0.32); box-shadow: inset 0 -2px 0 #2e7d32; }
-.vp-rhyme--2 { background: rgba(33, 150, 243, 0.3); box-shadow: inset 0 -2px 0 #1565c0; }
-.vp-rhyme--3 { background: rgba(233, 30, 99, 0.26); box-shadow: inset 0 -2px 0 #c2185b; }
-.vp-rhyme--4 { background: rgba(156, 39, 176, 0.26); box-shadow: inset 0 -2px 0 #7b1fa2; }
-.vp-rhyme--5 { background: rgba(255, 87, 34, 0.3); box-shadow: inset 0 -2px 0 #d84315; }
-.vp-rhyme--6 { background: rgba(0, 150, 136, 0.3); box-shadow: inset 0 -2px 0 #00695c; }
-.vp-rhyme--7 { background: rgba(121, 85, 72, 0.3); box-shadow: inset 0 -2px 0 #4e342e; }
+.vp-rhyme--0 { background: color-mix(in srgb, var(--vp-rhyme-0, #e8b34b) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-0, #e8b34b); }
+.vp-rhyme--1 { background: color-mix(in srgb, var(--vp-rhyme-1, #7bb8e8) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-1, #7bb8e8); }
+.vp-rhyme--2 { background: color-mix(in srgb, var(--vp-rhyme-2, #e88bb0) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-2, #e88bb0); }
+.vp-rhyme--3 { background: color-mix(in srgb, var(--vp-rhyme-3, #7bc47f) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-3, #7bc47f); }
+.vp-rhyme--4 { background: color-mix(in srgb, var(--vp-rhyme-4, #b49ae0) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-4, #b49ae0); }
+.vp-rhyme--5 { background: color-mix(in srgb, var(--vp-rhyme-5, #e89a5b) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-5, #e89a5b); }
+.vp-rhyme--6 { background: color-mix(in srgb, var(--vp-rhyme-6, #6fd3c9) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-6, #6fd3c9); }
+.vp-rhyme--7 { background: color-mix(in srgb, var(--vp-rhyme-7, #f0716b) 26%, transparent); box-shadow: inset 0 -2px 0 var(--vp-rhyme-7, #f0716b); }
+
+/* ---------- Paragraph stage-light (Pure Focus) ---------- */
+
+.vp-editor-surface p {
+  transition: opacity var(--vp-duration-med, 220ms) var(--vp-ease-standard, ease);
+}
+
+.vp-paragraph--dimmed {
+  opacity: 0.36;
+}
+
+/* ---------- Pure Focus Mode (lane G3) ----------
+   Chrome is removed from layout entirely (enter/exit only, never
+   while typing); the HUD and exit control float above the page.
+   Exit is always visible, one-thumb reachable, safe-area aware. */
+
+.vp-canvas--pure .vp-chrome {
+  display: none;
+}
+
+.vp-canvas--pure .vp-editor-surface {
+  padding-top: max(calc(var(--app-height, 100dvh) * 0.09), calc(env(safe-area-inset-top, 0px) + 56px));
+}
+
+.vp-pure-hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-color-border, #2b2e38);
+  background: var(--vp-color-surface-raised, rgba(31, 33, 41, 0.92));
+  color: var(--vp-color-muted, #9ba1b1);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.92;
+  animation: vp-pure-in var(--vp-duration-med, 220ms) var(--vp-ease-decel, ease);
+}
+
+.vp-pure-hud__timer {
+  color: var(--vp-color-text, #eceef4);
+  font-weight: 800;
+}
+
+.vp-pure-hud__save--error {
+  color: var(--vp-color-danger, #f0716b);
+}
+
+.vp-pure-exit {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  z-index: 56;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-color-border-strong, #3a3e4c);
+  background: var(--vp-color-surface-raised, rgba(31, 33, 41, 0.94));
+  color: var(--vp-color-text, #eceef4);
+  font-family: var(--vp-font-ui, system-ui, sans-serif);
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0.88;
+  transition:
+    opacity var(--vp-duration-fast, 140ms) var(--vp-ease-standard, ease),
+    transform var(--vp-duration-fast, 140ms) var(--vp-ease-standard, ease);
+  animation: vp-pure-in var(--vp-duration-med, 220ms) var(--vp-ease-decel, ease);
+}
+
+.vp-pure-exit:hover,
+.vp-pure-exit:focus-visible {
+  opacity: 1;
+}
+
+.vp-pure-exit:active {
+  transform: scale(0.97);
+}
+
+@keyframes vp-pure-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.vp-pure-hud {
+  animation-name: vp-pure-hud-in;
+}
+
+@keyframes vp-pure-hud-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+
+/* ---------- Canvas phone-fit (lane G3 audit) ----------
+   Canvas-scoped overrides live here until the design lane folds them
+   into global.css. Viewport classes audited: 320x568, 360x640,
+   412x915, 600x960, 800x1280, landscape 915x412 / 640x360. */
+
+/* Toolbar: 8 controls cannot fit 412px at 44px targets — scroll
+   horizontally instead of clipping or shrinking targets. */
+.vp-toolbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-left: max(var(--vp-space-3, 12px), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--vp-space-3, 12px), env(safe-area-inset-right, 0px));
+}
+
+.vp-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.vp-toolbar > * {
+  flex-shrink: 0;
+}
+
+.vp-toolbar__spacer {
+  flex: 1 0 8px;
+}
+
+.vp-canvas__header {
+  padding-left: max(var(--vp-space-3, 12px), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--vp-space-3, 12px), env(safe-area-inset-right, 0px));
+  padding-top: max(var(--vp-space-2, 8px), env(safe-area-inset-top, 0px));
+}
+
+/* Export menu never wider/taller than the visible app area. */
+.vp-menu {
+  max-width: calc(100vw - 24px);
+  max-height: calc(var(--app-height, 100dvh) * 0.72);
+  overflow-y: auto;
+}
+
+/* Toast micro-motion is owned by global.css (.vp-toast +
+   @keyframes vp-toast-in, reduced-motion gated there); do not
+   redeclare it here — duplicate keyframes made the winner depend
+   on stylesheet import order (G13 G-P1). Banner stays local. */
+.vp-canvas__banner {
+  animation: vp-banner-in var(--vp-duration-med, 220ms) var(--vp-ease-decel, ease);
+}
+
+@keyframes vp-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* Narrow phones (320-360px): reclaim column width. */
+@media (max-width: 380px) {
+  .vp-section::before {
+    font-size: 0.6em;
+  }
+
+  .vp-pure-hud {
+    gap: 9px;
+    padding: 7px 12px;
+    font-size: 0.76rem;
+  }
+}
+
+/* Short landscape (height <= 500px): compact chrome so the editor
+   keeps the majority of the screen; extra bottom padding gives
+   typewriter scrolling room above the keyboard. */
+@media (max-height: 500px) {
+  .vp-canvas__title {
+    min-height: 44px;
+  }
+
+  .vp-toolbar {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+
+  .vp-rail__scroll {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .vp-stats__bar {
+    min-height: 44px;
+  }
+
+  .vp-editor-surface {
+    padding-top: 0.85rem;
+    padding-bottom: calc(var(--app-height, 100dvh) * 0.55);
+  }
+
+  .vp-section {
+    margin-bottom: 1em;
+  }
+
+  .vp-sheet {
+    max-height: calc(var(--app-height, 100dvh) * 0.96);
+  }
+
+  .vp-pure-hud {
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    padding: 6px 12px;
+  }
+}
+
+/* Reduced motion: OS preference or the in-app setting (G8 sets
+   data-vp-motion on <html>). */
+@media (prefers-reduced-motion: reduce) {
+  .vp-section,
+  .vp-editor-surface p,
+  .vp-pure-exit {
+    transition: none;
+  }
+
+  .vp-pure-hud,
+  .vp-pure-exit,
+  .vp-toast,
+  .vp-canvas__banner {
+    animation: none;
+  }
+}
+
+html[data-vp-motion="reduced"] .vp-section,
+html[data-vp-motion="reduced"] .vp-editor-surface p,
+html[data-vp-motion="reduced"] .vp-pure-exit {
+  transition: none;
+}
+
+html[data-vp-motion="reduced"] .vp-pure-hud,
+html[data-vp-motion="reduced"] .vp-pure-exit,
+html[data-vp-motion="reduced"] .vp-toast,
+html[data-vp-motion="reduced"] .vp-canvas__banner {
+  animation: none;
+}

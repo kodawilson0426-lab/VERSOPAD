@@ -57,12 +57,13 @@ export const SECTION_KIND_META: Record<string, SectionKindMeta> = {
   outro: { label: "Outro", iconText: "Out", spineColor: spine("outro", "#b49ae0") },
   adlibs: { label: "Ad-libs", iconText: "Ad", spineColor: spine("adlibs", "#e89a5b") },
   notes: { label: "Notes", iconText: "Nt", spineColor: spine("notes", "#9ba1b1") },
-  // Contract v3 additions (no design tokens yet — literal muted hues).
-  chapter: { label: "Chapter", iconText: "Chp", spineColor: "#e8b34b" },
-  scene: { label: "Scene", iconText: "Sc", spineColor: "#7bb8e8" },
-  stanza: { label: "Stanza", iconText: "St", spineColor: "#e88bb0" },
-  act: { label: "Act", iconText: "Act", spineColor: "#b49ae0" },
-  part: { label: "Part", iconText: "Pt", spineColor: "#7bc47f" },
+  // Contract v3 additions; tokens landed in J2, fallbacks are the
+  // graphite token values (tokens.css) like the eight kinds above.
+  chapter: { label: "Chapter", iconText: "Chp", spineColor: spine("chapter", "#c98f6d") },
+  scene: { label: "Scene", iconText: "Sc", spineColor: spine("scene", "#5fc4c9") },
+  stanza: { label: "Stanza", iconText: "St", spineColor: spine("stanza", "#a4c86b") },
+  act: { label: "Act", iconText: "Act", spineColor: spine("act", "#9d8fe8") },
+  part: { label: "Part", iconText: "Pt", spineColor: spine("part", "#e87fa8") },
 };
 
 export function sectionKindMeta(kind: string): SectionKindMeta {

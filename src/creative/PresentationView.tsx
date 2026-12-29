@@ -45,6 +45,12 @@ const rootStyle: CSSProperties = {
   flexDirection: "column",
   fontFamily: "var(--vp-font-ui, system-ui, sans-serif)",
   boxSizing: "border-box",
+  height: "var(--app-height, 100dvh)",
+  paddingTop: "env(safe-area-inset-top, 0px)",
+  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+  paddingLeft: "env(safe-area-inset-left, 0px)",
+  paddingRight: "env(safe-area-inset-right, 0px)",
+  overflow: "hidden",
 };
 
 const chromeButtonStyle: CSSProperties = {
@@ -52,7 +58,11 @@ const chromeButtonStyle: CSSProperties = {
   color: "var(--vp-color-muted, #9ba1b1)",
   border: "1px solid var(--vp-color-border, #2b2e38)",
   borderRadius: "var(--vp-radius-full, 999px)",
+  minHeight: 44,
+  minWidth: 44,
   padding: "6px 14px",
+  transition:
+    "background var(--vp-motion-fast, 140ms ease), color var(--vp-motion-fast, 140ms ease)",
   fontSize: "var(--vp-text-sm, 0.875rem)",
   cursor: "pointer",
 };
@@ -169,6 +179,7 @@ export function PresentationView({
 
   return (
     <div style={rootStyle} role="dialog" aria-modal="true" aria-label={`Presenting ${presentation.title}`}>
+      <style>{`@keyframes vp-g11-slide-in{from{transform:translateY(8px);opacity:0}}@media (prefers-reduced-motion: reduce){.vp-g11-slide{animation:none!important}}html[data-vp-motion="reduced"] .vp-g11-slide{animation:none!important}`}</style>
       {/* Progress */}
       <div
         style={{
@@ -183,7 +194,7 @@ export function PresentationView({
             height: "100%",
             width: `${Math.round(progress * 100)}%`,
             background: "var(--vp-color-accent, #e8b34b)",
-            transition: "width 240ms ease",
+            transition: "width var(--vp-motion-med, 220ms ease)",
           }}
         />
       </div>
@@ -193,24 +204,29 @@ export function PresentationView({
         style={{
           display: "flex",
           alignItems: "center",
-          gap: "12px",
-          padding: "12px 16px",
+          gap: "8px 12px",
+          padding: "8px 16px",
           flex: "none",
+          flexWrap: "wrap",
         }}
       >
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ flex: "1 1 160px", minWidth: 0 }}>
           <div
             style={{
               fontSize: "var(--vp-text-sm, 0.875rem)",
               color: "var(--vp-color-muted, #9ba1b1)",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
+              overflowWrap: "anywhere",
             }}
           >
             {presentation.title}
           </div>
-          <div style={{ fontSize: "var(--vp-text-base, 1rem)", fontWeight: 600 }}>
+          <div
+            style={{
+              fontSize: "var(--vp-text-base, 1rem)",
+              fontWeight: 600,
+              overflowWrap: "anywhere",
+            }}
+          >
             {slide.label}
             {slide.partCount > 1 ? (
               <span style={{ color: "var(--vp-color-faint, #6d7284)", fontWeight: 400 }}>
@@ -250,19 +266,25 @@ export function PresentationView({
             position: "absolute",
             inset: 0,
             overflowY: "auto",
-            padding: "24px 20px 48px",
+            overscrollBehavior: "contain",
+            WebkitOverflowScrolling: "touch",
+            padding: "clamp(12px, 4dvh, 24px) clamp(16px, 5vw, 20px) 48px",
             boxSizing: "border-box",
           }}
         >
           <div
+            key={state.index}
+            className="vp-g11-slide"
             style={{
+              animation: "vp-g11-slide-in var(--vp-motion-med, 220ms ease)",
               maxWidth: "var(--vp-editor-max-width, 42rem)",
               margin: "0 auto",
               fontFamily: "var(--vp-font-body, Georgia, serif)",
-              fontSize: "clamp(1.25rem, 4.5vw, 1.75rem)",
+              // vmin keeps landscape (wide, short) from ballooning text.
+              fontSize: "clamp(1.25rem, 4.5vmin, 1.75rem)",
               lineHeight: 1.7,
               whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
+              overflowWrap: "anywhere",
             }}
           >
             {slide.lines.length > 0 ? slide.lines.join("\n") : " "}
@@ -278,7 +300,7 @@ export function PresentationView({
             left: 0,
             top: 0,
             bottom: 0,
-            width: "12%",
+            width: "max(12%, 44px)",
             background: "transparent",
             border: "none",
             cursor: state.index === 0 ? "default" : "pointer",
@@ -294,7 +316,7 @@ export function PresentationView({
             right: 0,
             top: 0,
             bottom: 0,
-            width: "12%",
+            width: "max(12%, 44px)",
             background: "transparent",
             border: "none",
             cursor: state.index >= slideCount - 1 ? "default" : "pointer",
@@ -307,9 +329,10 @@ export function PresentationView({
         style={{
           display: "flex",
           alignItems: "center",
-          gap: "12px",
-          padding: "12px 16px",
+          gap: "8px 12px",
+          padding: "8px 16px calc(8px + env(safe-area-inset-bottom, 0px))",
           flex: "none",
+          flexWrap: "wrap",
         }}
       >
         <button

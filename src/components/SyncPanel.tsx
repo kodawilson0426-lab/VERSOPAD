@@ -57,6 +57,7 @@ import {
 } from "../sync/webdav";
 import { PRIVATE_TITLE, assessPassphrase, importPrivate } from "../journal";
 import { errorMessage, formatUpdatedAt, pluralize } from "./format";
+import { useDialogFocusTrap } from "../creative/panelUi";
 import {
   DEFAULT_PROVIDER_REDIRECT_URIS,
   FIREBASE_SESSION_SECURE_KEY,
@@ -109,6 +110,9 @@ import {
 interface SyncPanelProps {
   /** Refresh the library after an import; replaced ids may need locking. */
   onLibraryChanged: (replacedIds?: string[]) => void | Promise<void>;
+  /** Sheet-host contract (J2): supply only when hosted in a modal
+   *  sheet; enables the focus trap + Escape-to-close. Omit inline. */
+  onRequestClose?: () => void;
 }
 
 interface PendingPlan {
@@ -241,6 +245,7 @@ type NativeHttpRequest = (request: {
   method: string;
   headers: Record<string, string>;
   bodyBase64?: string;
+  timeoutMs?: number;
 }) => Promise<unknown>;
 
 function nativeHttpRequest(): NativeHttpRequest | null {
@@ -276,6 +281,10 @@ function nativeFetchLike(httpRequest: NativeHttpRequest): FetchLike {
       url,
       method: init.method,
       headers: init.headers,
+      // Match the sync adapters' 120s request timeout (bridge
+      // default is 30s, tight for a whole-library bundle upload on
+      // a slow connection; bridge cap is 300s).
+      timeoutMs: 120_000,
       ...(init.body !== undefined
         ? { bodyBase64: textToBase64(init.body) }
         : {}),
@@ -304,9 +313,85 @@ function nativeFetchLike(httpRequest: NativeHttpRequest): FetchLike {
   };
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Secure-store reset (lane IC): recovery when the Keystore key is    */
+/* invalidated/damaged and saved secrets can no longer be read. The   */
+/* bridge method is added by lane IB; code against it defensively so  */
+/* a build without it says so honestly instead of crashing or faking  */
+/* a reset.                                                           */
 /* ------------------------------------------------------------------ */
 
-export function SyncPanel({ onLibraryChanged }: SyncPanelProps) {
+export type SecureStoreResetOutcome =
+  | { ok: true }
+  | { ok: false; reason: "unavailable" | "failed"; message: string };
+
+/**
+ * True only for the native errors that actually call for a reset:
+ * SecureStore.kt's invalidated-key and damaged-key messages both end
+ * in "Reset the secure store…". A generic decrypt/read failure is
+ * not included — re-entering that one secret is the smaller fix, and
+ * the advanced-area reset remains available regardless.
+ */
+export function isSecureStoreResetError(
+  message: string | null | undefined,
+): boolean {
+  if (!message) return false;
+  return (
+    /reset the secure store/i.test(message) ||
+    /secure-store key was invalidated/i.test(message) ||
+    /secure-store key is damaged/i.test(message)
+  );
+}
+
+/**
+ * Run the bridge reset if this build has it. `resetFn` is whatever
+ * `bridge.secureStoreReset` resolved to (possibly undefined on a
+ * build predating lane IB); anything that is not a function is an
+ * honest setup-needed outcome, never a silent no-op success.
+ */
+export async function runSecureStoreReset(
+  resetFn: unknown,
+): Promise<SecureStoreResetOutcome> {
+  if (typeof resetFn !== "function") {
+    return {
+      ok: false,
+      reason: "unavailable",
+      message:
+        "Setup needed: this build doesn't include secure-store reset yet, so saved credentials can't be cleared from inside the app. Update VersoPad, then reset here. Don't clear the app's data in Android Settings to work around it — that deletes your documents too.",
+    };
+  }
+  try {
+    await (resetFn as () => Promise<void>)();
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "failed",
+      message: `Secure-store reset didn't finish: ${errorMessage(error)} Saved credentials may already be cleared, so be ready to re-enter them. Your documents are untouched either way.`,
+    };
+  }
+}
+
+export function SyncPanel({ onLibraryChanged, onRequestClose }: SyncPanelProps) {
+  // J2 sheet-host focus trap: this panel is not itself a modal (it
+  // renders inside a host sheet or inline in a page), so the trap is
+  // opt-in via onRequestClose. When the host supplies it, Tab cycles
+  // inside the enclosing aria-modal sheet (header/tabs included) or
+  // this root, Escape requests close of exactly that layer, and focus
+  // restores to the invoker. Without it: no trap, no behavior change
+  // (trapping an inline panel would strand keyboard users).
+  const sheetTrapRef = useRef<HTMLElement | null>(null);
+  useDialogFocusTrap({
+    active: onRequestClose !== undefined,
+    containerRef: sheetTrapRef,
+    onEscape: () => onRequestClose?.(),
+  });
+  const trapRootRef = (el: HTMLElement | null) => {
+    sheetTrapRef.current =
+      el?.closest<HTMLElement>('[aria-modal="true"]') ?? el;
+  };
+
   const [settings, setSettings] = useState<SyncSettings>(() =>
     parseSyncSettings(readStorage(SYNC_SETTINGS_STORAGE_KEY), newDeviceId()),
   );
@@ -1932,16 +2017,156 @@ export function SyncPanel({ onLibraryChanged }: SyncPanelProps) {
     ? formatUpdatedAt(settings.state.lastSyncAt)
     : null;
 
+
+  /* ---------------- Secure-store reset (lane IC) ---------------- */
+
+  const [resetPhase, setResetPhase] = useState<
+    "idle" | "armed" | "resetting" | "done"
+  >("idle");
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+
+  // Surface the reset card prominently only when a live error says
+  // the secure store needs it; otherwise it lives in the advanced
+  // area at the bottom. Once surfaced it stays surfaced for the
+  // session (phase latch) so the success notice doesn't jump away
+  // when the prompting errors clear.
+  const secureStoreResetNeeded = [
+    davError,
+    providerError,
+    providerLoadError,
+    ...(providerStatuses ?? []).map((status) => status.setupNeeded),
+    pocketBaseStatus?.setupNeeded ?? null,
+  ].some(isSecureStoreResetError);
+  const secureStoreResetSurfaced =
+    secureStoreResetNeeded || resetPhase !== "idle";
+
+  const confirmSecureStoreReset = useCallback(async () => {
+    // Armed-confirm guard: the destructive call is unreachable from
+    // the idle state, whatever the render path.
+    if (resetPhase !== "armed") return;
+    setResetPhase("resetting");
+    setResetError(null);
+    setResetNotice(null);
+    const outcome = await runSecureStoreReset(
+      (bridgeNs as Record<string, unknown>).secureStoreReset,
+    );
+    if (!outcome.ok) {
+      setResetPhase("idle");
+      setResetError(outcome.message);
+      return;
+    }
+    // Real state follows the real reset: saved-secret flags, loaded
+    // WebDAV password, and connected/account views all described
+    // credentials that no longer exist.
+    setSecretSaved({ googleDrive: false, dropbox: false, firebase: false });
+    setDavPassword("");
+    setFirebaseAccount(null);
+    setPocketBaseAccount(null);
+    setProviderStatuses((prev) =>
+      prev ? prev.map((status) => ({ ...status, connected: false })) : prev,
+    );
+    setPocketBaseStatus((prev) =>
+      prev ? { ...prev, connected: false } : prev,
+    );
+    if (isSecureStoreResetError(davError)) setDavError(null);
+    if (isSecureStoreResetError(providerError)) setProviderError(null);
+    if (isSecureStoreResetError(providerLoadError)) {
+      setProviderLoadError(null);
+    }
+    setResetPhase("done");
+    setResetNotice(
+      "Secure store reset. Saved WebDAV credentials, provider tokens, client secrets, and sessions were cleared — re-enter or reconnect what you use. Your documents, settings, and sync history were not touched.",
+    );
+  }, [resetPhase, davError, providerError, providerLoadError]);
+
+  const secureStoreResetCard = (
+    <div
+      style={cardStyle}
+      className="vp-anim-panel-in"
+      aria-label="Reset secure store"
+    >
+      <h2 style={headingStyle}>Saved credentials unreadable?</h2>
+      <p style={hintStyle}>
+        {secureStoreResetNeeded
+          ? "This device's secure-store key was invalidated or damaged, so saved sync credentials and tokens can no longer be read. Resetting clears them so you can re-enter them. "
+          : "If saved sync credentials or tokens ever become unreadable (for example after a device security change), resetting the secure store clears them so you can re-enter them. "}
+        It clears only saved credentials/tokens — WebDAV password,
+        Drive/Dropbox/Firebase/PocketBase sessions and secrets. Your
+        documents (including private entries), settings, and sync
+        history are untouched, and nothing is uploaded or deleted on
+        any server.
+      </p>
+      {resetError && (
+        <p style={errorStyle} role="alert">
+          {resetError}
+        </p>
+      )}
+      {resetNotice && (
+        <p style={noticeStyle} role="status">
+          {resetNotice}
+        </p>
+      )}
+      {resetPhase === "armed" || resetPhase === "resetting" ? (
+        <>
+          <p style={errorStyle} role="alert">
+            This permanently clears every saved credential and token
+            listed above. You'll need to re-enter passwords and sign in
+            again. Documents stay exactly as they are.
+          </p>
+          <div style={actionsStyle}>
+            <button
+              type="button"
+              className="vp-btn"
+              disabled={resetPhase === "resetting"}
+              onClick={() => setResetPhase("idle")}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="vp-btn vp-btn--danger"
+              disabled={resetPhase === "resetting"}
+              onClick={() => void confirmSecureStoreReset()}
+            >
+              {resetPhase === "resetting"
+                ? "Resetting…"
+                : "Yes, clear saved credentials"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div style={actionsStyle}>
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => {
+              setResetError(null);
+              setResetNotice(null);
+              setResetPhase("armed");
+            }}
+          >
+            Reset secure store…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   /* ---------------- Render ---------------- */
 
   return (
-    <section aria-label="Backup and sync" style={panelStyle}>
+    <section ref={trapRootRef} aria-label="Backup and sync" style={panelStyle}>
       <p style={hintStyle}>
         Optional and local-first: your writing stays on this device unless
         you export an encrypted backup or sync to a server/account you
         control. Backups are encrypted with your passphrase before they
         leave — no VersoPad server ever sees your writing.
       </p>
+
+      {/* Secure-store recovery surfaces here only on an invalidation
+          error; otherwise it is in Advanced at the bottom. */}
+      {secureStoreResetSurfaced && secureStoreResetCard}
 
       {/* Export */}
       <div style={cardStyle}>
@@ -1950,7 +2175,10 @@ export function SyncPanel({ onLibraryChanged }: SyncPanelProps) {
           The whole library (every document type, private entries as stored
           ciphertext, saved words, pronunciation overrides) in one
           .versopad-backup file. Share it to a folder, Syncthing, or
-          anywhere — only the passphrase opens it.
+          anywhere — only the passphrase opens it. VersoPad stays out of
+          Android Auto Backup and device transfer on purpose, so this
+          export (or your own sync below) is how your library survives a
+          new phone — export before switching devices.
         </p>
         <input
           className="vp-input"
@@ -2481,8 +2709,12 @@ export function SyncPanel({ onLibraryChanged }: SyncPanelProps) {
           Optional sync to your own Google Drive, Dropbox, Firebase, or
           self-hosted PocketBase server — encrypted bundles only, same
           as WebDAV. Registration is done by
-          you, signed in as you (free tiers, no billing); the exact steps
-          are in docs/REGISTRATION-CLOUD.md. Drive/Dropbox sign-in opens
+          you, signed in as you; the exact steps
+          are in docs/REGISTRATION-CLOUD.md. Note: Firebase Cloud
+          Storage now requires Google's pay-as-you-go Blaze plan (a
+          billing account linked, with a no-cost quota in some
+          regions) — it is not on the free Spark plan, so skip
+          Firebase if you do not want billing linked. Drive/Dropbox sign-in opens
           your system browser and returns here; tokens and secrets live
           in the Keystore secure store, config on this device only —
           never in source code or git.
@@ -3062,23 +3294,50 @@ export function SyncPanel({ onLibraryChanged }: SyncPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Advanced: secure-store reset lives here when no invalidation
+          error has surfaced it at the top. */}
+      {!secureStoreResetSurfaced && (
+        <details>
+          <summary style={advancedSummaryStyle}>
+            Advanced — saved credentials
+          </summary>
+          <div style={{ marginTop: 10 }}>{secureStoreResetCard}</div>
+        </details>
+      )}
     </section>
   );
 }
 
 /* Inline styles over the graphite/amber design tokens, matching the
- * Library screen's approach (no shared stylesheet edits in this lane). */
+ * Library screen's approach (no shared stylesheet edits in this lane).
+ *
+ * Responsive contract (Jane: all Android phones/tablets/foldables,
+ * landscape + portrait, font scales; Note10+ is one reference):
+ * the panel is a single stacking column inside the Library screen's
+ * centered max-width (760px) container, so cards are full-width on
+ * phones (320-412px), capped and centered on tablets/foldables
+ * (800px+) and landscape — no fixed widths anywhere, actions wrap,
+ * inputs are width:100% with border-box, text is rem-based (scales
+ * with system font size), long URLs/paths wrap anywhere, and every
+ * tappable target is >= 44px (vp-btn/vp-input min-height token,
+ * choice labels below). Verified by static layout audit at
+ * 320x568 / 360x640 / 412x915 / 800x1280 / 915x412 landscape in
+ * docs/lanes/G7-cloud-verify.md; on-device visual check is Jane's. */
 
 const panelStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 16,
+  width: "100%",
+  minWidth: 0,
 };
 
 const cardStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 10,
+  minWidth: 0,
   padding: 16,
   borderRadius: "var(--vp-radius-md, 12px)",
   border: "1px solid var(--vp-color-border, #2b2e38)",
@@ -3102,18 +3361,23 @@ const hintStyle: CSSProperties = {
   fontSize: "0.85rem",
   lineHeight: 1.45,
   color: "var(--vp-color-muted, #9ba1b1)",
+  // Setup text contains long unbroken URLs/paths; never clip them
+  // on a 320px phone or at large font scales.
+  overflowWrap: "anywhere",
 };
 
 const errorStyle: CSSProperties = {
   margin: 0,
   fontSize: "0.9rem",
   color: "var(--vp-color-danger, #f0716b)",
+  overflowWrap: "anywhere",
 };
 
 const noticeStyle: CSSProperties = {
   margin: 0,
   fontSize: "0.9rem",
   color: "var(--vp-color-accent, #e8b34b)",
+  overflowWrap: "anywhere",
 };
 
 const actionsStyle: CSSProperties = {
@@ -3130,7 +3394,9 @@ const planListStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 8,
-  maxHeight: 420,
+  // Cap by viewport too: in landscape (e.g. 915x412) a fixed 420px
+  // list would exceed the screen height.
+  maxHeight: "min(420px, 60dvh)",
   overflowY: "auto",
 };
 
@@ -3153,15 +3419,21 @@ const planTitleStyle: CSSProperties = {
 const planMetaStyle: CSSProperties = {
   fontSize: "0.82rem",
   color: "var(--vp-color-muted, #9ba1b1)",
+  overflowWrap: "anywhere",
 };
 
 const choiceStyle: CSSProperties = {
   display: "flex",
-  alignItems: "flex-start",
+  alignItems: "center",
   gap: 8,
+  // The label is the tap target for the 22px checkbox/radio inside
+  // it; keep the whole row at the 44px minimum on every device.
+  minHeight: 44,
+  paddingBlock: 4,
   fontSize: "0.9rem",
   color: "var(--vp-color-text, #eceef4)",
   cursor: "pointer",
+  overflowWrap: "anywhere",
 };
 
 const choiceGroupStyle: CSSProperties = {
@@ -3177,7 +3449,7 @@ const conflictStyle: CSSProperties = {
   padding: 12,
   borderRadius: "var(--vp-radius-md, 10px)",
   border: "1px solid var(--vp-color-accent, #e8b34b)",
-  background: "var(--vp-color-accent-soft, rgba(232,179,75,0.08))",
+  background: "var(--vp-color-accent-soft, rgba(232,179,75,0.14))",
 };
 
 const providerCardStyle: CSSProperties = {
@@ -3188,6 +3460,17 @@ const providerCardStyle: CSSProperties = {
   borderRadius: "var(--vp-radius-md, 10px)",
   border: "1px solid var(--vp-color-border, #2b2e38)",
   background: "var(--vp-color-surface-raised, #1f2129)",
+};
+
+const advancedSummaryStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  minHeight: 44,
+  paddingBlock: 4,
+  fontSize: "0.9rem",
+  fontWeight: 600,
+  color: "var(--vp-color-muted, #9ba1b1)",
+  cursor: "pointer",
 };
 
 const fieldLabelStyle: CSSProperties = {

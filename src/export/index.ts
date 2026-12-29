@@ -34,6 +34,7 @@
 // (a backup with an unparseable bodyJson is rejected, see below).
 
 import type { DocumentType, SectionKind, VersoDocument } from "../contract";
+import { cleanSectionLabel, sliceCodePoints } from "./docx";
 
 export type ImportKind = "txt" | "markdown" | "json";
 
@@ -59,6 +60,83 @@ export interface JsonBackup {
 
 const MAX_TITLE_CHARS = 500; // contract: title trimmed, max 500 chars
 const MAX_TEXT_CHARS = 2_000_000; // contract: text max 2,000,000 chars
+
+/** Import size cap shared by every import path (TXT/MD/JSON/Fountain). */
+export const MAX_IMPORT_CHARS = MAX_TEXT_CHARS;
+
+/**
+ * Deepest bodyJson nesting an import will accept. A real VersoPad body
+ * nests about five levels (doc > section > block > inline); anything
+ * remotely near this bound is corrupt or hostile, and creating it
+ * would hand the editor a document that can stack-overflow on open.
+ */
+export const MAX_BODY_DEPTH = 64;
+
+/** Iterative depth check (recursion would defeat the purpose). */
+export function bodyExceedsMaxDepth(value: unknown): boolean {
+  const stack: Array<{ node: unknown; depth: number }> = [
+    { node: value, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (depth > MAX_BODY_DEPTH) return true;
+    if (Array.isArray(node)) {
+      for (const child of node) stack.push({ node: child, depth: depth + 1 });
+    } else if (isRecord(node)) {
+      for (const child of Object.values(node)) {
+        stack.push({ node: child, depth: depth + 1 });
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Shared gate for every text import path: strips a UTF-8 BOM (Windows
+ * editors add one; JSON.parse and the Markdown title match both choke
+ * on it), enforces the size cap, and rejects binary/wrong-encoding
+ * files cleanly instead of importing NUL bytes and control characters
+ * as lyrics. Returns the text to parse. Throws a user-readable Error.
+ */
+export function assertImportableText(name: string, text: string): string {
+  const label = name.trim().slice(0, 80) || "That file";
+  if (typeof text !== "string") {
+    throw new Error(`“${label}” could not be read as text.`);
+  }
+  const stripped = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  if (stripped.length > MAX_TEXT_CHARS) {
+    throw new Error(
+      `That file is too large to import (over ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters).`,
+    );
+  }
+  if (stripped.includes("\u0000")) {
+    throw new Error(
+      `“${label}” looks like a binary file, not text VersoPad can import. Export it as .txt, .md, .json, or .fountain first.`,
+    );
+  }
+  let controls = 0;
+  let replacements = 0;
+  for (let i = 0; i < stripped.length; i++) {
+    const code = stripped.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a &&
+         code !== 0x0c && code !== 0x0d) || code === 0x7f) {
+      controls += 1;
+    } else if (code === 0xfffd) {
+      replacements += 1;
+    }
+  }
+  if (controls > 20 && controls / stripped.length > 0.01) {
+    throw new Error(
+      `“${label}” looks like a binary file, not text VersoPad can import. Export it as .txt, .md, .json, or .fountain first.`,
+    );
+  }
+  if (replacements > 20 && replacements / stripped.length > 0.02) {
+    throw new Error(
+      `“${label}” could not be decoded as UTF-8 text. Re-save it as UTF-8 and import again.`,
+    );
+  }
+  return stripped;
+}
 
 const SECTION_KINDS: readonly SectionKind[] = [
   "verse", "hook", "chorus", "bridge", "intro", "outro", "adlibs", "notes",
@@ -132,7 +210,9 @@ function newId(): string {
 }
 
 function cleanTitle(raw: string): string {
-  const title = raw.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS).trim();
+  const title = sliceCodePoints(
+    raw.replace(/\s+/g, " ").trim(), MAX_TITLE_CHARS,
+  ).trim();
   return title === "" ? "Untitled" : title;
 }
 
@@ -167,23 +247,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function runsFromInline(node: unknown, out: InlineRun[]): void {
-  if (!isRecord(node)) return;
-  if (node.type === "text") {
-    if (typeof node.text === "string" && node.text !== "") {
-      const marks = Array.isArray(node.marks) ? node.marks : [];
-      const has = (type: string) =>
-        marks.some((m) => isRecord(m) && m.type === type);
-      out.push({ text: node.text, strong: has("strong"), em: has("em") });
+  // Iterative: corrupt/hostile bodyJson can nest wrappers arbitrarily
+  // deep and export must not stack-overflow (see docx.ts twin).
+  const stack: unknown[] = [node];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isRecord(current)) continue;
+    if (current.type === "text") {
+      if (typeof current.text === "string" && current.text !== "") {
+        const marks = Array.isArray(current.marks) ? current.marks : [];
+        const has = (type: string) =>
+          marks.some((m) => isRecord(m) && m.type === type);
+        out.push({ text: current.text, strong: has("strong"), em: has("em") });
+      }
+      continue;
     }
-    return;
-  }
-  if (node.type === "hard_break") {
-    out.push({ text: "\n", strong: false, em: false });
-    return;
-  }
-  // Unknown inline wrapper: keep whatever text it contains.
-  if (Array.isArray(node.content)) {
-    for (const child of node.content) runsFromInline(child, out);
+    if (current.type === "hard_break") {
+      out.push({ text: "\n", strong: false, em: false });
+      continue;
+    }
+    // Unknown inline wrapper: keep whatever text it contains.
+    if (Array.isArray(current.content)) {
+      for (let i = current.content.length - 1; i >= 0; i--) {
+        stack.push(current.content[i]);
+      }
+    }
   }
 }
 
@@ -206,8 +294,9 @@ function blockFromNode(node: unknown): Block {
 function sectionFromNode(node: Record<string, unknown>): Section {
   const attrs = isRecord(node.attrs) ? node.attrs : {};
   const kind = isSectionKind(attrs.kind) ? attrs.kind : "verse";
-  const label = typeof attrs.label === "string" && attrs.label.trim() !== ""
-    ? attrs.label.trim()
+  const label = typeof attrs.label === "string" &&
+      cleanSectionLabel(attrs.label) !== ""
+    ? cleanSectionLabel(attrs.label)
     : defaultLabel(kind);
   const blocks = Array.isArray(node.content)
     ? node.content.map(blockFromNode)
@@ -287,7 +376,10 @@ function bodyTextFromSections(sections: Section[]): string {
 function bodyJsonFromSections(sections: Section[]): string {
   const content = sections.map((section) => ({
     type: "section",
-    attrs: { id: newId(), kind: section.kind, label: section.label },
+    attrs: {
+      id: newId(), kind: section.kind,
+      label: cleanSectionLabel(section.label) || defaultLabel(section.kind),
+    },
     content: (section.blocks.length > 0 ? section.blocks : [emptyBlock()]).map(
       (block) => {
         const inline = block.runs
@@ -361,7 +453,11 @@ function parseMarker(text: string): Marker | null {
 
 /** TXT marker line for a section (see format notes at the top). */
 function txtMarker(section: Section): string {
-  if (kindFromLabel(section.label) === section.kind) {
+  // "[Label]" form only when the label re-parses as a marker: a label
+  // containing brackets ("Verse 1 [Hook]") would emit "[Verse 1
+  // [Hook]]", which imports back as a lyric line, not a section.
+  if (kindFromLabel(section.label) === section.kind &&
+      !/[\[\]]/.test(section.label)) {
     return `[${section.label}]`;
   }
   return `[${KIND_DISPLAY[section.kind]}] ${section.label}`;
@@ -794,6 +890,11 @@ function parseJsonImport(text: string): ImportedDocument[] {
         `${where} ("${entry.title}") is malformed (its body is not a VersoPad document).`,
       );
     }
+    if (bodyExceedsMaxDepth(body)) {
+      throw new Error(
+        `${where} ("${entry.title}") is malformed (its body is nested too deeply to be a VersoPad document). Nothing was imported.`,
+      );
+    }
     // bodyJson is preserved exactly (section ids included — they are
     // scoped to the document); the document itself gets a fresh id and
     // bodyText is re-derived so it always matches the body.
@@ -838,20 +939,70 @@ function detectKind(name: string, text: string): ImportKind {
  * returned document has a fresh id and is meant to be created new.
  */
 export function parseImport(name: string, text: string): ImportResult {
-  if (typeof text !== "string" || text.trim() === "") {
+  const clean = assertImportableText(name, text);
+  if (clean.trim() === "") {
     throw new Error("That file is empty, so there is nothing to import.");
   }
-  if (text.length > MAX_TEXT_CHARS) {
-    throw new Error(
-      `That file is too large to import (over ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters).`,
-    );
-  }
-  const kind = detectKind(name, text);
+  const kind = detectKind(name, clean);
   if (kind === "json") {
-    return { kind, documents: parseJsonImport(text) };
+    return { kind, documents: parseJsonImport(clean) };
   }
   const document = kind === "markdown"
-    ? parseMarkdownImport(name, text)
-    : parseTxtImport(name, text);
+    ? parseMarkdownImport(name, clean)
+    : parseTxtImport(name, clean);
   return { kind, documents: [document] };
+}
+
+/* ------------------------------------------------------------------ */
+/* Atomic creation of imported documents                               */
+/* ------------------------------------------------------------------ */
+
+export interface ImportCreateOps<T> {
+  /** Create a new document row for the entry; resolves to its id. */
+  create: (entry: T) => Promise<string>;
+  /** Save the entry's fields into the created row. */
+  save: (id: string, entry: T) => Promise<void>;
+  /** Delete a created row (rollback). */
+  remove: (id: string) => Promise<unknown>;
+}
+
+/**
+ * Create every imported entry as a brand-new document, all-or-nothing:
+ * if any create/save fails, every row created by this import —
+ * including a half-saved placeholder — is deleted again, so a failed
+ * import never leaves partial copies behind and never touches an
+ * existing document. Returns the created ids in entry order.
+ */
+export async function createImportedDocuments<T>(
+  entries: readonly T[],
+  ops: ImportCreateOps<T>,
+): Promise<string[]> {
+  const createdIds: string[] = [];
+  try {
+    for (const entry of entries) {
+      const id = await ops.create(entry);
+      createdIds.push(id);
+      await ops.save(id, entry);
+    }
+    return createdIds;
+  } catch (error) {
+    let rollbackFailures = 0;
+    for (const id of [...createdIds].reverse()) {
+      try {
+        await ops.remove(id);
+      } catch {
+        rollbackFailures += 1;
+      }
+    }
+    if (rollbackFailures > 0) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `${message} (${rollbackFailures} partially imported ` +
+        `${rollbackFailures === 1 ? "document" : "documents"} could not ` +
+        "be removed automatically; check the library.)",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
 }

@@ -57,6 +57,31 @@ export function timeSignatureOrDefault(text: string | null | undefined): TimeSig
   return parseTimeSignature(text) ?? { ...DEFAULT_TIME_SIGNATURE };
 }
 
+/**
+ * Coerce an arbitrary meter object to a usable one. Callers that accept a
+ * TimeSignature directly (not via parseTimeSignature) could otherwise
+ * hand the scheduler a numerator of 0/NaN/2.5, which turns every modulo
+ * into NaN and silences the click forever. Valid meters pass unchanged.
+ */
+export function normalizeTimeSignature(
+  ts: TimeSignature | null | undefined,
+): TimeSignature {
+  const numerator = ts?.numerator;
+  const denominator = ts?.denominator;
+  return {
+    numerator:
+      typeof numerator === "number" &&
+      Number.isFinite(numerator) &&
+      Math.floor(numerator) >= 1
+        ? Math.min(16, Math.floor(numerator))
+        : DEFAULT_TIME_SIGNATURE.numerator,
+    denominator:
+      typeof denominator === "number" && VALID_DENOMINATORS.has(denominator)
+        ? denominator
+        : DEFAULT_TIME_SIGNATURE.denominator,
+  };
+}
+
 /** Clamp any input to a usable BPM; non-finite input -> default. */
 export function clampBpm(bpm: number | null | undefined): number {
   if (typeof bpm !== "number" || !Number.isFinite(bpm)) return DEFAULT_BPM;
@@ -68,7 +93,7 @@ export function secondsPerBeat(bpm: number): number {
 }
 
 export function secondsPerBar(bpm: number, ts: TimeSignature): number {
-  return secondsPerBeat(bpm) * ts.numerator;
+  return secondsPerBeat(bpm) * normalizeTimeSignature(ts).numerator;
 }
 
 /**
@@ -76,7 +101,8 @@ export function secondsPerBar(bpm: number, ts: TimeSignature): number {
  * meters (6/8, 9/8, 12/8) accent every dotted-quarter group of three
  * eighth-note beats; other meters accent only the downbeat.
  */
-export function defaultAccentPattern(ts: TimeSignature): boolean[] {
+export function defaultAccentPattern(input: TimeSignature): boolean[] {
+  const ts = normalizeTimeSignature(input);
   const pattern = new Array<boolean>(ts.numerator).fill(false);
   pattern[0] = true;
   if (ts.denominator === 8 && ts.numerator % 3 === 0 && ts.numerator > 3) {
@@ -88,8 +114,9 @@ export function defaultAccentPattern(ts: TimeSignature): boolean[] {
 /** Coerce arbitrary input to a pattern of exactly numerator booleans. */
 export function normalizeAccentPattern(
   pattern: readonly boolean[] | null | undefined,
-  ts: TimeSignature,
+  input: TimeSignature,
 ): boolean[] {
+  const ts = normalizeTimeSignature(input);
   if (!pattern || pattern.length === 0) return defaultAccentPattern(ts);
   const out = new Array<boolean>(ts.numerator).fill(false);
   for (let i = 0; i < ts.numerator; i++) out[i] = pattern[i % pattern.length] === true;
@@ -118,11 +145,22 @@ export interface PlanBeatsOptions {
   count: number;
 }
 
+/** Upper bound for plan* counts so a corrupt count cannot OOM the tab. */
+export const MAX_PLANNED_CLICKS = 100_000;
+
+function planCount(count: number): number {
+  if (!Number.isFinite(count)) return 0;
+  return Math.min(MAX_PLANNED_CLICKS, Math.max(0, Math.floor(count)));
+}
+
 /** Plan `count` consecutive beats starting at startTime/fromIndex. */
 export function planBeats(options: PlanBeatsOptions): ScheduledBeat[] {
-  const { timeSignature: ts, startTime } = options;
-  const fromIndex = Math.max(0, Math.floor(options.fromIndex ?? 0));
-  const count = Math.max(0, Math.floor(options.count));
+  const ts = normalizeTimeSignature(options.timeSignature);
+  const startTime = Number.isFinite(options.startTime) ? options.startTime : 0;
+  const fromIndex = Number.isFinite(options.fromIndex)
+    ? Math.max(0, Math.floor(options.fromIndex ?? 0))
+    : 0;
+  const count = planCount(options.count);
   const pattern = normalizeAccentPattern(options.accentPattern, ts);
   const interval = secondsPerBeat(options.bpm);
   const beats: ScheduledBeat[] = [];
@@ -161,16 +199,27 @@ export interface BeatsDueResult {
  */
 export function beatsDue(
   state: SchedulerState,
-  now: number,
+  nowInput: number,
   horizonSeconds: number,
   bpm: number,
-  ts: TimeSignature,
+  inputTs: TimeSignature,
   accentPattern?: readonly boolean[] | null,
   lateToleranceSeconds = 0.05,
 ): BeatsDueResult {
+  const ts = normalizeTimeSignature(inputTs);
   const interval = secondsPerBeat(bpm);
   const pattern = normalizeAccentPattern(accentPattern, ts);
-  let { nextIndex, nextTime } = state;
+  // A corrupt state/clock (NaN) must recover, not silence the scheduler
+  // forever: re-anchor at `now` and keep the beat index if it is sane.
+  const now = Number.isFinite(nowInput) ? nowInput : 0;
+  const tolerance = Number.isFinite(lateToleranceSeconds)
+    ? Math.max(0, lateToleranceSeconds)
+    : 0.05;
+  let nextIndex = Number.isFinite(state.nextIndex)
+    ? Math.floor(state.nextIndex)
+    : 0;
+  let nextTime = Number.isFinite(state.nextTime) ? state.nextTime : now;
+  lateToleranceSeconds = tolerance;
 
   // Skip beats that are hopelessly late so a stalled timer does not
   // machine-gun clicks on recovery; keep phase relative to nextTime.
@@ -181,7 +230,7 @@ export function beatsDue(
   }
 
   const beats: ScheduledBeat[] = [];
-  const horizon = now + Math.max(0, horizonSeconds);
+  const horizon = now + (Number.isFinite(horizonSeconds) ? Math.max(0, horizonSeconds) : 0);
   while (nextTime < horizon) {
     const beatInBar = nextIndex % ts.numerator;
     beats.push({
@@ -278,14 +327,26 @@ export function normalizeLoop(
   return { start: a, end: b };
 }
 
-/** Where playback should be after wrapping inside a loop, or null. */
+/**
+ * Where playback should be after wrapping inside a loop, or null.
+ * The watcher that calls this ticks every ~40 ms, so by the time it
+ * sees `currentTime >= end` playback has overshot the loop end by up
+ * to a tick (more at high playback rates). A small overshoot is
+ * carried into the next pass (start + overshoot) so the loop keeps
+ * musical phase instead of drifting later every pass; a large jump
+ * past the end (user seeked out of the loop) restarts at the start.
+ */
 export function loopWrapTarget(
   currentTime: number,
   loop: LoopRange | null,
 ): number | null {
-  if (!loop) return null;
-  if (currentTime >= loop.end) return loop.start;
-  return null;
+  if (!loop || !Number.isFinite(currentTime)) return null;
+  if (!Number.isFinite(loop.start) || !Number.isFinite(loop.end)) return null;
+  if (loop.end <= loop.start) return null;
+  if (currentTime < loop.end) return null;
+  const overshoot = currentTime - loop.end;
+  const length = loop.end - loop.start;
+  return overshoot < Math.min(0.25, length) ? loop.start + overshoot : loop.start;
 }
 
 export const MIN_PLAYBACK_RATE = 0.25;
@@ -432,15 +493,17 @@ export interface PlanClicksOptions {
 
 /** Plan `count` consecutive clicks starting at startTime/fromBeatIndex. */
 export function planClicks(options: PlanClicksOptions): ScheduledClick[] {
-  const ts = options.timeSignature;
+  const ts = normalizeTimeSignature(options.timeSignature);
   const subdivision = normalizeSubdivision(options.subdivision);
   const offsets = subdivisionOffsets(subdivision, options.swing);
   const interval = secondsPerBeat(options.bpm);
   const pattern = normalizeAccentPattern(options.accentPattern, ts);
-  const count = Math.max(0, Math.floor(options.count));
-  let beatIndex = Math.floor(options.fromBeatIndex ?? 0);
+  const count = planCount(options.count);
+  let beatIndex = Number.isFinite(options.fromBeatIndex)
+    ? Math.floor(options.fromBeatIndex ?? 0)
+    : 0;
   let subdivisionIndex = 0;
-  let beatTime = options.startTime;
+  let beatTime = Number.isFinite(options.startTime) ? options.startTime : 0;
   const clicks: ScheduledClick[] = [];
   for (let i = 0; i < count; i++) {
     clicks.push(
@@ -481,15 +544,19 @@ export interface ClickSchedulerState {
 export function initialClickState(
   downbeatTime: number,
   bpm: number,
-  ts: TimeSignature,
+  inputTs: TimeSignature,
   countInBars = 0,
 ): ClickSchedulerState {
-  const bars = Math.max(0, Math.floor(countInBars));
+  const ts = normalizeTimeSignature(inputTs);
+  const bars = Number.isFinite(countInBars)
+    ? Math.max(0, Math.floor(countInBars))
+    : 0;
+  const anchor = Number.isFinite(downbeatTime) ? downbeatTime : 0;
   return {
     nextBeatIndex: bars === 0 ? 0 : -bars * ts.numerator,
     nextSubdivisionIndex: 0,
     subdivisionsPerBeat: 1,
-    nextBeatTime: downbeatTime - countInSeconds(bpm, ts, bars),
+    nextBeatTime: anchor - countInSeconds(bpm, ts, bars),
   };
 }
 
@@ -514,28 +581,42 @@ export interface ClicksDueResult {
  */
 export function clicksDue(
   state: ClickSchedulerState,
-  now: number,
+  nowInput: number,
   horizonSeconds: number,
   bpm: number,
-  ts: TimeSignature,
+  inputTs: TimeSignature,
   accentPattern?: readonly boolean[] | null,
   options: ClicksDueOptions = {},
 ): ClicksDueResult {
+  const ts = normalizeTimeSignature(inputTs);
   const subdivision = normalizeSubdivision(options.subdivision);
   const offsets = subdivisionOffsets(subdivision, options.swing);
   const perBeat = offsets.length;
   const interval = secondsPerBeat(bpm);
   const pattern = normalizeAccentPattern(accentPattern, ts);
-  const lateTolerance = options.lateToleranceSeconds ?? 0.05;
-
-  let { nextBeatIndex, nextBeatTime } = state;
-  let nextSubdivisionIndex = state.nextSubdivisionIndex;
+  const lateTolerance = Number.isFinite(options.lateToleranceSeconds)
+    ? Math.max(0, options.lateToleranceSeconds as number)
+    : 0.05;
+  // Corrupt state/clock recovery (see beatsDue): never stay silent.
+  const now = Number.isFinite(nowInput) ? nowInput : 0;
+  let nextBeatIndex = Number.isFinite(state.nextBeatIndex)
+    ? Math.floor(state.nextBeatIndex)
+    : 0;
+  let nextBeatTime = Number.isFinite(state.nextBeatTime)
+    ? state.nextBeatTime
+    : now;
+  let nextSubdivisionIndex = Number.isFinite(state.nextSubdivisionIndex)
+    ? Math.floor(state.nextSubdivisionIndex)
+    : 0;
   // Live subdivision change: remap the in-beat position proportionally
   // (e.g. 16th #2 of 4 -> 8th #1 of 2) instead of restarting the beat.
-  if (state.subdivisionsPerBeat !== perBeat) {
+  const prevPerBeat = Number.isFinite(state.subdivisionsPerBeat)
+    ? Math.max(1, Math.floor(state.subdivisionsPerBeat))
+    : perBeat;
+  if (prevPerBeat !== perBeat) {
     nextSubdivisionIndex = Math.min(
       perBeat - 1,
-      Math.floor((nextSubdivisionIndex / Math.max(1, state.subdivisionsPerBeat)) * perBeat),
+      Math.floor((nextSubdivisionIndex / prevPerBeat) * perBeat),
     );
   }
   nextSubdivisionIndex = Math.min(Math.max(0, nextSubdivisionIndex), perBeat - 1);
@@ -563,7 +644,7 @@ export function clicksDue(
   }
 
   const clicks: ScheduledClick[] = [];
-  const horizon = now + Math.max(0, horizonSeconds);
+  const horizon = now + (Number.isFinite(horizonSeconds) ? Math.max(0, horizonSeconds) : 0);
   while (clickTime() < horizon) {
     clicks.push(
       makeClick(

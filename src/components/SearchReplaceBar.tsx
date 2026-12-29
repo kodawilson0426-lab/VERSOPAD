@@ -46,11 +46,28 @@ export function SearchReplaceBar({
   };
 
   return (
-    <div className="vp-searchbar" role="search" aria-label="Search and replace">
-      <div className="vp-searchbar__fields">
+    <div
+      className="vp-searchbar"
+      role="search"
+      aria-label="Search and replace"
+      style={{
+        maxWidth: "var(--vp-content-max-width, 760px)",
+        marginInline: "auto",
+        width: "100%",
+        boxSizing: "border-box",
+        maxHeight: "calc(var(--app-height, 100dvh) * 0.6)",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+      }}
+    >
+      <div
+        className="vp-searchbar__fields"
+        style={{ flexWrap: "wrap" }}
+      >
         <input
           ref={queryRef}
           className="vp-input"
+          style={{ flex: "1 1 140px", minWidth: 0 }}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -64,6 +81,7 @@ export function SearchReplaceBar({
         />
         <input
           className="vp-input"
+          style={{ flex: "1 1 140px", minWidth: 0 }}
           value={replacement}
           onChange={(event) => setReplacement(event.target.value)}
           onKeyDown={(event) => {
@@ -76,13 +94,19 @@ export function SearchReplaceBar({
           enterKeyHint="done"
         />
       </div>
-      <div className="vp-searchbar__actions">
-        <button type="button" className="vp-btn" onClick={() => run(false)}>
+      <div className="vp-searchbar__actions" style={{ flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="vp-btn"
+          style={{ flex: "1 1 120px", minHeight: 44 }}
+          onClick={() => run(false)}
+        >
           Replace one
         </button>
         <button
           type="button"
           className="vp-btn vp-btn--primary"
+          style={{ flex: "1 1 120px", minHeight: 44 }}
           onClick={() => run(true)}
         >
           Replace all
@@ -90,6 +114,7 @@ export function SearchReplaceBar({
         <button
           type="button"
           className="vp-icon-btn"
+          style={{ minWidth: 44, minHeight: 44, flexShrink: 0 }}
           onClick={onClose}
           aria-label="Close search and replace"
         >
@@ -97,7 +122,11 @@ export function SearchReplaceBar({
         </button>
       </div>
       {feedback && (
-        <p className="vp-searchbar__feedback" role="status">
+        <p
+          className="vp-searchbar__feedback"
+          role="status"
+          style={{ overflowWrap: "anywhere" }}
+        >
           {feedback}
         </p>
       )}

@@ -241,7 +241,7 @@ button {
   border-radius: 50%;
   border: 3px solid var(--vp-color-border);
   border-top-color: var(--vp-color-accent);
-  animation: vp-spin 0.8s linear infinite;
+  /* Spin is applied in the G10 gated block (reduced-motion safe). */
   flex-shrink: 0;
 }
 
@@ -577,9 +577,7 @@ button {
   background: var(--vp-color-accent);
 }
 
-.vp-save-status--saving .vp-save-status__dot {
-  animation: vp-pulse 1s ease-in-out infinite;
-}
+/* Saving pulse lives in the G10 gated block (reduced-motion safe). */
 
 .vp-save-status--error {
   color: var(--vp-color-danger);
@@ -599,11 +597,6 @@ button {
   font-size: var(--vp-text-xs);
 }
 
-@keyframes vp-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
 
 @media (max-width: 420px) {
   .vp-save-status__text--saved-time {
@@ -628,17 +621,19 @@ button {
 .vp-stats__bar {
   display: flex;
   align-items: center;
-  gap: var(--vp-space-4);
+  /* Wrap, never x-scroll (G11): at 320px / large font scale every
+     stat + the Lines toggle stays reachable instead of hiding in a
+     scrollbar-less horizontal trap. Capped + centered on
+     tablet/foldable like the rest of the content column. */
+  flex-wrap: wrap;
+  column-gap: var(--vp-space-4);
+  row-gap: 0;
+  max-width: var(--vp-content-max-width, 760px);
+  margin-inline: auto;
   min-height: 52px;
   padding: var(--vp-space-1) var(--vp-space-4);
   font-size: var(--vp-text-sm);
   color: var(--vp-color-muted);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.vp-stats__bar::-webkit-scrollbar {
-  display: none;
 }
 
 .vp-stats__item {
@@ -649,6 +644,8 @@ button {
 }
 
 .vp-stats__value {
+  /* inline-block so the .vp-stats-tick transform actually applies. */
+  display: inline-block;
   color: var(--vp-color-text);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -700,8 +697,11 @@ button {
 }
 
 .vp-lines {
-  max-height: 38dvh;
+  /* Keyboard-aware (G11): --app-height shrinks with the keyboard,
+     plain 38dvh does not on all WebViews. */
+  max-height: min(38dvh, calc(var(--app-height, 100dvh) * 0.38));
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   border-top: 1px solid var(--vp-color-border);
   padding: var(--vp-space-2) var(--vp-space-4) var(--vp-space-3);
@@ -1105,13 +1105,7 @@ button {
   border-bottom: none;
   border-radius: 20px 20px 0 0;
   box-shadow: 0 -18px 44px var(--vp-color-shadow);
-  animation: vp-sheet-in var(--vp-motion-med);
-}
-@keyframes vp-sheet-in {
-  from {
-    transform: translateY(26px);
-    opacity: 0.4;
-  }
+  /* Rise animation lives in the G10 gated block. */
 }
 .vp-sheet__grab {
   width: 42px;
@@ -1365,4 +1359,1214 @@ button {
 .vp-wordlab__override-actions .vp-btn {
   flex: 1;
   min-width: 150px;
+}
+
+/* ---------- G8: settings-driven states (src/settings.ts) ---------- */
+
+/* In-app reduced-motion toggle: mirrors the prefers-reduced-motion block
+   at the top of this file, driven by the effective OS-or-toggle value. */
+html[data-vp-motion="reduced"] *,
+html[data-vp-motion="reduced"] *::before,
+html[data-vp-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  animation-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Focus dimming off: stage-light decorations may still be applied by the
+   editor, but nothing is visually dimmed. */
+html[data-vp-focus-dimming="off"] .vp-section--dimmed {
+  opacity: 1;
+}
+html[data-vp-focus-dimming="off"] .vp-canvas--focus .vp-rail,
+html[data-vp-focus-dimming="off"] .vp-canvas--focus .vp-stats {
+  opacity: 1;
+}
+
+/* Rhyme highlights off: end-word color and stats dots disappear; the
+   analysis itself (syllables, Word Lab) is untouched. */
+html[data-vp-rhyme-highlights="off"] .vp-rhyme {
+  background: transparent;
+  box-shadow: none;
+}
+html[data-vp-rhyme-highlights="off"] .vp-lines__rhyme-dot {
+  visibility: hidden;
+}
+
+/* High-contrast theme: editor.css hardcodes section/rhyme hues tuned for
+   the graphite sheet; on true black they are replaced with the bright
+   token palette and rhyme becomes a strong underline (no translucent
+   wash behind white text). Graphite/paper rendering is unchanged. */
+html[data-vp-theme="contrast"] .vp-section[data-kind="verse"] { --vp-section-color: var(--vp-section-verse); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="hook"] { --vp-section-color: var(--vp-section-hook); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="chorus"] { --vp-section-color: var(--vp-section-chorus); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="bridge"] { --vp-section-color: var(--vp-section-bridge); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="intro"] { --vp-section-color: var(--vp-section-intro); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="outro"] { --vp-section-color: var(--vp-section-outro); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="adlibs"] { --vp-section-color: var(--vp-section-adlibs); }
+html[data-vp-theme="contrast"] .vp-section[data-kind="notes"] { --vp-section-color: var(--vp-section-notes); }
+html[data-vp-theme="contrast"] .vp-rhyme { background: transparent; }
+html[data-vp-theme="contrast"] .vp-rhyme--0 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-0); }
+html[data-vp-theme="contrast"] .vp-rhyme--1 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-1); }
+html[data-vp-theme="contrast"] .vp-rhyme--2 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-2); }
+html[data-vp-theme="contrast"] .vp-rhyme--3 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-3); }
+html[data-vp-theme="contrast"] .vp-rhyme--4 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-4); }
+html[data-vp-theme="contrast"] .vp-rhyme--5 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-5); }
+html[data-vp-theme="contrast"] .vp-rhyme--6 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-6); }
+html[data-vp-theme="contrast"] .vp-rhyme--7 { box-shadow: inset 0 -3px 0 var(--vp-rhyme-7); }
+html[data-vp-theme="contrast"] .vp-section--dimmed { opacity: 0.45; }
+html[data-vp-theme="contrast"][data-vp-focus-dimming="off"] .vp-section--dimmed { opacity: 1; }
+
+/* ---------- G8: Settings + Help panels ---------- */
+
+.vp-settings__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+}
+.vp-settings__legend {
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--vp-color-faint);
+  margin: 0;
+}
+.vp-settings__hint {
+  margin: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+}
+.vp-settings__themes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--vp-space-2);
+}
+.vp-settings__theme {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  min-height: 56px;
+  padding: var(--vp-space-2) var(--vp-space-3);
+  border-radius: var(--vp-radius-md);
+  border: 1px solid var(--vp-color-border);
+  background: var(--vp-color-surface-raised);
+  text-align: left;
+  font-weight: 700;
+  font-size: var(--vp-text-sm);
+}
+.vp-settings__theme[aria-checked="true"] {
+  border-color: var(--vp-color-accent);
+  box-shadow: 0 0 0 1px var(--vp-color-accent);
+}
+.vp-settings__swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--vp-radius-sm);
+  border: 1px solid var(--vp-color-border-strong);
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+.vp-settings__swatch::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 6px;
+  height: 4px;
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-swatch-accent, var(--vp-color-accent));
+}
+.vp-settings__theme-note {
+  display: block;
+  font-weight: 500;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-xs);
+}
+.vp-settings__row {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  min-height: var(--vp-touch-target);
+  padding: var(--vp-space-2) 0;
+}
+.vp-settings__row-text {
+  flex: 1;
+  min-width: 0;
+}
+.vp-settings__row-label {
+  display: block;
+  font-weight: 700;
+  font-size: var(--vp-text-sm);
+}
+.vp-settings__row-hint {
+  display: block;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-xs);
+}
+.vp-settings__switch {
+  width: 52px;
+  height: var(--vp-touch-target);
+  min-width: 52px;
+  border-radius: var(--vp-radius-full);
+  border: 1px solid var(--vp-color-border-strong);
+  background: var(--vp-color-surface-raised);
+  position: relative;
+  flex-shrink: 0;
+  transition: background var(--vp-motion-fast);
+}
+.vp-settings__switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vp-color-muted);
+  transform: translateY(-50%);
+  transition:
+    left var(--vp-motion-fast),
+    background var(--vp-motion-fast);
+}
+.vp-settings__switch[aria-checked="true"] {
+  background: var(--vp-color-accent-soft);
+  border-color: var(--vp-color-accent);
+}
+.vp-settings__switch[aria-checked="true"]::after {
+  left: 21px;
+  background: var(--vp-color-accent);
+}
+.vp-settings__slider {
+  display: flex;
+  align-items: center;
+  gap: var(--vp-space-3);
+  min-height: var(--vp-touch-target);
+}
+.vp-settings__slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--vp-touch-target);
+  accent-color: var(--vp-color-accent);
+  margin: 0;
+}
+.vp-settings__value {
+  min-width: 4.5ch;
+  text-align: right;
+  font-weight: 700;
+  font-size: var(--vp-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.vp-settings__preview {
+  border: 1px solid var(--vp-color-border);
+  border-left: 3px solid var(--vp-color-accent);
+  border-radius: var(--vp-radius-md);
+  background: var(--vp-color-surface-raised);
+  padding: var(--vp-space-3) var(--vp-space-4);
+  font-family: var(--vp-font-body);
+  font-size: var(--vp-editor-font-size);
+  line-height: var(--vp-editor-line-height);
+}
+.vp-settings__preview p {
+  margin: 0;
+}
+.vp-settings__preview-dimmed {
+  opacity: 0.32;
+}
+html[data-vp-focus-dimming="off"] .vp-settings__preview-dimmed {
+  opacity: 1;
+}
+.vp-settings__actions {
+  display: flex;
+  gap: var(--vp-space-2);
+  flex-wrap: wrap;
+}
+.vp-settings__actions .vp-btn {
+  flex: 1;
+  min-width: 150px;
+}
+
+.vp-help__mark {
+  color: var(--vp-color-accent);
+  display: flex;
+  justify-content: center;
+}
+.vp-help__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-2);
+}
+.vp-help__heading {
+  margin: 0;
+  font-size: var(--vp-text-base);
+  font-weight: 800;
+}
+.vp-help__body {
+  margin: 0;
+  color: var(--vp-color-muted);
+  font-size: var(--vp-text-sm);
+}
+.vp-help__body strong {
+  color: var(--vp-color-text);
+}
+.vp-help__types {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.vp-help__type {
+  display: flex;
+  gap: var(--vp-space-3);
+  padding: var(--vp-space-2) 0;
+  border-bottom: 1px solid var(--vp-color-border);
+  font-size: var(--vp-text-sm);
+}
+.vp-help__type:last-child {
+  border-bottom: none;
+}
+.vp-help__spine {
+  width: 5px;
+  border-radius: var(--vp-radius-full);
+  flex-shrink: 0;
+}
+.vp-help__type-name {
+  font-weight: 700;
+  min-width: 6.5rem;
+}
+.vp-help__type-desc {
+  color: var(--vp-color-muted);
+}
+.vp-help__footer {
+  display: flex;
+  gap: var(--vp-space-2);
+  flex-wrap: wrap;
+}
+.vp-help__footer .vp-btn {
+  flex: 1;
+  min-width: 150px;
+  min-height: 52px;
+}
+
+.vp-settings__switch:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+/* =====================================================================
+   G10 — animation language, look depth, responsive system.
+   Shared layer for EVERY milestone surface (library, canvas/focus,
+   Word Lab, performance, board/binder/entities, screenplay, journal,
+   sync, reader, settings/help): lanes adopt the classes below instead
+   of inventing per-surface motion. Contract: docs/lanes/G10-motion-look.md.
+
+   Rules baked in here:
+   - Keyframes animate transform/opacity ONLY (compositor, 60fps).
+     Shadows/gradients are static paint, never transitioned.
+   - Nothing animates on the typing path; entrances run on mount /
+     analysis-landing, and transforms never move layout under a cursor.
+   - Every keyframe utility is defined ONLY inside
+     (prefers-reduced-motion: no-preference) and scoped to
+     html:not([data-vp-motion="reduced"]), so OS reduced motion and
+     the in-app toggle each disable all of it. The older kill blocks
+     above remain as a second belt. Transitions use duration tokens,
+     which tokens.css zeroes under the same two conditions.
+   - Stagger: set --vp-i (0-based, capped at 12 in CSS) per item.
+   ===================================================================== */
+
+/* ---------- Look depth: layered graphite + verse-line motif ---------- */
+
+/* Original CSS texture: two verse lines + the V-cut, as faint ruled
+   lines. No image asset. Use on sheets, empty states, reader, journal. */
+.vp-verse-texture {
+  background-image:
+    linear-gradient(
+      115deg,
+      transparent 0 46%,
+      color-mix(in srgb, var(--vp-color-accent) 7%, transparent) 46% 47%,
+      transparent 47% 100%
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 27px,
+      color-mix(in srgb, var(--vp-color-border) 42%, transparent) 27px 28px
+    );
+}
+
+/* Raised surface with a top light edge — the one card/panel recipe. */
+.vp-layered-surface {
+  background: var(--vp-color-surface);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface-raised) 88%, var(--vp-color-accent) 4%),
+      var(--vp-color-surface) 58%
+    );
+  border: 1px solid var(--vp-color-border);
+  border-radius: var(--vp-radius-lg);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 7%, transparent),
+    var(--vp-shadow-card);
+}
+
+/* Identity card: verse spine down the left edge. Set --vp-spine to a
+   section/rhyme/doc-type color; defaults to amber. Library cards,
+   board cards, binder rows, journal entries, reader chapters. */
+.vp-identity-card {
+  position: relative;
+  overflow: hidden;
+}
+.vp-identity-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--vp-spine, var(--vp-color-accent));
+  background: linear-gradient(
+    180deg,
+    var(--vp-spine, var(--vp-color-accent)),
+    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 45%, transparent)
+  );
+  pointer-events: none;
+}
+
+/* Section spine richness: gradient + end caps, readable at a glance. */
+.vp-spine {
+  width: 5px;
+  border-radius: var(--vp-radius-full);
+  background: var(--vp-spine, var(--vp-color-accent));
+  background: linear-gradient(
+    180deg,
+    var(--vp-spine, var(--vp-color-accent)),
+    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 55%, var(--vp-color-surface))
+  );
+  flex-shrink: 0;
+}
+
+/* Verse divider: long line, V notch, short line (logo motif). */
+.vp-verse-divider {
+  height: 10px;
+  border: none;
+  margin: var(--vp-space-3) 0;
+  background:
+    linear-gradient(115deg, transparent 44%, var(--vp-color-accent) 44% 47%, transparent 47%)
+      center / 34px 10px no-repeat,
+    linear-gradient(var(--vp-color-border-strong), var(--vp-color-border-strong))
+      left center / calc(50% - 24px) 1px no-repeat,
+    linear-gradient(var(--vp-color-border), var(--vp-color-border))
+      right center / calc(50% - 24px) 1px no-repeat;
+  opacity: 0.75;
+}
+
+/* Ambient stage light behind the shell: one warm pool, top center.
+   Static gradient — costs one paint, never animates. */
+body {
+  background:
+    radial-gradient(
+      120% 55% at 50% -12%,
+      color-mix(in srgb, var(--vp-color-accent) 9%, transparent),
+      transparent 62%
+    ),
+    var(--vp-color-bg);
+  background-attachment: fixed;
+}
+.vp-shell {
+  background: transparent;
+}
+
+/* Shared controls gain depth + a press response (transform only). */
+.vp-btn {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface-raised) 92%, var(--vp-color-text) 5%),
+      var(--vp-color-surface-raised)
+    );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 8%, transparent),
+    0 4px 14px -8px var(--vp-color-shadow);
+  transition:
+    background var(--vp-motion-fast),
+    border-color var(--vp-motion-fast),
+    opacity var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.vp-btn--primary {
+  background: linear-gradient(
+    180deg,
+    var(--vp-color-accent-strong),
+    var(--vp-color-accent) 62%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent),
+    0 8px 20px -8px color-mix(in srgb, var(--vp-color-accent) 55%, transparent);
+}
+.vp-icon-btn {
+  transition:
+    background var(--vp-motion-fast),
+    color var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* Generic pressable for inline-styled panels (board/binder/entity/
+   screenplay/journal/sync chips and buttons): add the class, keep the
+   inline look. */
+.vp-pressable {
+  transition:
+    transform var(--vp-duration-instant) var(--vp-ease-standard),
+    opacity var(--vp-motion-fast);
+}
+.vp-pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.vp-pressable:disabled {
+  opacity: 0.45;
+}
+
+/* Focus: amber ring + soft halo, visible on every surface/theme. */
+:focus-visible {
+  outline: 2px solid var(--vp-color-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--vp-color-accent-soft);
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+    box-shadow: none;
+  }
+}
+.vp-input {
+  transition:
+    border-color var(--vp-motion-fast),
+    box-shadow var(--vp-motion-fast);
+}
+
+/* Library identity without touching LibraryScreen: spine, depth,
+   hover lift (pointer devices only), press settle. */
+.vp-doc-card {
+  position: relative;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface) 90%, var(--vp-color-text) 3%),
+      var(--vp-color-surface)
+    );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent),
+    var(--vp-shadow-card);
+  transition:
+    border-color var(--vp-motion-fast),
+    transform var(--vp-motion-fast);
+}
+.vp-doc-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--vp-spine, var(--vp-color-accent));
+  background: linear-gradient(
+    180deg,
+    var(--vp-spine, var(--vp-color-accent)),
+    color-mix(in srgb, var(--vp-spine, var(--vp-color-accent)) 40%, transparent)
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+.vp-doc-card:active {
+  transform: scale(0.995);
+}
+.vp-empty,
+.vp-create-form {
+  box-shadow: var(--vp-shadow-card);
+}
+.vp-empty {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 27px,
+      color-mix(in srgb, var(--vp-color-border) 38%, transparent) 27px 28px
+    ),
+    var(--vp-color-surface);
+}
+.vp-library__wordmark {
+  position: relative;
+  padding-bottom: 5px;
+}
+.vp-library__wordmark::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 44px;
+  height: 3px;
+  border-radius: var(--vp-radius-full);
+  background: linear-gradient(90deg, var(--vp-color-accent), transparent);
+}
+
+/* Writing sheet depth (canvas + reader share the raised-sheet idea). */
+.vp-canvas-editor {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface) 94%, var(--vp-color-accent) 3%),
+      var(--vp-color-surface) 22%
+    );
+  box-shadow: inset 0 12px 24px -18px var(--vp-color-shadow);
+}
+.vp-chip {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent);
+  transition:
+    border-color var(--vp-motion-fast),
+    background var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-chip:active {
+  transform: scale(0.97);
+}
+.vp-chip__spine {
+  background: linear-gradient(
+    180deg,
+    var(--vp-chip-spine, var(--vp-color-accent)),
+    color-mix(in srgb, var(--vp-chip-spine, var(--vp-color-accent)) 50%, transparent)
+  );
+}
+.vp-toolbar__wordlab {
+  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--vp-color-accent) 65%, transparent);
+  transition: transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-toolbar__wordlab:active {
+  transform: scale(0.96);
+}
+.vp-menu,
+.vp-toast {
+  box-shadow: var(--vp-shadow-pop);
+}
+
+/* Word Lab rows/chips: hover + press, badge depth. */
+.vp-wordlab__result-main {
+  transition:
+    background var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-wordlab__result-main:active {
+  transform: scale(0.99);
+}
+.vp-kind-badge {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent);
+}
+.vp-wordlab__saved-chip {
+  box-shadow: var(--vp-shadow-card);
+  transition: transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-wordlab__saved-chip:active {
+  transform: scale(0.97);
+}
+.vp-settings__theme {
+  box-shadow: var(--vp-shadow-card);
+  transition:
+    border-color var(--vp-motion-fast),
+    transform var(--vp-duration-instant) var(--vp-ease-standard);
+}
+.vp-settings__theme:active {
+  transform: scale(0.98);
+}
+.vp-settings__preview {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent),
+    var(--vp-shadow-card);
+}
+/* Switch knob: transform, not left (compositor-only). */
+.vp-settings__switch::after {
+  transition:
+    transform var(--vp-duration-fast) var(--vp-ease-sheet),
+    background var(--vp-motion-fast);
+}
+.vp-settings__switch[aria-checked="true"]::after {
+  left: 5px;
+  transform: translate(16px, -50%);
+}
+
+/* Goal/progress fill: scaleX, never width. Pair with inline
+   transform: scaleX(p) + transform-origin left (Board/Binder do). */
+.vp-goal-fill {
+  transform-origin: left center;
+  transition: transform var(--vp-duration-slow) var(--vp-ease-decel);
+}
+
+/* Board cards (class contract; BoardView applies these). Drag state
+   gets static lift shadow + scale; the transition covers transform/
+   opacity so pickup and drop settle instead of snapping. */
+.vp-board-card {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 6%, transparent),
+    var(--vp-shadow-card);
+  transition:
+    transform var(--vp-motion-fast),
+    opacity var(--vp-motion-fast);
+}
+.vp-board-card--dragging {
+  box-shadow: var(--vp-shadow-lift);
+  will-change: transform;
+}
+.vp-board-card--drop-target {
+  transform: scale(1.015);
+}
+
+/* Save dot + stats: pulse/tick utilities for canvas chrome. The tick
+   runs when the coordinator re-keys the value node on change. */
+.vp-save-status__dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 0%, transparent);
+}
+.vp-stats__value {
+  display: inline-block;
+}
+
+/* ---------- Sheets & panels: container-safe sizing ---------- */
+
+.vp-sheet-backdrop {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.vp-sheet {
+  width: min(100%, var(--vp-sheet-max-width));
+  max-width: var(--vp-sheet-max-width);
+  max-height: var(--vp-sheet-max-height);
+  margin-inline: auto;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--vp-color-surface) 92%, var(--vp-color-accent) 4%),
+      var(--vp-color-surface) 30%
+    );
+  border-radius: var(--vp-radius-xl) var(--vp-radius-xl) 0 0;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--vp-color-text) 9%, transparent),
+    var(--vp-shadow-sheet);
+}
+.vp-sheet__grab {
+  background: linear-gradient(
+    90deg,
+    var(--vp-color-border-strong),
+    var(--vp-color-accent),
+    var(--vp-color-border-strong)
+  );
+  opacity: 0.85;
+}
+.vp-sheet__header {
+  min-width: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--vp-color-border) 72%, transparent);
+}
+.vp-sheet__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vp-sheet__subtitle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vp-sheet__scroll {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vp-color-border-strong) transparent;
+  padding-left: max(var(--vp-gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--vp-gutter), env(safe-area-inset-right, 0px));
+}
+
+/* Generic panel shell for inline-styled panels (board/binder/entity/
+   screenplay/journal/sync/reader): bounded, scrolls internally,
+   safe-area aware, never wider than its container. */
+.vp-panel-shell {
+  width: 100%;
+  max-width: var(--vp-panel-max-width);
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+.vp-container {
+  width: min(100%, var(--vp-content-max-width));
+  margin-inline: auto;
+  padding-left: max(var(--vp-gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--vp-gutter), env(safe-area-inset-right, 0px));
+  box-sizing: border-box;
+  min-width: 0;
+}
+.vp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vp-space-3);
+  min-width: 0;
+}
+.vp-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vp-space-2);
+  min-width: 0;
+}
+/* Card grid that can never overflow a 320px phone or stretch silly on
+   a tablet: columns are minmax(min(100%, token), 1fr). */
+.vp-grid-cards {
+  display: grid;
+  gap: var(--vp-space-3);
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--vp-card-min-width)), 1fr)
+  );
+  min-width: 0;
+}
+
+/* ---------- Responsive breakpoints (G10 contract) ----------
+   compact <600 · medium 600-839 · expanded >=840 (CSS px = dp).
+   Height rules key off max-height for landscape phones. All rules
+   are min-height/flex-wrap based: enlarged Android font scale grows
+   controls instead of clipping text. */
+
+/* Tiny compact (<=359: small phones, foldable cover, split-screen). */
+@media (max-width: 359px) {
+  .vp-sheet__scroll {
+    padding-left: max(var(--vp-space-3), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--vp-space-3), env(safe-area-inset-right, 0px));
+  }
+  .vp-sheet__header {
+    padding-left: var(--vp-space-3);
+    gap: var(--vp-space-2);
+  }
+  .vp-sheet__subtitle {
+    display: none;
+  }
+  .vp-settings__themes {
+    grid-template-columns: 1fr;
+  }
+  .vp-wordlab__override-fields,
+  .vp-wordlab__search {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .vp-wordlab__search .vp-btn {
+    width: 100%;
+  }
+  .vp-help__type {
+    flex-wrap: wrap;
+  }
+  .vp-help__type-name {
+    min-width: 0;
+  }
+  .vp-library__inner {
+    padding-left: var(--vp-space-3);
+    padding-right: var(--vp-space-3);
+  }
+  .vp-stats__bar {
+    column-gap: var(--vp-space-3);
+  }
+}
+
+/* Compact phones (<600): single column, full-width sheet. */
+@media (max-width: 599px) {
+  .vp-hide-compact {
+    display: none !important;
+  }
+  .vp-wordlab__filters {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .vp-settings__actions .vp-btn,
+  .vp-help__footer .vp-btn,
+  .vp-wordlab__override-actions .vp-btn {
+    min-width: min(150px, 100%);
+  }
+}
+
+/* Medium (600-839: foldable open, small tablet, landscape phone).
+   Sheet presentation is orientation-driven since H4 (centered
+   dialog portrait / side sheet landscape) — see the H4 block below,
+   not this width block. */
+@media (min-width: 600px) and (max-width: 839px) {
+  .vp-hide-medium {
+    display: none !important;
+  }
+  .vp-settings__themes {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .vp-wordlab__filters {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* Expanded (>=840: tablets): wider content column (tokens),
+   two-column settings themes stay readable. Sheet presentation:
+   H4 block below. */
+@media (min-width: 840px) {
+  .vp-hide-expanded {
+    display: none !important;
+  }
+  .vp-settings__themes {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .vp-library__inner {
+    padding-top: var(--vp-space-6);
+  }
+}
+@media (max-width: 599px) {
+  .vp-only-medium,
+  .vp-only-expanded {
+    display: none !important;
+  }
+}
+@media (min-width: 600px) {
+  .vp-only-compact {
+    display: none !important;
+  }
+}
+
+/* Short landscape phones (height <=500, any width): compact chrome,
+   sheet uses the height, scroll region absorbs the rest. Keyboard
+   open lands here too via --app-height on the sheet cap. */
+@media (max-height: 500px) {
+  .vp-sheet__grab {
+    margin-top: var(--vp-space-1);
+  }
+  .vp-sheet__header {
+    padding-top: var(--vp-space-1);
+    padding-bottom: var(--vp-space-1);
+  }
+  .vp-sheet__title {
+    font-size: var(--vp-text-base);
+  }
+  .vp-sheet__subtitle {
+    display: none;
+  }
+  .vp-sheet__scroll {
+    gap: var(--vp-space-3);
+    padding-top: var(--vp-space-1);
+    padding-bottom: calc(var(--vp-space-3) + env(safe-area-inset-bottom, 0px));
+  }
+  .vp-help__mark {
+    display: none;
+  }
+  .vp-stats__bar {
+    min-height: 44px;
+  }
+  .vp-lines {
+    max-height: min(52dvh, calc(var(--app-height, 100dvh) * 0.52));
+  }
+}
+
+/* ---------- H4: sheet presentation (contract = src/responsive.ts) ----------
+   Bottom sheet is the base (compact portrait). Centered dialog:
+   portrait >=600. Side sheet: landscape (medium/expanded, plus
+   short landscape >=560 wide) — full app height beside the content,
+   so a 915x412 phone keeps its writing surface visible and the
+   sheet scroll region gets the whole 412px instead of 96% of it.
+   Widths render SHEET_CAPS via --vp-sheet-max-width (tokens.css
+   shifts the token by these same media queries): bottom <=760,
+   centered <=560 with 24px backdrop padding (= width-48 cap),
+   side <=420 and <=45vw. Media queries mirror
+   MEDIA_QUERIES.centeredDialog / sideSheet verbatim. */
+@media (orientation: portrait) and (min-width: 600px) {
+  .vp-sheet-backdrop {
+    align-items: center;
+    justify-content: center;
+    padding:
+      max(var(--vp-space-5), env(safe-area-inset-top, 0px))
+      max(var(--vp-space-5), env(safe-area-inset-right, 0px))
+      max(var(--vp-space-5), env(safe-area-inset-bottom, 0px))
+      max(var(--vp-space-5), env(safe-area-inset-left, 0px));
+  }
+  .vp-sheet {
+    border-radius: var(--vp-radius-xl);
+    border-bottom: 1px solid var(--vp-color-border-strong);
+    max-height: min(
+      var(--vp-sheet-max-height),
+      calc(var(--app-height, 100dvh) - 3rem)
+    );
+  }
+  .vp-sheet__grab {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (min-width: 600px),
+  (orientation: landscape) and (min-width: 560px) and (max-height: 500px) {
+  .vp-sheet-backdrop {
+    align-items: stretch;
+    justify-content: flex-end;
+    padding: 0 env(safe-area-inset-right, 0px) 0 0;
+  }
+  .vp-sheet {
+    width: min(var(--vp-sheet-max-width), 45vw);
+    max-width: min(var(--vp-sheet-max-width), 45vw);
+    height: var(--app-height, 100dvh);
+    max-height: var(--app-height, 100dvh);
+    margin-inline: 0;
+    border-radius: var(--vp-radius-xl) 0 0 var(--vp-radius-xl);
+    border-right: none;
+    border-bottom: 1px solid var(--vp-color-border-strong);
+  }
+  .vp-sheet__grab {
+    display: none;
+  }
+  .vp-sheet__scroll {
+    padding-bottom: calc(
+      var(--vp-space-4) + env(safe-area-inset-bottom, 0px)
+    );
+  }
+  /* Sheet-width-aware grids (H4): viewport is wide but the side
+     sheet is <=420px, so 4-column filter/theme grids would squeeze
+     to ~87px cells. Two columns inside a side sheet. */
+  .vp-sheet .vp-wordlab__filters,
+  .vp-sheet .vp-settings__themes {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Hover lift only where a real pointer hovers — never on touch,
+   where :hover sticks and shifts targets under the finger. */
+@media (hover: hover) and (pointer: fine) {
+  .vp-doc-card:hover,
+  .vp-board-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--vp-color-border-strong);
+  }
+  .vp-btn:hover:not(:disabled),
+  .vp-icon-btn:hover:not(:disabled) {
+    border-color: var(--vp-color-border-strong);
+    color: var(--vp-color-text);
+  }
+  .vp-btn--primary:hover:not(:disabled) {
+    color: var(--vp-color-on-accent);
+  }
+  .vp-wordlab__result-main:hover {
+    background: var(--vp-color-surface-raised);
+  }
+}
+
+/* ---------- Motion utilities (reduced-motion gated) ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Sheet rise with spring settle + backdrop fade. */
+  html:not([data-vp-motion="reduced"]) .vp-sheet {
+    animation: vp-sheet-rise var(--vp-duration-sheet) var(--vp-ease-sheet) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-sheet-backdrop {
+    animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-anim-sheet-rise {
+    animation: vp-sheet-rise var(--vp-duration-sheet) var(--vp-ease-sheet) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-anim-backdrop-in {
+    animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+  }
+  /* Panel / section entrance: fade + 8px rise. */
+  html:not([data-vp-motion="reduced"]) .vp-anim-panel-in {
+    animation: vp-panel-in var(--vp-duration-slow) var(--vp-ease-decel) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-anim-fade-in {
+    animation: vp-fade-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-anim-rise-in {
+    animation: vp-rise-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+    animation-delay: calc(min(var(--vp-i, 0), 12) * var(--vp-stagger-step));
+  }
+  /* Card/list stagger entrance. --vp-i capped at 12 so long lists
+     finish promptly; transform/opacity only, no layout shift. */
+  html:not([data-vp-motion="reduced"]) .vp-anim-card-in {
+    animation: vp-card-in var(--vp-duration-slow) var(--vp-ease-decel) backwards;
+    animation-delay: calc(min(var(--vp-i, 0), 12) * var(--vp-stagger-step));
+  }
+  /* Rhyme highlight stagger: apply when analysis LANDS (Word Lab
+     results, flow end-words/internal rhymes, editor decorations
+     after analysis) — never on the typing path. Same --vp-i cap. */
+  html:not([data-vp-motion="reduced"]) .vp-rhyme-in {
+    animation: vp-rhyme-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+    animation-delay: calc(min(var(--vp-i, 0), 12) * var(--vp-stagger-step));
+  }
+  html:not([data-vp-motion="reduced"]) .vp-anim-pop-in {
+    animation: vp-pop-in var(--vp-duration-med) var(--vp-ease-pop) backwards;
+    animation-delay: calc(min(var(--vp-i, 0), 12) * var(--vp-stagger-step));
+  }
+  /* Save dot: gentle breathing while saving; one settle pulse when
+     the coordinator adds .vp-save-dot-pulse on write completion. */
+  html:not([data-vp-motion="reduced"]) .vp-save-status--saving .vp-save-status__dot {
+    animation: vp-save-pulse 1s var(--vp-ease-standard) infinite;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-save-dot-pulse {
+    animation: vp-save-settle var(--vp-duration-slow) var(--vp-ease-decel) backwards;
+  }
+  /* Stats tick: re-key the value node to replay on change. */
+  html:not([data-vp-motion="reduced"]) .vp-stats-tick {
+    animation: vp-stats-tick var(--vp-duration-med) var(--vp-ease-decel) backwards;
+  }
+  /* Section spine glow: opacity pulse on the spine itself (selected
+     chip / active section / reader current chapter). */
+  html:not([data-vp-motion="reduced"]) .vp-spine-glow {
+    animation: vp-spine-glow 2.4s var(--vp-ease-standard) infinite;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-chip--selected .vp-chip__spine {
+    animation: vp-spine-glow 2.4s var(--vp-ease-standard) infinite;
+  }
+  /* Shared chrome entrances: menus, toasts, banners, forms, empty
+     states — every milestone surface gets these for free. */
+  html:not([data-vp-motion="reduced"]) .vp-menu {
+    animation: vp-pop-in var(--vp-duration-fast) var(--vp-ease-decel) backwards;
+    transform-origin: top right;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-toast {
+    animation: vp-toast-in var(--vp-duration-slow) var(--vp-ease-sheet) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-banner,
+  html:not([data-vp-motion="reduced"]) .vp-create-form,
+  html:not([data-vp-motion="reduced"]) .vp-confirm {
+    animation: vp-panel-in var(--vp-duration-med) var(--vp-ease-decel) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-empty {
+    animation: vp-fade-in var(--vp-duration-slow) var(--vp-ease-decel) backwards;
+  }
+  html:not([data-vp-motion="reduced"]) .vp-spinner {
+    animation: vp-spin 0.8s linear infinite;
+  }
+}
+
+/* Side sheets slide from the right edge instead of rising (H4).
+   Same reduced-motion gate as every other keyframe utility. */
+@media (prefers-reduced-motion: no-preference) and (orientation: landscape) and (min-width: 600px),
+  (prefers-reduced-motion: no-preference) and (orientation: landscape) and (min-width: 560px) and (max-height: 500px) {
+  html:not([data-vp-motion="reduced"]) .vp-sheet {
+    animation: vp-sheet-slide-in var(--vp-duration-sheet) var(--vp-ease-sheet) backwards;
+  }
+}
+
+@keyframes vp-sheet-slide-in {
+  from {
+    transform: translateX(48px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-sheet-rise {
+  from {
+    transform: translateY(48px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes vp-panel-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-rise-in {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-card-in {
+  from {
+    transform: translateY(10px) scale(0.99);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes vp-rhyme-in {
+  from {
+    transform: translateY(3px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-pop-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes vp-toast-in {
+  from {
+    transform: translate(-50%, 14px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+@keyframes vp-save-pulse {
+  50% {
+    transform: scale(1.35);
+    opacity: 0.55;
+  }
+}
+@keyframes vp-save-settle {
+  0% {
+    transform: scale(1.6);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes vp-stats-tick {
+  from {
+    transform: translateY(4px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes vp-spine-glow {
+  50% {
+    opacity: 0.55;
+  }
 }

@@ -1,9 +1,9 @@
-# PocketBase client adapter — design note (no client code this phase)
+# PocketBase client adapter — contract note
 
-Status: **interface design only.** Nothing in `src/` talks to
-PocketBase yet. This note fixes the contract so the future adapter
-(`src/sync/pocketbase.ts`, coordinator-owned) slots into the existing
-sync design without weakening it. It mirrors the WebDAV adapter
+Status: **shipped** as `src/sync/providers/pocketbase.ts` (lane E1)
+and verified against a real PocketBase 0.40.6 with this schema
+(lane G7, `docs/lanes/G7-cloud-verify.md`). This note is the
+contract the adapter implements. It mirrors the WebDAV adapter
 (`src/sync/webdav.ts`, S9) and the provider shape in
 `src/sync/providers/types.ts` — same upload/download/conflict
 contract, different transport.
@@ -105,8 +105,14 @@ handles every provider the same way.
   `version = old + 1` would close the race properly — operator-side
   `pb_hooks` are a future hardening step, to be reviewed with the
   pinned PocketBase version, not assumed here.
-- Download: `GET /api/files/bundles/:id/:ciphertextFilename` with the
-  auth header (file field is not public; see schema.md verification).
+- Download: the `ciphertext` file field is **protected**, so the
+  auth header alone gets 404 (verified on 0.40.6). The client first
+  `POST /api/files/token` (authenticated; token is short-lived and
+  scoped to the account), then
+  `GET /api/files/bundles/:id/:ciphertextFilename?token=<fileToken>`.
+  Another account's file token still 404s. Deployments created
+  before the protected schema fall back to the plain authenticated
+  GET if the token endpoint is unavailable.
 - Delete account/bundle: user-initiated only, from settings, with
   confirmation. Sync itself never deletes.
 

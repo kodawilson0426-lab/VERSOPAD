@@ -2,8 +2,16 @@
 
 Prepared 2026-12-28. Registration itself must be done signed in as
 Jane (his accounts, his terms acceptance) — everything below is ready
-to paste so the session takes minutes. All free tiers, $0, no billing
-account. Adapters stay optional; encrypted bundles only.
+to paste so the session takes minutes. Adapters stay optional;
+encrypted bundles only.
+
+**Free paths first ($0, no billing account):** WebDAV (your own
+server), PocketBase (self-hosted), Google Drive, and Dropbox below
+all work without linking a billing account. **Firebase is the
+exception** — see its section: Cloud Storage for Firebase requires
+the pay-as-you-go Blaze plan with a billing account linked, so under
+a $0 / no-billing constraint Firebase Storage is ineligible. Do not
+register Firebase expecting the free Spark plan to cover Storage.
 
 ## Shared values
 - App name: VersoPad
@@ -39,17 +47,33 @@ account. Adapters stay optional; encrypted bundles only.
 5. Development status is fine for Jane's own use; production approval
    only needed beyond 500 linked users.
 
-## Firebase (Firebase Console, Spark free plan)
-1. Create project "VersoPad" — do NOT enable billing (Spark plan).
+## Firebase — requires Blaze billing; skip under $0/no-billing
+
+Corrected 2026-12-28 (lane IC, per G7 verification): **Cloud Storage
+for Firebase is not available on the free Spark plan.** Google ended
+Spark bucket access (new buckets Sep 2024, all buckets Feb 2026).
+Storage requires the pay-as-you-go **Blaze** plan with a **billing
+account linked**; Blaze includes a no-cost quota in some regions,
+but that is not a promise it stays free — usage beyond quota, or a
+region without it, bills the linked account. Under Jane's $0 /
+no-billing constraint, Firebase Storage is therefore **ineligible**;
+use WebDAV, PocketBase, Drive, or Dropbox instead (above / in-app).
+
+Only if Jane explicitly decides to link billing anyway:
+1. Create project "VersoPad" and upgrade it to Blaze (billing account
+   linked). Set a budget alert first; verify the bucket region's
+   no-cost quota terms in the console before uploading anything.
 2. Add Android app: package com.coldakoda.versopad + debug SHA-1.
-3. Download google-services.json → android/app/ (config, not a secret,
-   but keep out of public repo until Jane decides repo visibility).
-4. Enable Authentication (email/Google) and Cloud Storage only if the
-   adapter uses them; default-deny security rules, per-user paths.
-5. Only encrypted bundles stored; rules must never allow public read.
+   (The current REST adapter does not read google-services.json;
+   download it only if a native Firebase SDK is adopted later, and
+   keep it out of the public repo until Jane decides repo visibility.)
+3. Enable Authentication (email/Google) and Cloud Storage;
+   default-deny security rules, per-user paths only.
+4. Only encrypted bundles stored; rules must never allow public read.
 
 ## After registration
-- Put client IDs / google-services.json in local config (gitignored),
+- Put client IDs in local config (gitignored; google-services.json
+  only if a native Firebase SDK is adopted later),
   flip adapters from "setup needed" to live, test sign-in + encrypted
   bundle round-trip on Jane's Note10+.
 - Record project IDs (not secrets) in STATE.md.

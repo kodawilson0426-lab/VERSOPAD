@@ -867,22 +867,74 @@ RhymeKind classifyPair(const CompactPron& a, const CompactPron& b) {
     return RhymeKind::Assonance;
 }
 
-// Best ungated kind across all pronunciation pairs (alternates).
-RhymeKind bestKind(const std::vector<CompactPron>& a,
-                   const std::vector<CompactPron>& b) {
-    RhymeKind best = RhymeKind::None;
+// Shared-tail strength between two pronunciations (lane J1): how
+// many rhyme-tail phonemes (base phonemes, stress ignored) the pair
+// shares, counted as the longer of the run from the tail start and
+// the run from the word end. Mirrors sharedTailPhonemes in
+// src/wordlab/phonetics.ts exactly, including the max-of-two-runs
+// rule: "shining"/"grinding" share AY N from the start and IH NG
+// from the end, so the strength is 2 either way. Uncapped (the TS
+// packed rhymePairStrength caps at 15 for its tuple encoding; the
+// candidate ordering here compares the raw count).
+int sharedTailPhonemes(const CompactPron& a, const CompactPron& b) {
+    const std::size_t aTail = tailStart(a);
+    const std::size_t bTail = tailStart(b);
+    const std::size_t aTailLen = a.ph.size() - aTail;
+    const std::size_t bTailLen = b.ph.size() - bTail;
+    const std::size_t limit =
+        aTailLen < bTailLen ? aTailLen : bTailLen;
+    std::size_t fromStart = 0;
+    while (fromStart < limit &&
+           a.ph[aTail + fromStart].first == b.ph[bTail + fromStart].first) {
+        ++fromStart;
+    }
+    std::size_t fromEnd = 0;
+    while (fromEnd < limit &&
+           a.ph[a.ph.size() - 1 - fromEnd].first ==
+               b.ph[b.ph.size() - 1 - fromEnd].first) {
+        ++fromEnd;
+    }
+    return static_cast<int>(fromStart > fromEnd ? fromStart : fromEnd);
+}
+
+// Best ungated match across all pronunciation pairs (alternates):
+// highest kind rank, and among pairs achieving that kind, the
+// largest shared-tail strength. Kind dominates strength, so a
+// lower-kind pair sharing more tail never raises the strength.
+// No early exit on Multisyllabic: another alternate pair can share
+// a longer identical tail. Pronunciation counts are capped at 16
+// per word and the common case is a single pair, so the full scan
+// is bounded and cheap relative to classifyPair itself.
+struct BestMatch {
+    RhymeKind kind = RhymeKind::None;
+    int sharedTail = 0;
+};
+
+BestMatch bestMatch(const std::vector<CompactPron>& a,
+                    const std::vector<CompactPron>& b) {
+    BestMatch best;
     for (const CompactPron& pa : a) {
         for (const CompactPron& pb : b) {
             const RhymeKind kind = classifyPair(pa, pb);
-            if (kindRank(kind) > kindRank(best)) {
-                best = kind;
-                if (best == RhymeKind::Multisyllabic) {
-                    return best; // cannot do better
-                }
+            if (kindRank(kind) < kindRank(best.kind)) {
+                continue;
+            }
+            const int shared =
+                kind == RhymeKind::None ? 0 : sharedTailPhonemes(pa, pb);
+            if (kindRank(kind) > kindRank(best.kind) ||
+                shared > best.sharedTail) {
+                best.kind = kind;
+                best.sharedTail = shared;
             }
         }
     }
     return best;
+}
+
+// Best ungated kind across all pronunciation pairs (alternates).
+RhymeKind bestKind(const std::vector<CompactPron>& a,
+                   const std::vector<CompactPron>& b) {
+    return bestMatch(a, b).kind;
 }
 
 // Word tokens of a line, same rule as M0: maximal [A-Za-z'] runs
@@ -1199,6 +1251,14 @@ RhymeSearchResult rhymeSearch(const std::string& word,
     const std::vector<CompactPron> queryOwned = *queryProns;
     const int querySyllables = queryOwned.front().syllables();
 
+    // Candidates carry their shared-tail strength alongside (not
+    // part of the contract result) until ordering is done.
+    struct ScoredCandidate {
+        RhymeCandidate candidate;
+        int sharedTail = 0;
+    };
+    std::vector<ScoredCandidate> scored;
+
     const auto consider = [&](const std::string& candidateWord,
                               const std::vector<CompactPron>& prons) {
         if (candidateWord == query || prons.empty()) {
@@ -1214,17 +1274,18 @@ RhymeSearchResult rhymeSearch(const std::string& word,
             (options.maxLength && length > *options.maxLength)) {
             return;
         }
-        const RhymeKind kind = bestKind(queryOwned, prons);
-        if (!kindAllowedSanitized(kind, strictness)) {
+        const BestMatch match = bestMatch(queryOwned, prons);
+        if (!kindAllowedSanitized(match.kind, strictness)) {
             return;
         }
-        RhymeCandidate candidate;
-        candidate.word = candidateWord;
-        candidate.syllables = syllables;
-        candidate.stress = first.stressString();
-        candidate.score = rhymeKindScore(kind);
-        candidate.kind = kind;
-        result.results.push_back(std::move(candidate));
+        ScoredCandidate entry;
+        entry.candidate.word = candidateWord;
+        entry.candidate.syllables = syllables;
+        entry.candidate.stress = first.stressString();
+        entry.candidate.score = rhymeKindScore(match.kind);
+        entry.candidate.kind = match.kind;
+        entry.sharedTail = match.sharedTail;
+        scored.push_back(std::move(entry));
     };
 
     if (dict != nullptr) {
@@ -1249,28 +1310,43 @@ RhymeSearchResult rhymeSearch(const std::string& word,
         consider(entry.first, single);
     }
 
-    // Score desc, syllable closeness to the query, then
-    // alphabetical. Words are unique, so this is a total order and
-    // the result is independent of dictionary iteration order.
-    std::sort(result.results.begin(), result.results.end(),
-              [querySyllables](const RhymeCandidate& a,
-                               const RhymeCandidate& b) {
-                  if (a.score != b.score) {
-                      return a.score > b.score;
+    // Ordering (lane J1): kind rank desc (multisyllabic > perfect
+    // > slant > assonance — this subsumes the old score-desc key
+    // and splits the perfect/multisyllabic score-1.0 tie the way
+    // the TS re-rank did), then shared-tail strength desc (more
+    // shared tail phonemes first within a kind), then syllable
+    // closeness to the query, then alphabetical. Words are unique,
+    // so this is a total order and the result is independent of
+    // dictionary iteration order. The TS rankRhymeCandidates
+    // re-rank is now a no-op safety net on this order.
+    std::sort(scored.begin(), scored.end(),
+              [querySyllables](const ScoredCandidate& a,
+                               const ScoredCandidate& b) {
+                  const int rankA = kindRank(a.candidate.kind);
+                  const int rankB = kindRank(b.candidate.kind);
+                  if (rankA != rankB) {
+                      return rankA > rankB;
                   }
-                  const int da = a.syllables >= querySyllables
-                                     ? a.syllables - querySyllables
-                                     : querySyllables - a.syllables;
-                  const int db = b.syllables >= querySyllables
-                                     ? b.syllables - querySyllables
-                                     : querySyllables - b.syllables;
+                  if (a.sharedTail != b.sharedTail) {
+                      return a.sharedTail > b.sharedTail;
+                  }
+                  const int da = a.candidate.syllables >= querySyllables
+                                     ? a.candidate.syllables - querySyllables
+                                     : querySyllables - a.candidate.syllables;
+                  const int db = b.candidate.syllables >= querySyllables
+                                     ? b.candidate.syllables - querySyllables
+                                     : querySyllables - b.candidate.syllables;
                   if (da != db) {
                       return da < db;
                   }
-                  return a.word < b.word;
+                  return a.candidate.word < b.candidate.word;
               });
-    if (static_cast<long long>(result.results.size()) > options.limit) {
-        result.results.resize(static_cast<std::size_t>(options.limit));
+    if (static_cast<long long>(scored.size()) > options.limit) {
+        scored.resize(static_cast<std::size_t>(options.limit));
+    }
+    result.results.reserve(scored.size());
+    for (ScoredCandidate& entry : scored) {
+        result.results.push_back(std::move(entry.candidate));
     }
     return result;
 }

@@ -1,1 +1,107 @@
-[{"createRule":"@request.auth.id != \"\" && user = @request.auth.id","deleteRule":"@request.auth.id != \"\" && user = @request.auth.id","fields":[{"cascadeDelete":true,"collectionId":"_pb_users_auth_","maxSelect":1,"minSelect":1,"name":"user","presentable":false,"required":true,"system":false,"type":"relation"},{"max":128,"min":1,"name":"deviceId","pattern":"","presentable":false,"required":true,"system":false,"type":"text"},{"max":null,"min":1,"name":"formatVersion","onlyInt":true,"presentable":false,"required":true,"system":false,"type":"number"},{"max":"","min":"","name":"bundleCreatedAt","presentable":false,"required":true,"system":false,"type":"date"},{"maxSelect":1,"maxSize":134217728,"mimeTypes":[],"name":"ciphertext","presentable":false,"required":true,"system":false,"thumbs":[],"type":"file"},{"max":128,"min":1,"name":"contentHash","pattern":"","presentable":false,"required":true,"system":false,"type":"text"},{"max":null,"min":1,"name":"version","onlyInt":true,"presentable":false,"required":true,"system":false,"type":"number"},{"name":"created","onCreate":true,"onUpdate":false,"presentable":false,"required":false,"system":false,"type":"autodate"},{"name":"updated","onCreate":true,"onUpdate":true,"presentable":false,"required":false,"system":false,"type":"autodate"}],"indexes":["CREATE UNIQUE INDEX idx_bundles_user ON bundles (user)"],"listRule":"@request.auth.id != \"\" && user = @request.auth.id","name":"bundles","system":false,"type":"base","updateRule":"@request.auth.id != \"\" && user = @request.auth.id","viewRule":"@request.auth.id != \"\" && user = @request.auth.id"}]
+[
+  {
+    "createRule": "@request.auth.id != \"\" && user = @request.auth.id",
+    "deleteRule": "@request.auth.id != \"\" && user = @request.auth.id",
+    "fields": [
+      {
+        "cascadeDelete": true,
+        "collectionId": "_pb_users_auth_",
+        "maxSelect": 1,
+        "minSelect": 1,
+        "name": "user",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "max": 128,
+        "min": 1,
+        "name": "deviceId",
+        "pattern": "",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "max": null,
+        "min": 1,
+        "name": "formatVersion",
+        "onlyInt": true,
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "max": "",
+        "min": "",
+        "name": "bundleCreatedAt",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "maxSelect": 1,
+        "maxSize": 134217728,
+        "mimeTypes": [],
+        "name": "ciphertext",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "thumbs": [],
+        "type": "file",
+        "protected": true
+      },
+      {
+        "max": 128,
+        "min": 1,
+        "name": "contentHash",
+        "pattern": "",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "max": null,
+        "min": 1,
+        "name": "version",
+        "onlyInt": true,
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX idx_bundles_user ON bundles (user)"
+    ],
+    "listRule": "@request.auth.id != \"\" && user = @request.auth.id",
+    "name": "bundles",
+    "system": false,
+    "type": "base",
+    "updateRule": "@request.auth.id != \"\" && user = @request.auth.id",
+    "viewRule": "@request.auth.id != \"\" && user = @request.auth.id"
+  }
+]

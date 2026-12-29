@@ -33,6 +33,8 @@ export interface ExportDocumentInput {
   updatedAt?: number;
   /** Contract v3, when present; only used for metadata, never required. */
   docType?: string;
+  /** Stored metadata, when present (screenplay title page rides here). */
+  metadata?: object;
 }
 
 export interface ExportRun {
@@ -73,6 +75,29 @@ export interface DocxExportOptions {
    * chapter-per-page manuscripts; off by default so songs flow.
    */
   sectionPageBreaks?: boolean;
+  /**
+   * Start sections of these kinds on a new page (e.g. ["chapter"] for a
+   * manuscript, ["part"] for a songbook), leaving other sections to
+   * flow. The first section also breaks when a title page or contents
+   * page precedes it. Additive to sectionPageBreaks.
+   */
+  pageBreakBeforeKinds?: readonly string[];
+  /** Dedicated title page (title, subtitle, author) before the body. */
+  titlePage?: boolean;
+  /** Subtitle shown under the title (title page / heading block). */
+  subtitle?: string;
+  /** Author shown on the title page and written to core properties. */
+  author?: string;
+  /**
+   * Static contents page after the title page: one entry per section
+   * (or per tocKinds section), hyperlinked to a bookmark on that
+   * section heading. No page numbers — Word/LibreOffice can insert a
+   * field TOC from the heading styles if numbers are wanted; a static
+   * list never shows stale numbers.
+   */
+  tableOfContents?: boolean;
+  /** Section kinds listed in the contents; default: every section. */
+  tocKinds?: readonly string[];
 }
 
 const KIND_DISPLAY: Record<string, string> = {
@@ -92,23 +117,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function runsFromInline(node: unknown, out: ExportRun[]): void {
-  if (!isRecord(node)) return;
-  if (node.type === "text") {
-    if (typeof node.text === "string" && node.text !== "") {
-      const marks = Array.isArray(node.marks) ? node.marks : [];
-      const has = (type: string) =>
-        marks.some((m) => isRecord(m) && m.type === type);
-      out.push({ text: node.text, strong: has("strong"), em: has("em") });
+  // Iterative with an explicit stack: a hostile or corrupt bodyJson can
+  // nest unknown wrappers tens of thousands deep, and export must never
+  // die with a stack overflow (G6 probe: 20k-deep nesting).
+  const stack: unknown[] = [node];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!isRecord(current)) continue;
+    if (current.type === "text") {
+      if (typeof current.text === "string" && current.text !== "") {
+        const marks = Array.isArray(current.marks) ? current.marks : [];
+        const has = (type: string) =>
+          marks.some((m) => isRecord(m) && m.type === type);
+        out.push({ text: current.text, strong: has("strong"), em: has("em") });
+      }
+      continue;
     }
-    return;
+    if (current.type === "hard_break") {
+      out.push({ text: "\n", strong: false, em: false });
+      continue;
+    }
+    if (Array.isArray(current.content)) {
+      for (let i = current.content.length - 1; i >= 0; i--) {
+        stack.push(current.content[i]);
+      }
+    }
   }
-  if (node.type === "hard_break") {
-    out.push({ text: "\n", strong: false, em: false });
-    return;
+}
+
+/** Collapse a section label to one line; labels are headings, not prose. */
+export function cleanSectionLabel(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
+}
+
+/** Slice by code points so a surrogate pair is never split in half. */
+export function sliceCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return Array.from(text).slice(0, max).join("");
+}
+
+/**
+ * ISO timestamp for export metadata. A corrupt updatedAt (NaN, negative,
+ * or beyond the Date range) must not crash the export or emit
+ * "Invalid Date"/NaN fields — it falls back to the ZIP epoch.
+ */
+export function exportModifiedIso(updatedAt: number | undefined): string {
+  if (typeof updatedAt === "number" && Number.isFinite(updatedAt) &&
+      updatedAt > 0) {
+    const date = new Date(updatedAt);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
   }
-  if (Array.isArray(node.content)) {
-    for (const child of node.content) runsFromInline(child, out);
-  }
+  return "1980-01-01T00:00:00.000Z";
 }
 
 function blockFromNode(node: unknown): ExportBlock {
@@ -132,8 +191,9 @@ function sectionFromNode(node: Record<string, unknown>): ExportSection {
   const kind = typeof attrs.kind === "string" && attrs.kind !== ""
     ? attrs.kind
     : "verse";
-  const label = typeof attrs.label === "string" && attrs.label.trim() !== ""
-    ? attrs.label.trim()
+  const label = typeof attrs.label === "string" &&
+      cleanSectionLabel(attrs.label) !== ""
+    ? cleanSectionLabel(attrs.label)
     : kind === "verse"
       ? "Verse 1"
       : kindDisplay(kind);
@@ -157,8 +217,9 @@ function sectionFromNode(node: Record<string, unknown>): ExportSection {
 export function parseExportDocument(
   doc: ExportDocumentInput,
 ): ParsedExportDocument {
-  const title = (doc.title ?? "").replace(/\s+/g, " ").trim().slice(0, 500)
-    .trim() || "Untitled";
+  const title = sliceCodePoints(
+    (doc.title ?? "").replace(/\s+/g, " ").trim(), 500,
+  ).trim() || "Untitled";
   try {
     const parsed: unknown = JSON.parse(doc.bodyJson);
     if (isRecord(parsed) && parsed.type === "doc" &&
@@ -221,6 +282,9 @@ export function escapeXml(text: string): string {
   return text
     // Strip characters XML 1.0 forbids (keep tab/newline/carriage return).
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    // Lone surrogates are not valid XML either; keep valid pairs intact.
+    .replace(/([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g,
+      (_match, pair: string | undefined) => pair ?? "\uFFFD")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -281,7 +345,8 @@ export function buildStoredZip(entries: ZipEntryInput[]): Uint8Array {
 
   for (const entry of entries) {
     const nameBytes = utf8Bytes(entry.name);
-    if (entry.data.length > 0xffffffff || offset > 0xffffffff) {
+    if (entry.data.length > 0xffffffff ||
+        offset + 30 + nameBytes.length + entry.data.length > 0xffffffff) {
       throw new Error("Export is too large (over 4 GB).");
     }
     const crc = crc32(entry.data);
@@ -360,13 +425,21 @@ function runXml(run: ExportRun): string {
 }
 
 function paragraphXml(
-  block: ExportBlock, styleId?: string, extraPPr = "",
+  block: ExportBlock, styleId?: string, extraPPr = "", rawInner?: string,
 ): string {
   const pPr = styleId || extraPPr
     ? `<w:pPr>${styleId ? `<w:pStyle w:val="${styleId}"/>` : ""}${extraPPr}</w:pPr>`
     : "";
-  const runs = block.runs.filter((r) => r.text !== "").map(runXml).join("");
+  const runs = rawInner ??
+    block.runs.filter((r) => r.text !== "").map(runXml).join("");
   return `<w:p>${pPr}${runs}</w:p>`;
+}
+
+function textParagraph(text: string, styleId: string, extraPPr = ""): string {
+  return paragraphXml(
+    { headingLevel: null, runs: [{ text, strong: false, em: false }] },
+    styleId, extraPPr,
+  );
 }
 
 // Chapter/act/part sections get the major heading treatment; verse,
@@ -378,21 +451,60 @@ function documentXml(
   parsed: ParsedExportDocument, options: DocxExportOptions,
 ): string {
   const body: string[] = [];
-  body.push(paragraphXml(
-    { headingLevel: null, runs: [{ text: parsed.title, strong: false, em: false }] },
-    "Title",
-  ));
+  const author = options.author?.trim();
+  const subtitle = options.subtitle?.trim();
+  if (options.titlePage) {
+    // Title page: breathing room, then title / subtitle / author, each
+    // centered by its style. The contents or first section breaks to a
+    // fresh page, so the title page stands alone.
+    body.push(paragraphXml({ headingLevel: null, runs: [] }, "VersoTitleSpacer"));
+    body.push(textParagraph(parsed.title, "VersoTitlePageTitle"));
+    if (subtitle) body.push(textParagraph(subtitle, "VersoSubtitle"));
+    if (author) body.push(textParagraph(author, "VersoAuthor"));
+  } else {
+    body.push(textParagraph(parsed.title, "Title"));
+    if (subtitle) body.push(textParagraph(subtitle, "VersoSubtitle"));
+    if (author) body.push(textParagraph(author, "VersoAuthor"));
+  }
+  const tocSections = parsed.sections
+    .map((section, index) => ({ section, index }))
+    .filter(({ section }) =>
+      !options.tocKinds || options.tocKinds.includes(section.kind));
+  if (options.tableOfContents && tocSections.length > 0) {
+    body.push(textParagraph(
+      "Contents", "VersoContentsHeading",
+      options.titlePage ? "<w:pageBreakBefore/>" : "",
+    ));
+    for (const { section, index } of tocSections) {
+      const link =
+        `<w:hyperlink w:anchor="_VersoToc${index}">` +
+        `<w:r><w:t xml:space="preserve">${escapeXml(section.label)}</w:t></w:r>` +
+        "</w:hyperlink>";
+      body.push(paragraphXml(
+        { headingLevel: null, runs: [] }, "VersoTocEntry", "", link,
+      ));
+    }
+  }
+  const breakKinds = new Set(options.pageBreakBeforeKinds ?? []);
   parsed.sections.forEach((section, index) => {
     const styleId = MAJOR_SECTION_KINDS.has(section.kind)
       ? "VersoSectionMajor"
       : "VersoSection";
-    const pageBreak = options.sectionPageBreaks && index > 0
-      ? "<w:pageBreakBefore/>"
-      : "";
+    const frontMatter = Boolean(options.titlePage || options.tableOfContents);
+    const pageBreak =
+      (options.sectionPageBreaks && index > 0) ||
+      (breakKinds.has(section.kind) && (index > 0 || frontMatter)) ||
+      // Body never starts on the title/contents page itself.
+      (index === 0 && frontMatter)
+        ? "<w:pageBreakBefore/>"
+        : "";
+    // Bookmark target for the contents hyperlink (harmless without one).
+    const heading =
+      `<w:bookmarkStart w:id="${index}" w:name="_VersoToc${index}"/>` +
+      runXml({ text: section.label, strong: false, em: false }) +
+      `<w:bookmarkEnd w:id="${index}"/>`;
     body.push(paragraphXml(
-      { headingLevel: null, runs: [{ text: section.label, strong: false, em: false }] },
-      styleId,
-      pageBreak,
+      { headingLevel: null, runs: [] }, styleId, pageBreak, heading,
     ));
     for (const block of section.blocks) {
       // Editor heading levels 1-3 sit below the section heading.
@@ -433,10 +545,11 @@ function stylesXml(): string {
     "</w:pPr><w:rPr>" +
     (opts.bold ? "<w:b/>" : "") + (opts.italic ? "<w:i/>" : "") +
     (opts.smallCaps ? "<w:smallCaps/>" : "") +
+    // CT_RPr sequence: color precedes spacing (strict readers care).
+    (opts.color ? `<w:color w:val="${opts.color}"/>` : "") +
     (opts.letterSpacing
       ? `<w:spacing w:val="${opts.letterSpacing}"/>`
       : "") +
-    (opts.color ? `<w:color w:val="${opts.color}"/>` : "") +
     `<w:sz w:val="${sizeHalfPoints}"/><w:szCs w:val="${sizeHalfPoints}"/>` +
     "</w:rPr></w:style>";
   return XML_DECL +
@@ -458,13 +571,20 @@ function stylesXml(): string {
     // Heading1 (navigation pane + outline), visually their own.
     style("VersoSection", "Verso Section", 28, { bold: true, before: 360, after: 120, outline: 0, color: "1F3864", basedOn: "Heading1", keepNext: true, smallCaps: true, letterSpacing: 20 }) +
     style("VersoSectionMajor", "Verso Section Major", 36, { bold: true, before: 480, after: 240, outline: 0, color: "1F3864", basedOn: "Heading1", keepNext: true, align: "center" }) +
+    // Compile front matter (manuscript/songbook): title page + contents.
+    style("VersoTitleSpacer", "Verso Title Spacer", 22, { after: 2880 }) +
+    style("VersoTitlePageTitle", "Verso Title Page Title", 56, { bold: true, after: 240, align: "center" }) +
+    style("VersoSubtitle", "Verso Subtitle", 28, { italic: true, after: 480, align: "center" }) +
+    style("VersoAuthor", "Verso Author", 26, { before: 720, after: 120, align: "center", smallCaps: true, letterSpacing: 20 }) +
+    style("VersoContentsHeading", "Verso Contents Heading", 36, { bold: true, before: 240, after: 240, color: "1F3864", keepNext: true }) +
+    style("VersoTocEntry", "Verso Contents Entry", 24, { after: 80 }) +
     "</w:styles>";
 }
 
-function corePropsXml(doc: ExportDocumentInput, title: string): string {
-  const modified = typeof doc.updatedAt === "number" && doc.updatedAt > 0
-    ? new Date(doc.updatedAt).toISOString()
-    : "1980-01-01T00:00:00.000Z";
+function corePropsXml(
+  doc: ExportDocumentInput, title: string, author?: string,
+): string {
+  const modified = exportModifiedIso(doc.updatedAt);
   return XML_DECL +
     '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/' +
     'package/2006/metadata/core-properties" ' +
@@ -472,7 +592,7 @@ function corePropsXml(doc: ExportDocumentInput, title: string): string {
     'xmlns:dcterms="http://purl.org/dc/terms/" ' +
     'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
     `<dc:title>${escapeXml(title)}</dc:title>` +
-    "<dc:creator>VersoPad</dc:creator>" +
+    `<dc:creator>${escapeXml(author?.trim() || "VersoPad")}</dc:creator>` +
     `<dcterms:modified xsi:type="dcterms:W3CDTF">${modified}</dcterms:modified>` +
     "</cp:coreProperties>";
 }
@@ -508,7 +628,7 @@ export function generateDocx(
     { name: "word/document.xml", data: utf8Bytes(documentXml(parsed, options)) },
     { name: "word/styles.xml", data: utf8Bytes(stylesXml()) },
     { name: "word/_rels/document.xml.rels", data: utf8Bytes(DOCUMENT_RELS_XML) },
-    { name: "docProps/core.xml", data: utf8Bytes(corePropsXml(doc, parsed.title)) },
+    { name: "docProps/core.xml", data: utf8Bytes(corePropsXml(doc, parsed.title, options.author)) },
   ]);
 }
 
